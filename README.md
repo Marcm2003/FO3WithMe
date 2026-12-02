@@ -11,7 +11,7 @@
 [![FOSE](https://img.shields.io/badge/FOSE-1.3%20beta%202-24ff88?style=for-the-badge&labelColor=07140c)](https://fose.silverlock.org/)
 [![Players](https://img.shields.io/badge/CO--OP-2%E2%80%938%20PLAYERS-41dcff?style=for-the-badge&labelColor=07140c)](#features)
 [![Protocol](https://img.shields.io/badge/PROTOCOL-V6%20ENET%20UDP-ffb642?style=for-the-badge&labelColor=181207)](docs/ARCHITECTURE.md)
-[![Discord](https://img.shields.io/badge/DISCORD-COMMUNITY-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=0b0e1a)](#community--support)
+[![Discord](https://img.shields.io/badge/DISCORD-JOIN%20SERVER-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=0b0e1a)](https://discord.gg/5G4QwWjXgS)
 
 <br />
 
@@ -204,7 +204,8 @@ Install your fresh build into Fallout 3:
 
 ## Community & Support
 
-- **Discord:** the official server is on its way. The **DISCORD** button on Fallout 3's Start Menu appears once it is live. You can point the button at another server with `%USERPROFILE%\Documents\My Games\Fallout3\FO3Coop\discord.txt`.
+- **Discord:** join the official community at **[discord.gg/5G4QwWjXgS](https://discord.gg/5G4QwWjXgS)** (also accessible directly from the **DISCORD** button on Fallout 3's Start Menu and in `FO3WithMe-Launcher.exe`; you can point the in-game button to another invite via `%USERPROFILE%\Documents\My Games\Fallout3\FO3Coop\discord.txt`).
+- **Issues & Bug Reports:** [GitHub Issues](https://github.com/Marcm2003/FO3WithMe/issues)
 - Runtime logs: `%USERPROFILE%\Documents\My Games\Fallout3\FO3Coop\logs\`
 - Technical docs: [Architecture](docs/ARCHITECTURE.md) · [Setup](docs/SETUP.md) · [Roadmap](docs/ROADMAP.md) · [RE Notes](docs/RE-NOTES.md) · [Visuals](docs/VISUALS.md)
 

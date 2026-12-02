@@ -83,6 +83,7 @@ enum CtrlId : int {
   kBtnLaunch = 1024,
   kBtnLogs = 1025,
   kBtnGithub = 1026,
+  kBtnDiscord = 1027,
 };
 
 // Pip-Boy 3000 dark phosphor palette
@@ -880,8 +881,9 @@ void createControls(HWND hwnd) {
   makeBtn(kBtnVisOn, L"Install & On", 434, 512, 130, 28);
 
   // Bottom bar (y = 572..616)
-  makeBtn(kBtnLogs, L"Open Logs", 22, 576, 94, 34);
-  makeBtn(kBtnGithub, L"GitHub", 124, 576, 78, 34);
+  makeBtn(kBtnLogs, L"Logs", 22, 576, 68, 34);
+  makeBtn(kBtnDiscord, L"Discord", 96, 576, 80, 34);
+  makeBtn(kBtnGithub, L"GitHub", 182, 576, 76, 34);
   makeBtn(kBtnLaunch, L"LAUNCH FALLOUT 3", 318, 572, 260, 42);
 }
 
@@ -990,7 +992,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const bool isBtn = (id == kBtnBrowse || id == kBtnCheck || id == kBtnSetup || id == kBtnModeHost || id == kBtnModeJoin ||
                           id == kBtnCopyIp || id == kBtnDispFull || id == kBtnDispWin || id == kBtnShadLow || id == kBtnShadHigh ||
                           id == kBtnShadUltra || id == kBtnVisOff || id == kBtnVisOn || id == kBtnLaunch || id == kBtnLogs ||
-                          id == kBtnGithub);
+                          id == kBtnDiscord || id == kBtnGithub);
       const int nextHover = isBtn ? id : 0;
       if (nextHover != g.hoverCtrl) {
         const int prev = g.hoverCtrl;
@@ -1086,6 +1088,9 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           ShellExecuteW(hwnd, L"open", logs.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
           return 0;
         }
+        case kBtnDiscord:
+          ShellExecuteW(hwnd, L"open", L"https://discord.gg/5G4QwWjXgS", nullptr, nullptr, SW_SHOWNORMAL);
+          return 0;
         case kBtnGithub:
           ShellExecuteW(hwnd, L"open", L"https://github.com/Marcm2003/FO3WithMe", nullptr, nullptr, SW_SHOWNORMAL);
           return 0;

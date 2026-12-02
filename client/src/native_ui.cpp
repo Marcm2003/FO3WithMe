@@ -98,9 +98,8 @@ bool gHasDiscordUrl = false;  // set once in install(): no std::string under __t
 uint32_t gTraitSelected = 0;
 uint32_t gTraitEnabled = 0;
 
-// The official community invite. Empty until that server exists: the start-menu button is then
-// hidden rather than opening a dead link. Players can point it elsewhere with discord.txt.
-constexpr const char* kDefaultDiscordUrl = "";
+// Official community Discord invite (players can override via discord.txt).
+constexpr const char* kDefaultDiscordUrl = "https://discord.gg/5G4QwWjXgS";
 // The menus are assets/menus/FO3Coop, copied into Data by `fo3coop doctor --fix`; the plugin
 // only reads them (the launcher refuses to start a session while they are missing).
 constexpr const char* kStartBadgeXmlRelPath = "Data\\Menus\\FO3Coop\\start_menu_badge.xml";
