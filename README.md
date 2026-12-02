@@ -6,7 +6,7 @@
 
 **Online Cooperative Multiplayer Mod for Fallout 3: Game of the Year Edition**
 
-[![Download](https://img.shields.io/badge/DOWNLOAD-v0.1.4%20WIN32-24ff88?style=for-the-badge&labelColor=07140c)](https://github.com/Marcm2003/FO3WithMe/releases/latest)
+[![Download](https://img.shields.io/badge/DOWNLOAD-v0.1.5%20WIN32-24ff88?style=for-the-badge&labelColor=07140c)](https://github.com/Marcm2003/FO3WithMe/releases/latest)
 [![Platform](https://img.shields.io/badge/WINDOWS%20%7C%20LINUX%20%7C%20STEAM%20DECK-PROTON-24ff88?style=for-the-badge&labelColor=07140c)](docs/LINUX.md)
 [![Fallout 3](https://img.shields.io/badge/FALLOUT%203%20GOTY-1.7.0.3-24ff88?style=for-the-badge&labelColor=07140c)](docs/SETUP.md)
 [![FOSE](https://img.shields.io/badge/FOSE-1.3%20beta%202-24ff88?style=for-the-badge&labelColor=07140c)](https://fose.silverlock.org/)
@@ -68,14 +68,14 @@
 
 ## Quick Start (Recommended — Launcher)
 
-1. Download **`FO3WithMe-0.1.4-win32.zip`** from [**Releases**](https://github.com/Marcm2003/FO3WithMe/releases/latest) and extract it anywhere.
+1. Download **`FO3WithMe-0.1.5-win32.zip`** from [**Releases**](https://github.com/Marcm2003/FO3WithMe/releases/latest) and extract it anywhere.
 2. Start Fallout 3 once from Steam (verify all 5 DLCs are checked in *Data Files*), then double-click **`FO3WithMe-Launcher.exe`**.
 3. Pick your Fallout 3 folder (auto-detected for Steam) and click **`Auto Setup / Fix`** once — it downgrades `Fallout3.exe` `1.7.0.4 → 1.7.0.3` (backing up the original), installs FOSE 1.3 beta 2, installs the plugin & native UI menus/textures, and fixes the DLC load order.
 4. Enter your player name, choose **Host Session** (copy your IP to share with friends over LAN, port-forwarded UDP `7850`, or Tailscale/WireGuard) or **Join Session**, and click **`LAUNCH FALLOUT 3`**.
 
 ### Linux & Steam Deck (Steam Proton)
 
-1. Extract **`FO3WithMe-0.1.4-win32.zip`** anywhere and launch Fallout 3 once from Steam so Proton creates its prefix.
+1. Extract **`FO3WithMe-0.1.5-win32.zip`** anywhere and launch Fallout 3 once from Steam so Proton creates its prefix.
 2. Run the automated Linux installer (handles 1.7.0.3 downgrade, FOSE 1.3 beta 2, plugin, UI, DLC order, and optional `--remaster` ReShade):
    ```bash
    chmod +x scripts/setup-linux.sh scripts/play-linux.sh
