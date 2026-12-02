@@ -145,9 +145,13 @@ fs::path selfDir() {
 
 fs::path findScript(const wchar_t* name) {
   std::error_code ec;
-  const fs::path base = selfDir();
-  for (const fs::path& cand : {base / name, base / L"scripts" / name, base.parent_path() / L"scripts" / name}) {
-    if (fs::exists(cand, ec)) return cand;
+  fs::path p = selfDir();
+  for (int i = 0; i < 6; ++i) {
+    for (const fs::path& cand : {p / name, p / L"scripts" / name}) {
+      if (fs::exists(cand, ec)) return cand;
+    }
+    if (!p.has_parent_path() || p == p.parent_path()) break;
+    p = p.parent_path();
   }
   return {};
 }
@@ -332,7 +336,9 @@ DoctorSummary parseDoctorJson(const std::string& json) {
         text.push_back(item[i++]);
       }
     }
-    if (text.find("1.7.0.4") != std::string::npos || text.find("FOSE") != std::string::npos) r.needsScriptSetup = true;
+    if (text.find("1.7.0.4") != std::string::npos || text.find("FOSE is not installed") != std::string::npos ||
+        text.find("beta 2 is needed") != std::string::npos)
+      r.needsScriptSetup = true;
     else if (text.find("plugin") != std::string::npos || text.find("Native Pip-Boy") != std::string::npos ||
              text.find("Load order") != std::string::npos || text.find("steam_appid") != std::string::npos)
       r.needsDoctorFix = true;
@@ -415,7 +421,8 @@ void startDoctorCheck() {
     if (!fs::exists(exe, ec)) {
       res.summary = L"fo3coop.exe not found next to FO3WithMe-Launcher.exe.";
     } else {
-      std::wstring args = L"doctor --json";
+      const bool hasExe = !dir.empty() && fs::exists(fs::path(dir) / L"Fallout3.exe", ec);
+      std::wstring args = hasExe ? L"doctor --fix --json" : L"doctor --json";
       if (!dir.empty()) args += L" --game-dir " + quoteArg(dir);
       std::string out;
       DWORD code = 0;
