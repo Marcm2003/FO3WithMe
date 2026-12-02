@@ -6,6 +6,7 @@
 
 **Online Cooperative Multiplayer Mod for Fallout 3: Game of the Year Edition**
 
+[![Download](https://img.shields.io/badge/DOWNLOAD-v0.1.4%20WIN32-24ff88?style=for-the-badge&labelColor=07140c)](https://github.com/Marcm2003/FO3WithMe/releases/latest)
 [![Fallout 3](https://img.shields.io/badge/FALLOUT%203%20GOTY-1.7.0.3-24ff88?style=for-the-badge&labelColor=07140c)](docs/SETUP.md)
 [![FOSE](https://img.shields.io/badge/FOSE-1.3%20beta%202-24ff88?style=for-the-badge&labelColor=07140c)](https://fose.silverlock.org/)
 [![Players](https://img.shields.io/badge/CO--OP-2%E2%80%938%20PLAYERS-41dcff?style=for-the-badge&labelColor=07140c)](#features)
@@ -64,20 +65,21 @@
   <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
 </div>
 
-## Quick Start (Standalone)
+## Quick Start (Recommended — Launcher)
+
+1. Download **`FO3WithMe-0.1.4-win32.zip`** from [**Releases**](https://github.com/Marcm2003/FO3WithMe/releases/latest) and extract it anywhere.
+2. Start Fallout 3 once from Steam (verify all 5 DLCs are checked in *Data Files*), then double-click **`FO3WithMe-Launcher.exe`**.
+3. Pick your Fallout 3 folder (auto-detected for Steam) and click **`Auto Setup / Fix`** once — it downgrades `Fallout3.exe` `1.7.0.4 → 1.7.0.3` (backing up the original), installs FOSE 1.3 beta 2, installs the plugin & native UI menus/textures, and fixes the DLC load order.
+4. Enter your player name, choose **Host Session** (copy your IP to share with friends over LAN, port-forwarded UDP `7850`, or Tailscale/WireGuard) or **Join Session**, and click **`LAUNCH FALLOUT 3`**.
+
+<details>
+<summary><b>CLI & PowerShell Usage (Advanced)</b></summary>
 
 ### 1. One-Time Setup (Every PC)
-
-Start Fallout 3 once from Steam so it writes its default INI files, verify all 5 DLCs are checked in *Data Files*, then run:
 
 ```powershell
 .\scripts\setup-game.ps1
 ```
-
-This idempotent script handles:
-1. Downgrading `Fallout3.exe` 1.7.0.4 → 1.7.0.3 (SHA-1 verified; backs up original to `Fallout3_backup.exe`).
-2. Installing FOSE 1.3 beta 2 (hash verified).
-3. Installing `fo3coop_fose.dll` plus native UI menus & textures, normalizing DLC load-order timestamps, and creating `steam_appid.txt` via `fo3coop.exe doctor --fix`.
 
 Verify your install anytime:
 
@@ -102,8 +104,6 @@ Optional host flags:
 
 ### 3. Join a Session
 
-Friends connect over LAN, port-forwarded UDP `7850`, or a mesh VPN (e.g. Tailscale / WireGuard):
-
 ```powershell
 fo3coop.exe join --server <host-ip>:7850 --name "Vault101Buddy"
 ```
@@ -116,11 +116,13 @@ fo3coop.exe join --server <host-ip>:7850 --name "Vault101Buddy"
 
 Fallout 3 normally refuses to start a second copy; the script launches both with `--dev-multi`, which lifts that for testing. Run the game windowed (`bFull Screen=0` in `FalloutPrefs.ini`) and set `bAlwaysActive=1` in `FALLOUT.INI` so the window without focus keeps running.
 
-### 5. Optional Visuals Preset (ReShade 6.8)
+### 5. Optional Remaster Graphics (ReShade 6.8 SSGI + Reflections)
 
 ```powershell
 .\scripts\setup-visuals.ps1
 ```
+
+</details>
 
 <div align="center">
   <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
@@ -183,6 +185,7 @@ ctest --preset win32-debug --output-on-failure
 ```
 
 Outputs land in `build/win32/bin/<Config>/`:
+- `FO3WithMe-Launcher.exe` — native Win32 Pip-Boy GUI launcher
 - `fo3coop.exe` — standalone CLI launcher & `doctor` tool
 - `fo3coop-server.exe` — authoritative headless UDP server
 - `fo3coop_fose.dll` — FOSE 1.3 beta 2 game plugin
