@@ -14,11 +14,10 @@ FO3WithMe supports Linux and Steam Deck in two ways:
 - Standard tools: `curl`, `bash`, and either `7z` or `bsdtar` (already present on SteamOS/Steam Deck). If `xdelta3` is not installed natively, `setup-linux.sh` automatically runs the pinned `xdelta3` via Proton.
 
 ### One-Time Setup
-Download and extract the latest **`FO3WithMe-*-win32.zip`** from [Releases](https://github.com/Marcm2003/FO3WithMe/releases/latest), then run:
+Download and extract **`FO3WithMe-*-linux-x86_64.tar.gz`** from [Releases](https://github.com/Marcm2003/FO3WithMe/releases/latest) (already includes execute permissions + prebuilt native Linux `fo3coop-server`), then run:
 
 ```bash
-chmod +x scripts/setup-linux.sh scripts/play-linux.sh
-./scripts/setup-linux.sh
+./setup-linux.sh
 ```
 
 This automatically finds your Steam library (including Steam Deck SD cards and Flatpak Steam), downgrades `Fallout3.exe` `1.7.0.4 → 1.7.0.3` (keeping `Fallout3_backup.exe`), installs FOSE 1.3 beta 2, installs `fo3coop_fose.dll` + Pip-Boy menus/textures, writes `plugins.txt` into the Proton prefix, and stamps the vanilla DLC timestamps so your load order matches Windows players.
@@ -33,16 +32,16 @@ Optional flags:
 
 **Option A — From terminal / Desktop Mode:**
 ```bash
-./scripts/play-linux.sh                        # Opens FO3WithMe-Launcher.exe GUI
-./scripts/play-linux.sh host --name Wanderer   # Host via CLI
-./scripts/play-linux.sh join --server IP:7850 --name Buddy
+./play-linux.sh                        # Opens FO3WithMe-Launcher.exe GUI
+./play-linux.sh host --name Wanderer   # Host via CLI
+./play-linux.sh join --server IP:7850 --name Buddy
 ```
 
 **Option B — Directly from Steam / Steam Deck Gaming Mode:**
 Open **Fallout 3: Game of the Year Edition → Properties → General → Launch Options** and set:
 
 ```bash
-WINEDLLOVERRIDES="d3d9=n,b" /path/to/FO3WithMe/scripts/play-linux.sh # %command%
+WINEDLLOVERRIDES="d3d9=n,b" /path/to/FO3WithMe-0.1.5-linux/play-linux.sh # %command%
 ```
 
 (The trailing `# %command%` prevents Steam from appending the default game binary after the wrapper, while keeping Steam Input / controller support and Steam Overlay active.)
