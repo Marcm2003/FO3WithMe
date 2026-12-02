@@ -82,7 +82,9 @@
 
 > All players in a session must have byte-identical masters and DLC load order. The server verifies compatibility at handshake and reports any mismatch.
 
----
+<div align="center">
+  <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
+</div>
 
 ## Quick Start (Standalone)
 
@@ -168,7 +170,9 @@ PIP-BOY 3000  //  DATA  ->  ONLINE
 - Select any player on the left to **Fast Travel**, **Invite to Party**, or **Kick** (when Party Leader).
 - Press **`G`** (or click) in **Settings → Display** to toggle **Graphical Enhancements**.
 
----
+<div align="center">
+  <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
+</div>
 
 ## External Launcher Integration
 
@@ -214,7 +218,9 @@ Install your fresh build into Fallout 3:
 .\build\win32\bin\Debug\fo3coop.exe doctor --fix
 ```
 
----
+<div align="center">
+  <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
+</div>
 
 ## Community & Support
 
@@ -222,7 +228,9 @@ Install your fresh build into Fallout 3:
 - Runtime logs: `%USERPROFILE%\Documents\My Games\Fallout3\FO3Coop\logs\`
 - Technical docs: [Architecture](docs/ARCHITECTURE.md) · [Setup](docs/SETUP.md) · [Roadmap](docs/ROADMAP.md) · [RE Notes](docs/RE-NOTES.md) · [Visuals](docs/VISUALS.md)
 
----
+<div align="center">
+  <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
+</div>
 
 ## Credits
 
