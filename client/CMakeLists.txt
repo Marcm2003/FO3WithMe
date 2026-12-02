@@ -1,0 +1,17 @@
+# The FOSE plugin: Data\FOSE\Plugins\fo3coop_fose.dll
+add_library(fo3coop_fose SHARED
+  src/dev_multi.cpp
+  src/dialogue.cpp
+  src/game.cpp
+  src/native_ui.cpp
+  src/npcs.cpp
+  src/overlay.cpp
+  src/patch.cpp
+  src/plugin.cpp
+  src/puppets.cpp
+  src/quests.cpp
+  src/visuals.cpp
+  src/exports.def)
+target_link_libraries(fo3coop_fose PRIVATE fo3coop_shared user32 gdi32 shell32)
+# The game's code is not ours: keep the plugin's own exceptions catchable alongside SEH guards.
+target_compile_options(fo3coop_fose PRIVATE /EHa)

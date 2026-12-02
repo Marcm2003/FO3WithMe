@@ -1,0 +1,53 @@
+<!-- FO3 Co-op: Native StartMenu logo, version & Discord button (injected into NOGLOW_BRANCH) -->
+<rect name="FO3Coop_StartBadge">
+	<!-- Shown with the main list only. StartMenu (Fallout - Misc.bsa, menus\options\start_menu.xml)
+	     has no options_container / save_load_container, and main_title never sets visible: the old
+	     test read tiles and a trait that do not exist and kept the badge hidden. main_container is
+	     the one the game itself fades out when Settings or Load open. -->
+	<visible>
+		<copy src="sibling(main_container)" trait="visible"/>
+	</visible>
+	<locus> &true; </locus>
+	<depth> 6 </depth>
+	<width> 220 </width>
+	<height> 252 </height>
+	<x>
+		<copy src="parent()" trait="_x_buffer"/>
+	</x>
+	<y>
+		<copy src="parent()" trait="height"/>
+		<sub src="screen()" trait="cropy"/>
+		<sub src="screen()" trait="cropy"/>
+		<sub> 264 </sub>
+	</y>
+
+	<image name="FO3Coop_StartLogo">
+		<filename> Interface\Main\fo3coop_logo.dds </filename>
+		<zoom> &scale; </zoom>
+		<width> 176 </width>
+		<height> 176 </height>
+		<x> 22 </x>
+		<y> 0 </y>
+	</image>
+
+	<text name="FO3Coop_StartVersion">
+		<font> 3 </font>
+		<justify> &center; </justify>
+		<x> 110 </x>
+		<y> 174 </y>
+		<string> v0.1.0 </string>
+	</text>
+
+	<hotrect name="FO3Coop_BtnDiscord">
+		<include src="super_text_box.xml"/>
+		<id> 550 </id>
+		<justify> &center; </justify>
+		<_x> 110 </_x>
+		<_y> 204 </_y>
+		<_fixedwidth> 164 </_fixedwidth>
+		<_horbuf> 20 </_horbuf>
+		<_verbuf> 10 </_verbuf>
+		<clicksound> UIMenuOK </clicksound>
+		<string> DISCORD </string>
+	</hotrect>
+</rect>

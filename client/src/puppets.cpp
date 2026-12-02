@@ -1,0 +1,402 @@
+#include "puppets.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "fo3coop/log.h"
+
+using namespace fo3coop;
+
+namespace {
+
+constexpr uint64_t kRetryMs = 2000;          // after a failed spawn
+constexpr uint64_t kLostMs = 10000;          // no state for this long: the player is gone
+constexpr uint64_t kAnimRefreshMs = 1800;    // keep looping locomotion/talking animations alive
+constexpr float kExteriorReach = 8192.0f;    // two exterior cells: inside the loaded grid (uGridsToLoad 5)
+constexpr float kPi = 3.14159265358979f;
+
+bool bodyLookEqual(const PlayerLook& a, const PlayerLook& b) {
+  return a.female == b.female && a.race == b.race && a.hair == b.hair && a.eyes == b.eyes && a.hairColor == b.hairColor &&
+         a.hairLength == b.hairLength && a.height == b.height && a.weight == b.weight && a.headParts == b.headParts &&
+         a.faceGeometry == b.faceGeometry && a.faceAsymmetry == b.faceAsymmetry && a.faceTexture == b.faceTexture;
+}
+
+float wrapPi(float a) {
+  while (a > kPi) a -= 2.0f * kPi;
+  while (a < -kPi) a += 2.0f * kPi;
+  return a;
+}
+
+uint32_t chooseLocomotionAnim(uint16_t flags, bool stale) {
+  if (stale) return game::anim::kIdle;
+  const bool running = (flags & move::kRunning) != 0;
+  if (flags & move::kForward) return running ? game::anim::kFastForward : game::anim::kForward;
+  if (flags & move::kBackward) return running ? game::anim::kFastBackward : game::anim::kBackward;
+  if (flags & move::kLeft) return running ? game::anim::kFastLeft : game::anim::kLeft;
+  if (flags & move::kRight) return running ? game::anim::kFastRight : game::anim::kRight;
+  return game::anim::kIdle;
+}
+
+}  // namespace
+
+void Puppets::onState(const PlayerState& s, uint64_t nowMs) {
+  Puppet& p = puppets_[s.slot];
+  MotionSample m;
+  m.senderMs = s.timeMs;
+  m.worldspace = s.worldspace;
+  m.cell = s.cell;
+  for (int i = 0; i < 3; ++i) m.pos[i] = s.pos[i];
+  m.pitch = s.rotX;
+  m.yaw = s.rotZ;
+  m.moveFlags = s.moveFlags;
+  m.weaponState = s.weaponState;
+  p.motion.push(m, nowMs);
+  p.lastStateAt = nowMs;
+}
+
+void Puppets::onLook(const PlayerLook& look) {
+  Puppet& p = puppets_[look.slot];
+  const bool bodyChanged = !p.hasLook || !bodyLookEqual(p.look, look);
+  const bool equipChanged = !p.hasLook || p.look.equipped != look.equipped;
+  p.look = look;
+  p.hasLook = true;
+  if (bodyChanged) p.appearanceDirty = true;
+  if (equipChanged) p.equipmentDirty = true;
+  LOG_INFO("puppet %u (%s): received look (female=%d race=%08X hair=%08X scale=%.2f equipped=%zu)", look.slot, p.name.c_str(),
+           look.female ? 1 : 0, look.race, look.hair, look.scale, look.equipped.size());
+}
+
+void Puppets::setName(uint8_t slot, const std::string& name) {
+  Puppet& p = puppets_[slot];
+  p.name = name;
+  if (p.clonedBaseId) game::applyNpcName(p.clonedBaseId, p.name.c_str());
+}
+
+void Puppets::setTalkingNpc(uint8_t slot, uint32_t npcRefId, const std::string& npcName) {
+  Puppet& p = puppets_[slot];
+  if (p.npcLookingRefId && p.npcLookingRefId != npcRefId) {
+    if (void* oldNpc = game::findRef(p.npcLookingRefId)) game::actorStopLook(oldNpc);
+    p.npcLookingRefId = 0;
+  }
+  p.talkingNpcId = npcRefId;
+  p.talkingNpcName = npcRefId ? npcName : std::string{};
+  if (npcRefId == 0 && p.refId) {
+    if (void* ref = game::findRef(p.refId)) game::actorStopLook(ref);
+  }
+}
+
+void Puppets::onPlayerLeft(uint8_t slot) {
+  auto it = puppets_.find(slot);
+  if (it == puppets_.end()) return;
+  despawn(slot, it->second, "left the game");
+  puppets_.erase(it);
+}
+
+bool Puppets::sameSpace(const MotionFrame& f, const game::PlayerSnapshot& me) const {
+  if (f.worldspace == 0 || me.worldspaceId == 0) return f.worldspace == me.worldspaceId && f.cell == me.cellId;
+  if (f.worldspace != me.worldspaceId) return false;
+  const float dx = f.pos[0] - me.pos[0], dy = f.pos[1] - me.pos[1];
+  return dx * dx + dy * dy < kExteriorReach * kExteriorReach;
+}
+
+uint32_t Puppets::ensureBaseForm(uint8_t slot, Puppet& p) {
+  if (!p.clonedBaseId) {
+    p.clonedBaseId = game::cloneNpcBase(kBaseForm);
+    if (p.clonedBaseId) {
+      LOG_INFO("puppet %u (%s): cloned temp TESNPC base %08X", slot, p.name.c_str(), p.clonedBaseId);
+      if (!p.name.empty()) game::applyNpcName(p.clonedBaseId, p.name.c_str());
+      if (p.hasLook) p.appearanceDirty = true;
+    } else {
+      LOG_WARN("puppet %u (%s): cloneNpcBase failed; falling back to template %08X", slot, p.name.c_str(), kBaseForm);
+      return kBaseForm;
+    }
+  }
+  if (p.appearanceDirty && p.hasLook) {
+    game::applyNpcAppearance(p.clonedBaseId, p.look, p.name.c_str());
+    p.appearanceDirty = false;
+  }
+  return p.clonedBaseId;
+}
+
+bool Puppets::syncEquipment(uint8_t slot, Puppet& p, void* ref) {
+  if (!p.hasLook || !p.equipmentDirty) return false;
+  // Unequip items no longer worn.
+  for (uint32_t oldItem : p.appliedEquipped) {
+    if (std::find(p.look.equipped.begin(), p.look.equipped.end(), oldItem) == p.look.equipped.end()) {
+      game::unequipActorItem(ref, oldItem);
+    }
+  }
+  // Add & equip newly worn items.
+  for (uint32_t newItem : p.look.equipped) {
+    if (std::find(p.appliedEquipped.begin(), p.appliedEquipped.end(), newItem) == p.appliedEquipped.end()) {
+      game::equipActorItem(ref, newItem);
+    }
+  }
+  p.appliedEquipped = p.look.equipped;
+  p.equipmentDirty = false;
+  LOG_INFO("puppet %u (%s): synced %zu equipped item(s)", slot, p.name.c_str(), p.appliedEquipped.size());
+  return true;
+}
+
+void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float yaw, bool equipChanged, uint64_t nowMs) {
+  uint16_t effectiveFlags = (f.stale || p.talkingNpcId != 0) ? uint16_t{0} : f.moveFlags;
+
+  // Velocity-based locomotion fallback: if moveFlags direction bits were missed on the sender,
+  // derive walk/run direction from actual frame-to-frame world displacement.
+  if (!f.stale && p.talkingNpcId == 0 && (effectiveFlags & 0x000Fu) == 0 && p.hasPrevPos && nowMs > p.prevPosAt) {
+    const float dt = static_cast<float>(nowMs - p.prevPosAt) * 0.001f;
+    if (dt >= 0.004f && dt <= 0.5f) {
+      const float vx = (f.pos[0] - p.prevPos[0]) / dt;
+      const float vy = (f.pos[1] - p.prevPos[1]) / dt;
+      const float spd = std::sqrt(vx * vx + vy * vy);
+      if (spd > 18.0f) {
+        const float fwd = vx * std::sin(yaw) + vy * std::cos(yaw);
+        const float lat = vx * std::cos(yaw) - vy * std::sin(yaw);
+        if (std::fabs(fwd) >= std::fabs(lat))
+          effectiveFlags |= (fwd >= 0.0f) ? move::kForward : move::kBackward;
+        else
+          effectiveFlags |= (lat >= 0.0f) ? move::kRight : move::kLeft;
+        effectiveFlags |= (spd > 110.0f) ? move::kRunning : move::kWalking;
+      }
+    }
+  }
+  for (int i = 0; i < 3; ++i) p.prevPos[i] = f.pos[i];
+  p.prevPosAt = nowMs;
+  p.hasPrevPos = true;
+
+  // Feed effectiveFlags into ActorMover::GetMovementFlags hook BEFORE AnimData updates so the
+  // engine keeps slot-1 locomotion alive instead of cancelling it back to Idle every frame.
+  game::setPuppetMoveOverride(ref, effectiveFlags);
+  p.appliedMoveFlags = effectiveFlags;
+
+  const bool wantSneak = !f.stale && (effectiveFlags & move::kSneaking) != 0 && p.talkingNpcId == 0;
+  const bool wantAlert = !f.stale && (f.weaponState & 1u) != 0 && p.talkingNpcId == 0;
+  bool stanceChanged = false;
+
+  if (wantSneak != p.appliedSneak) {
+    game::setActorSneak(ref, wantSneak);
+    p.appliedSneak = wantSneak;
+    stanceChanged = true;
+  }
+  if (wantAlert != p.appliedAlert || (wantAlert && equipChanged)) {
+    game::setActorAlert(ref, wantAlert);
+    p.appliedAlert = wantAlert;
+    stanceChanged = true;
+  }
+
+  uint32_t wantAnim = p.talkingNpcId ? game::anim::kTalking : chooseLocomotionAnim(effectiveFlags, f.stale);
+  const bool changed = wantAnim != p.appliedAnim || stanceChanged;
+  const bool refresh = wantAnim != game::anim::kIdle && (nowMs - p.lastAnimAt >= kAnimRefreshMs);
+  if (changed || refresh) {
+    const uint32_t playFlags = wantAnim == game::anim::kIdle ? 1u : 2u;
+    game::playAnimGroup(ref, wantAnim, playFlags);
+    p.appliedAnim = wantAnim;
+    p.lastAnimAt = nowMs;
+  }
+}
+
+void Puppets::despawn(uint8_t slot, Puppet& p, const char* why) {
+  if (p.npcLookingRefId) {
+    if (void* npc = game::findRef(p.npcLookingRefId)) game::actorStopLook(npc);
+    p.npcLookingRefId = 0;
+  }
+  if (p.refId == 0) return;
+  if (void* ref = game::findRef(p.refId)) {
+    game::clearPuppetMoveOverride(ref);
+    game::unpreparePuppet(ref);
+    const bool ok = game::removeRef(ref);
+    LOG_INFO("puppet %u (%s) ref %08X removed: %s%s", slot, p.name.c_str(), p.refId, why, ok ? "" : " (remove FAILED)");
+  }
+  p.refId = 0;
+  p.appliedEquipped.clear();
+  p.appliedAnim = game::anim::kIdle;
+  p.appliedMoveFlags = 0;
+  p.appliedSneak = false;
+  p.appliedAlert = false;
+  p.lastAnimAt = 0;
+  p.hasPrevPos = false;
+  p.hasHeadPos = false;
+  if (p.hasLook) p.equipmentDirty = true;
+}
+
+void Puppets::despawnAll(const char* why) {
+  for (auto& [slot, p] : puppets_) despawn(slot, p, why);
+}
+
+void Puppets::worldChanged() {
+  game::clearAllPuppetMoveOverrides();
+  for (auto& [slot, p] : puppets_) {
+    p.refId = 0;          // freed with the old world: never touch them again
+    p.clonedBaseId = 0;   // temp base forms are recreated cleanly in the new world
+    p.npcLookingRefId = 0;
+    p.appliedEquipped.clear();
+    p.appliedAnim = game::anim::kIdle;
+    p.appliedMoveFlags = 0;
+    p.appliedSneak = false;
+    p.appliedAlert = false;
+    p.hasPrevPos = false;
+    p.hasHeadPos = false;
+    if (p.hasLook) {
+      p.appearanceDirty = true;
+      p.equipmentDirty = true;
+    }
+  }
+  purgePending_ = true;
+}
+
+void Puppets::purgeLeftovers() {
+  uint32_t ids[32];
+  const size_t found = game::refsInPlayerCell(kBaseForm, ids, 32);
+  size_t removed = 0;
+  for (size_t i = 0; i < found && i < 32; ++i) {
+    bool ours = false;
+    for (const auto& [slot, p] : puppets_)
+      if (p.refId == ids[i]) ours = true;
+    if (ours) continue;
+    if (void* ref = game::findRef(ids[i]); ref && game::removeRef(ref)) ++removed;
+  }
+  if (found)
+    LOG_WARN("purged %zu leftover puppet(s) of %zu found in this cell", removed, found);
+  else
+    LOG_INFO("no leftover puppets in this cell");
+}
+
+void Puppets::frame(uint64_t nowMs, bool inWorld, const game::PlayerSnapshot& me) {
+  if (inWorld && purgePending_) {
+    purgePending_ = false;
+    purgeLeftovers();
+  }
+
+  for (auto& [slot, p] : puppets_) {
+    if (p.lastStateAt && nowMs - p.lastStateAt > kLostMs) {
+      despawn(slot, p, "no updates");
+      continue;
+    }
+    const MotionFrame f = p.motion.sample(nowMs);
+    const bool want = inWorld && f.valid && sameSpace(f, me);
+
+    void* ref = p.refId ? game::findRef(p.refId) : nullptr;
+    if (p.refId && !ref) {
+      LOG_INFO("puppet %u (%s) ref %08X is gone (cell unloaded?)", slot, p.name.c_str(), p.refId);
+      p.refId = 0;
+      p.appliedEquipped.clear();
+      if (p.hasLook) p.equipmentDirty = true;
+    }
+    if (!want) {
+      if (ref) despawn(slot, p, "not in the same place");
+      continue;
+    }
+
+    // If the remote player's face/race/hair/gender changed while spawned, respawn so Gamebryo
+    // builds a fresh 3D model + FaceGen head cleanly.
+    if (ref && p.appearanceDirty) {
+      despawn(slot, p, "appearance updated");
+      ref = nullptr;
+    }
+
+    if (!ref) {
+      if (nowMs < p.retryAt) continue;
+      const uint32_t baseForm = ensureBaseForm(slot, p);
+      p.refId = game::spawnAtPlayer(baseForm);
+      ref = game::findRef(p.refId);
+      if (!ref || !game::freezeActor(ref)) {
+        LOG_ERROR("puppet %u (%s): spawn failed (ref %08X); retrying in %llu ms", slot, p.name.c_str(), p.refId,
+                  static_cast<unsigned long long>(kRetryMs));
+        if (ref) game::removeRef(ref);
+        p.refId = 0;
+        p.retryAt = nowMs + kRetryMs;
+        continue;
+      }
+      if (p.hasLook) p.equipmentDirty = true;
+      LOG_INFO("puppet %u (%s) spawned as ref %08X (base %08X) in cell %08X", slot, p.name.c_str(), p.refId, baseForm, me.cellId);
+    }
+
+    // Apply scale (child/teen/adult) and equipment changes in-place without respawning.
+    if (p.hasLook) game::setRefScale(ref, p.look.scale);
+    const bool equipChanged = syncEquipment(slot, p, ref);
+
+    // If talking to an NPC in this cell, face the NPC and have both look at each other.
+    float yaw = f.yaw;
+    float pitch = f.pitch;
+    if (p.talkingNpcId) {
+      if (void* npcRef = game::findRef(p.talkingNpcId)) {
+        game::RefState npcState;
+        if (game::readRef(npcRef, npcState)) {
+          const float dx = npcState.pos[0] - f.pos[0];
+          const float dy = npcState.pos[1] - f.pos[1];
+          if (dx * dx + dy * dy > 1.0f) {
+            // Fallout 3 yaw: 0 = +Y (north), +pi/2 = +X (east).
+            yaw = std::atan2(dx, dy);
+            pitch = 0.0f;
+          }
+        }
+        if (p.npcLookingRefId != p.talkingNpcId) {
+          game::actorLookAt(ref, npcRef);
+          game::actorLookAt(npcRef, ref);
+          p.npcLookingRefId = p.talkingNpcId;
+        }
+      }
+    }
+
+    if (!game::moveRef(ref, f.pos, yaw, pitch)) LOG_WARN("puppet %u: move failed", slot);
+    updateAnimation(p, ref, f, yaw, equipChanged, nowMs);
+    p.hasHeadPos = game::readRefHeadPos(ref, p.headPos);
+    p.shown = f;
+  }
+}
+
+std::vector<Puppets::TagInfo> Puppets::overlayTags(const game::PlayerSnapshot& me) const {
+  std::vector<TagInfo> out;
+  for (const auto& [slot, p] : puppets_) {
+    if (!p.shown.valid) continue;
+    TagInfo t;
+    t.slot = slot;
+    t.name = p.name.empty() ? ("Player " + std::to_string(slot)) : p.name;
+    t.talkingTo = p.talkingNpcName;
+    for (int i = 0; i < 3; ++i) t.worldPos[i] = p.shown.pos[i];
+    t.hasHeadPos = p.hasHeadPos;
+    for (int i = 0; i < 3; ++i) t.headPos[i] = p.headPos[i];
+    t.scale = p.hasLook ? p.look.scale : 1.0f;
+    t.samePlace = sameSpace(p.shown, me);
+    const float dx = p.shown.pos[0] - me.pos[0];
+    const float dy = p.shown.pos[1] - me.pos[1];
+    const float dz = p.shown.pos[2] - me.pos[2];
+    t.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    // Fallout 3 heading: 0 = +Y (North), clockwise toward +X (East).
+    const float bearingTo = std::atan2(dx, dy);
+    t.relativeBearing = wrapPi(bearingTo - me.rot[2]);
+    out.push_back(std::move(t));
+  }
+  return out;
+}
+
+bool Puppets::teleportTarget(uint8_t slot, uint32_t& worldspace, uint32_t& cell, float pos[3], float& yaw, std::string& name) const {
+  auto it = puppets_.find(slot);
+  if (it == puppets_.end() || !it->second.shown.valid) return false;
+  const auto& f = it->second.shown;
+  worldspace = f.worldspace;
+  cell = f.cell;
+  for (int i = 0; i < 3; ++i) pos[i] = f.pos[i];
+  yaw = f.yaw;
+  name = it->second.name.empty() ? ("Player " + std::to_string(slot)) : it->second.name;
+  return true;
+}
+
+bool Puppets::isPuppetRef(uint32_t refId) const {
+  if (!refId) return false;
+  for (const auto& [slot, p] : puppets_)
+    if (p.refId == refId) return true;
+  return false;
+}
+
+void Puppets::report() const {
+  for (const auto& [slot, p] : puppets_) {
+    if (!p.refId) continue;
+    game::RefState st;
+    if (!game::readRef(game::findRef(p.refId), st)) continue;
+    const float dx = st.pos[0] - p.shown.pos[0], dy = st.pos[1] - p.shown.pos[1], dz = st.pos[2] - p.shown.pos[2];
+    LOG_INFO("puppet %u (%s) ref %08X: cell %08X at (%.0f, %.0f, %.0f) heading %.2f, %.1f off target, anim %u move=%04X weap=%d%s%s", slot,
+             p.name.c_str(), p.refId, st.cellId, st.pos[0], st.pos[1], st.pos[2], st.rotZ, std::sqrt(dx * dx + dy * dy + dz * dz), p.appliedAnim,
+             p.appliedMoveFlags, p.appliedAlert ? 1 : 0, st.disabled ? ", DISABLED" : "", p.shown.stale ? ", stale" : "");
+  }
+}

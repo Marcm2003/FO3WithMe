@@ -1,0 +1,277 @@
+<!-- FO3 Co-op: Native Pip-Boy DATA -> Online tab (injected into MM_MainRect) -->
+<rect name="MM_OnlineRect">
+	<visible>
+		<copy src="MM_Tabline" trait="_CurrentTab"/>
+		<eq> 5 </eq>
+	</visible>
+	<x> 0 </x>
+	<y> 55 </y>
+	<width> 855 </width>
+	<height> 525 </height>
+	<depth> 4 </depth>
+	<locus> &true; </locus>
+
+	<!-- Top Header -->
+	<text name="FO3Coop_OnlineTitle">
+		<font> 4 </font>
+		<x> 20 </x>
+		<y> 8 </y>
+		<string> ONLINE CO-OP </string>
+	</text>
+
+	<text name="FO3Coop_PartyStatus">
+		<font> 2 </font>
+		<justify> &right; </justify>
+		<x> 835 </x>
+		<y> 16 </y>
+		<string> STATUS: SOLO </string>
+	</text>
+
+	<image name="FO3Coop_OnlineDiv">
+		<include src="line.xml"/>
+		<x> 15 </x>
+		<y> 48 </y>
+		<_length> 825 </_length>
+	</image>
+
+	<!-- Vertical separator between Players (left) and Actions/Options (right) -->
+	<image name="FO3Coop_ColDiv">
+		<include src="vertical_fade_line.xml"/>
+		<x> 510 </x>
+		<y> 56 </y>
+		<height> 455 </height>
+	</image>
+
+	<!-- Pending Party Invite Banner (top of left column, visible only when invited) -->
+	<rect name="FO3Coop_InviteBar">
+		<x> 15 </x>
+		<y> 58 </y>
+		<width> 485 </width>
+		<height> 78 </height>
+		<locus> &true; </locus>
+		<visible> &false; </visible>
+
+		<text name="FO3Coop_InviteText">
+			<font> 2 </font>
+			<x> 8 </x>
+			<y> 2 </y>
+			<string> PARTY INVITE </string>
+		</text>
+
+		<hotrect name="FO3Coop_BtnAccept">
+			<include src="super_text_box.xml"/>
+			<id> 520 </id>
+			<_x> 8 </_x>
+			<_y> 30 </_y>
+			<_fixedwidth> 215 </_fixedwidth>
+			<_horbuf> 16 </_horbuf>
+			<_verbuf> 10 </_verbuf>
+			<clicksound> UIMenuOK </clicksound>
+			<string> Accept Invite </string>
+		</hotrect>
+
+		<hotrect name="FO3Coop_BtnDecline">
+			<include src="super_text_box.xml"/>
+			<id> 521 </id>
+			<_x> 240 </_x>
+			<_y> 30 </_y>
+			<_fixedwidth> 215 </_fixedwidth>
+			<_horbuf> 16 </_horbuf>
+			<_verbuf> 10 </_verbuf>
+			<clicksound> UIMenuCancel </clicksound>
+			<string> Decline </string>
+		</hotrect>
+	</rect>
+
+	<!-- Left Column: Connected Players -->
+	<text name="FO3Coop_OnlineEmpty">
+		<font> 2 </font>
+		<x> 25 </x>
+		<y> 76 </y>
+		<visible> &true; </visible>
+		<string> No other players connected. </string>
+	</text>
+
+	<hotrect name="FO3Coop_OnlineRow_0">
+		<include src="super_text_box.xml"/>
+		<id> 500 </id>
+		<_x> 15 </_x>
+		<_y> 144 </_y>
+		<_fixedwidth> 480 </_fixedwidth>
+		<_horbuf> 18 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuPrevNext </clicksound>
+		<visible> &false; </visible>
+		<string> </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_OnlineRow_1">
+		<include src="super_text_box.xml"/>
+		<id> 501 </id>
+		<_x> 15 </_x>
+		<_y> 196 </_y>
+		<_fixedwidth> 480 </_fixedwidth>
+		<_horbuf> 18 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuPrevNext </clicksound>
+		<visible> &false; </visible>
+		<string> </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_OnlineRow_2">
+		<include src="super_text_box.xml"/>
+		<id> 502 </id>
+		<_x> 15 </_x>
+		<_y> 248 </_y>
+		<_fixedwidth> 480 </_fixedwidth>
+		<_horbuf> 18 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuPrevNext </clicksound>
+		<visible> &false; </visible>
+		<string> </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_OnlineRow_3">
+		<include src="super_text_box.xml"/>
+		<id> 503 </id>
+		<_x> 15 </_x>
+		<_y> 300 </_y>
+		<_fixedwidth> 480 </_fixedwidth>
+		<_horbuf> 18 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuPrevNext </clicksound>
+		<visible> &false; </visible>
+		<string> </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_OnlineRow_4">
+		<include src="super_text_box.xml"/>
+		<id> 504 </id>
+		<_x> 15 </_x>
+		<_y> 352 </_y>
+		<_fixedwidth> 480 </_fixedwidth>
+		<_horbuf> 18 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuPrevNext </clicksound>
+		<visible> &false; </visible>
+		<string> </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_OnlineRow_5">
+		<include src="super_text_box.xml"/>
+		<id> 505 </id>
+		<_x> 15 </_x>
+		<_y> 404 </_y>
+		<_fixedwidth> 480 </_fixedwidth>
+		<_horbuf> 18 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuPrevNext </clicksound>
+		<visible> &false; </visible>
+		<string> </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_OnlineRow_6">
+		<include src="super_text_box.xml"/>
+		<id> 506 </id>
+		<_x> 15 </_x>
+		<_y> 456 </_y>
+		<_fixedwidth> 480 </_fixedwidth>
+		<_horbuf> 18 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuPrevNext </clicksound>
+		<visible> &false; </visible>
+		<string> </string>
+	</hotrect>
+
+	<!-- Right Column: Player, Party & Co-op Options -->
+	<hotrect name="FO3Coop_BtnTravel">
+		<include src="super_text_box.xml"/>
+		<id> 510 </id>
+		<_x> 530 </_x>
+		<_y> 66 </_y>
+		<_fixedwidth> 305 </_fixedwidth>
+		<_horbuf> 16 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuOK </clicksound>
+		<string> Fast Travel to Player </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_BtnInvite">
+		<include src="super_text_box.xml"/>
+		<id> 511 </id>
+		<_x> 530 </_x>
+		<_y> 122 </_y>
+		<_fixedwidth> 305 </_fixedwidth>
+		<_horbuf> 16 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuOK </clicksound>
+		<string> Invite to Party </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_BtnParty">
+		<include src="super_text_box.xml"/>
+		<id> 512 </id>
+		<_x> 530 </_x>
+		<_y> 178 </_y>
+		<_fixedwidth> 305 </_fixedwidth>
+		<_horbuf> 16 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuOK </clicksound>
+		<string> Create Party </string>
+	</hotrect>
+
+	<image name="FO3Coop_OptDiv">
+		<include src="line.xml"/>
+		<x> 530 </x>
+		<y> 244 </y>
+		<_length> 305 </_length>
+	</image>
+
+	<hotrect name="FO3Coop_BtnQuestSync">
+		<include src="super_text_box.xml"/>
+		<id> 513 </id>
+		<_x> 530 </_x>
+		<_y> 262 </_y>
+		<_fixedwidth> 305 </_fixedwidth>
+		<_horbuf> 16 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuOK </clicksound>
+		<string> Quest Sync: Party </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_BtnNametags">
+		<include src="super_text_box.xml"/>
+		<id> 514 </id>
+		<_x> 530 </_x>
+		<_y> 318 </_y>
+		<_fixedwidth> 305 </_fixedwidth>
+		<_horbuf> 16 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuOK </clicksound>
+		<string> Nametags: On </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_BtnDialogue">
+		<include src="super_text_box.xml"/>
+		<id> 515 </id>
+		<_x> 530 </_x>
+		<_y> 374 </_y>
+		<_fixedwidth> 305 </_fixedwidth>
+		<_horbuf> 16 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuOK </clicksound>
+		<string> Dialogue Box: On </string>
+	</hotrect>
+
+	<hotrect name="FO3Coop_BtnVisuals">
+		<include src="super_text_box.xml"/>
+		<id> 516 </id>
+		<_x> 530 </_x>
+		<_y> 430 </_y>
+		<_fixedwidth> 305 </_fixedwidth>
+		<_horbuf> 16 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<clicksound> UIMenuOK </clicksound>
+		<string> Visuals: Off </string>
+	</hotrect>
+</rect>

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 54" width="960" height="54" role="img" aria-label="Fallout 3 Co-op Live Compass">
+  <defs>
+    <filter id="cg" x="-30%" y="-50%" width="160%" height="200%">
+      <feGaussianBlur stdDeviation="2.2" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <style>
+    .lbl  { font-family: 'Consolas', 'Courier New', monospace; fill: #24ff88; font-size: 13px; font-weight: bold; }
+    .sub  { font-family: 'Consolas', 'Courier New', monospace; font-size: 11px; font-weight: bold; }
+    .ally { animation: allyMove 6s ease-in-out infinite; }
+    .other{ animation: otherMove 7.5s ease-in-out infinite; }
+    @keyframes allyMove  { 0%, 100% { transform: translateX(-90px); } 50% { transform: translateX(115px); } }
+    @keyframes otherMove { 0%, 100% { transform: translateX(130px); } 50% { transform: translateX(-110px); } }
+  </style>
+  <!-- Compass Container -->
+  <rect x="130" y="6" width="700" height="42" rx="4" fill="#07140c" fill-opacity="0.9" stroke="#189e55" stroke-width="1.2"/>
+  <path d="M130,18 L130,6 L146,6 M814,6 L830,6 L830,18 M130,36 L130,48 L146,48 M814,48 L830,48 L830,36" fill="none" stroke="#24ff88" stroke-width="2.2" filter="url(#cg)"/>
+
+  <!-- Horizon Rail + Cardinal Ticks -->
+  <line x1="154" y1="28" x2="806" y2="28" stroke="#24ff88" stroke-opacity="0.55" stroke-width="1.5"/>
+  <g stroke="#24ff88" stroke-opacity="0.6" stroke-width="1.5">
+    <line x1="200" y1="22" x2="200" y2="33"/>
+    <line x1="340" y1="22" x2="340" y2="33"/>
+    <line x1="480" y1="20" x2="480" y2="35"/>
+    <line x1="620" y1="22" x2="620" y2="33"/>
+    <line x1="760" y1="22" x2="760" y2="33"/>
+  </g>
+  <text x="195" y="44" class="lbl">W</text>
+  <text x="331" y="44" class="lbl">NW</text>
+  <text x="475" y="44" class="lbl">N</text>
+  <text x="612" y="44" class="lbl">NE</text>
+  <text x="756" y="44" class="lbl">E</text>
+
+  <!-- Friendly NPC Green Pill (Vanilla) -->
+  <rect x="276" y="17" width="4.5" height="16" rx="2" fill="#24ff88" filter="url(#cg)"/>
+  <text x="266" y="14" class="sub" fill="#24ff88">NPC</text>
+
+  <!-- Animated Party Member Cyan Pill -->
+  <g class="ally">
+    <rect x="478" y="16" width="5" height="18" rx="2.2" fill="#41dcff" filter="url(#cg)"/>
+    <text x="462" y="13" class="sub" fill="#41dcff">PARTY</text>
+  </g>
+
+  <!-- Animated Other Wastelander Amber Pill -->
+  <g class="other">
+    <rect x="478" y="17" width="4.5" height="16" rx="2" fill="#ffc34b" filter="url(#cg)"/>
+    <text x="457" y="13" class="sub" fill="#ffc34b">PLAYER</text>
+  </g>
+</svg>

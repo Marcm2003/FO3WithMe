@@ -1,0 +1,308 @@
+#include "fo3coop/protocol.h"
+
+#include <algorithm>
+
+namespace fo3coop {
+
+void PlayerInfo::write(ByteWriter& w) const {
+  w.u8(slot);
+  w.boolean(isHost);
+  w.str(playerId);
+  w.str(name);
+}
+bool PlayerInfo::read(ByteReader& r) {
+  return r.u8(slot) && r.boolean(isHost) && r.str(playerId, kMaxIdLen) && r.str(name, kMaxNameLen);
+}
+
+void Hello::write(ByteWriter& w) const {
+  w.u16(protocol);
+  w.str(modVersion);
+  w.u8(static_cast<uint8_t>(role));
+  w.str(hostToken);
+  w.str(playerId);
+  w.str(playerName);
+  compat.write(w);
+}
+bool Hello::read(ByteReader& r) {
+  uint8_t rl = 0;
+  if (!r.u16(protocol) || !r.str(modVersion, 32) || !r.u8(rl)) return false;
+  if (rl > static_cast<uint8_t>(Role::Host)) return false;
+  role = static_cast<Role>(rl);
+  return r.str(hostToken, kMaxTokenLen) && r.str(playerId, kMaxIdLen) && r.str(playerName, kMaxNameLen) && compat.read(r);
+}
+
+void Welcome::write(ByteWriter& w) const {
+  w.u8(slot);
+  w.u8(static_cast<uint8_t>(players.size()));
+  for (const auto& p : players) p.write(w);
+}
+bool Welcome::read(ByteReader& r) {
+  uint8_t n = 0;
+  if (!r.u8(slot) || !r.u8(n) || n > kMaxPlayers) return false;
+  players.assign(n, {});
+  for (auto& p : players)
+    if (!p.read(r)) return false;
+  return true;
+}
+
+void Reject::write(ByteWriter& w) const {
+  w.u8(static_cast<uint8_t>(reason));
+  w.str(detail);
+}
+bool Reject::read(ByteReader& r) {
+  uint8_t v = 0;
+  if (!r.u8(v)) return false;
+  reason = static_cast<RejectReason>(v);
+  return r.str(detail, kMaxDetailLen);
+}
+
+void SessionState::write(ByteWriter& w) const {
+  w.u8(static_cast<uint8_t>(phase));
+  w.str(detail);
+}
+bool SessionState::read(ByteReader& r) {
+  uint8_t v = 0;
+  if (!r.u8(v) || v > static_cast<uint8_t>(Phase::Ended)) return false;
+  phase = static_cast<Phase>(v);
+  return r.str(detail, kMaxDetailLen);
+}
+
+void HostStatus::write(ByteWriter& w) const {
+  w.boolean(inWorld);
+  w.boolean(acceptsGuests);
+  w.boolean(worldSync);
+  w.str(worldId);
+}
+bool HostStatus::read(ByteReader& r) {
+  return r.boolean(inWorld) && r.boolean(acceptsGuests) && r.boolean(worldSync) && r.str(worldId, kMaxIdLen);
+}
+
+void SnapshotBegin::write(ByteWriter& w) const {
+  w.u32(transferId);
+  w.u64(seq);
+  w.u32(size);
+  w.u32(crc);
+}
+bool SnapshotBegin::read(ByteReader& r) { return r.u32(transferId) && r.u64(seq) && r.u32(size) && r.u32(crc); }
+
+void SnapshotChunk::write(ByteWriter& w) const {
+  w.u32(transferId);
+  w.u32(offset);
+  w.blob(data);
+}
+bool SnapshotChunk::read(ByteReader& r) { return r.u32(transferId) && r.u32(offset) && r.blob(data, kSnapshotChunk); }
+
+void SnapshotAbort::write(ByteWriter& w) const {
+  w.u32(transferId);
+  w.str(reason);
+}
+bool SnapshotAbort::read(ByteReader& r) { return r.u32(transferId) && r.str(reason, kMaxDetailLen); }
+
+void EventPropose::write(ByteWriter& w) const {
+  w.u16(kind);
+  w.blob(payload);
+}
+bool EventPropose::read(ByteReader& r) { return r.u16(kind) && r.blob(payload, kMaxEventPayload); }
+
+void EventCommit::write(ByteWriter& w) const {
+  w.u64(seq);
+  w.u8(origin);
+  w.u16(kind);
+  w.blob(payload);
+}
+bool EventCommit::read(ByteReader& r) {
+  return r.u64(seq) && r.u8(origin) && r.u16(kind) && r.blob(payload, kMaxEventPayload);
+}
+
+void ContainerGrant::write(ByteWriter& w) const {
+  w.u32(ref);
+  w.boolean(granted);
+  w.u8(holder);
+}
+bool ContainerGrant::read(ByteReader& r) { return r.u32(ref) && r.boolean(granted) && r.u8(holder); }
+
+void CellPresence::write(ByteWriter& w) const {
+  w.boolean(paused);
+  w.u8(static_cast<uint8_t>(cells.size()));
+  for (uint32_t c : cells) w.u32(c);
+}
+bool CellPresence::read(ByteReader& r) {
+  uint8_t n = 0;
+  if (!r.boolean(paused) || !r.u8(n) || n > kMaxCells) return false;
+  cells.assign(n, 0);
+  for (auto& c : cells)
+    if (!r.u32(c)) return false;
+  return true;
+}
+
+void CellOwner::write(ByteWriter& w) const {
+  w.u32(cell);
+  w.u8(owner);
+}
+bool CellOwner::read(ByteReader& r) { return r.u32(cell) && r.u8(owner); }
+
+void PlayerState::write(ByteWriter& w) const {
+  w.u8(slot);
+  w.u32(timeMs);
+  w.u32(worldspace);
+  w.u32(cell);
+  for (float f : pos) w.f32(f);
+  w.f32(rotX);
+  w.f32(rotZ);
+  w.u16(moveFlags);
+  w.u8(weaponState);
+  w.u8(health);
+}
+bool PlayerState::read(ByteReader& r) {
+  return r.u8(slot) && r.u32(timeMs) && r.u32(worldspace) && r.u32(cell) && r.f32(pos[0]) && r.f32(pos[1]) && r.f32(pos[2]) &&
+         r.f32(rotX) && r.f32(rotZ) && r.u16(moveFlags) && r.u8(weaponState) && r.u8(health);
+}
+
+namespace {
+
+template <class T, class WriteOne>
+void writeList(ByteWriter& w, const std::vector<T>& v, WriteOne one) {
+  w.u8(static_cast<uint8_t>(v.size()));
+  for (const T& x : v) one(x);
+}
+
+template <class T, class ReadOne>
+bool readList(ByteReader& r, std::vector<T>& v, size_t max, ReadOne one) {
+  uint8_t n = 0;
+  if (!r.u8(n) || n > max) return false;
+  v.assign(n, T{});
+  for (T& x : v)
+    if (!one(x)) return false;
+  return true;
+}
+
+}  // namespace
+
+void PlayerLook::write(ByteWriter& w) const {
+  w.u8(slot);
+  w.boolean(female);
+  w.u32(race);
+  w.u32(hair);
+  w.u32(eyes);
+  w.u32(hairColor);
+  w.f32(hairLength);
+  w.f32(height);
+  w.f32(weight);
+  w.f32(scale);
+  writeList(w, headParts, [&](uint32_t x) { w.u32(x); });
+  writeList(w, faceGeometry, [&](float x) { w.f32(x); });
+  writeList(w, faceAsymmetry, [&](float x) { w.f32(x); });
+  writeList(w, faceTexture, [&](float x) { w.f32(x); });
+  writeList(w, equipped, [&](uint32_t x) { w.u32(x); });
+}
+bool PlayerLook::read(ByteReader& r) {
+  return r.u8(slot) && r.boolean(female) && r.u32(race) && r.u32(hair) && r.u32(eyes) && r.u32(hairColor) && r.f32(hairLength) &&
+         r.f32(height) && r.f32(weight) && r.f32(scale) && readList(r, headParts, kMaxLookForms, [&](uint32_t& x) { return r.u32(x); }) &&
+         readList(r, faceGeometry, kMaxFaceValues, [&](float& x) { return r.f32(x); }) &&
+         readList(r, faceAsymmetry, kMaxFaceValues, [&](float& x) { return r.f32(x); }) &&
+         readList(r, faceTexture, kMaxFaceValues, [&](float& x) { return r.f32(x); }) &&
+         readList(r, equipped, kMaxLookForms, [&](uint32_t& x) { return r.u32(x); });
+}
+
+void Talk::write(ByteWriter& w) const {
+  w.u8(slot);
+  w.u8(static_cast<uint8_t>(kind));
+  w.u32(npc);
+  w.u8(speaker);
+  w.str(npcName);
+  w.str(text);
+}
+bool Talk::read(ByteReader& r) {
+  uint8_t k = 0;
+  if (!r.u8(slot) || !r.u8(k) || k > static_cast<uint8_t>(TalkKind::Busy)) return false;
+  kind = static_cast<TalkKind>(k);
+  return r.u32(npc) && r.u8(speaker) && speaker <= 1 && r.str(npcName, kMaxNameLen * 2) && r.str(text, kMaxTalkText);
+}
+
+void NpcBatch::write(ByteWriter& w) const {
+  w.u32(timeMs);
+  w.u32(worldspace);
+  w.u32(cell);
+  const size_t n = (std::min)(npcs.size(), kMaxNpcBatch);
+  w.u8(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    const auto& npc = npcs[i];
+    w.u32(npc.refId);
+    for (float v : npc.pos) w.f32(v);
+    w.f32(npc.rotZ);
+    w.u16(npc.moveFlags);
+    w.u8(npc.weaponState);
+    w.u8(npc.flags);
+  }
+}
+bool NpcBatch::read(ByteReader& r) {
+  if (!r.u32(timeMs) || !r.u32(worldspace) || !r.u32(cell)) return false;
+  return readList(r, npcs, kMaxNpcBatch, [&](NpcPose& npc) {
+    return r.u32(npc.refId) && r.f32(npc.pos[0]) && r.f32(npc.pos[1]) && r.f32(npc.pos[2]) && r.f32(npc.rotZ) && r.u16(npc.moveFlags) &&
+           r.u8(npc.weaponState) && r.u8(npc.flags);
+  });
+}
+
+void PartyMsg::write(ByteWriter& w) const {
+  w.u8(static_cast<uint8_t>(op));
+  w.u8(fromSlot);
+  w.u8(targetSlot);
+  const size_t n = (std::min)(members.size(), static_cast<size_t>(kMaxPlayers));
+  w.u8(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    w.u8(members[i].slot);
+    w.u8(members[i].partyId);
+  }
+}
+bool PartyMsg::read(ByteReader& r) {
+  uint8_t o = 0;
+  if (!r.u8(o) || o > static_cast<uint8_t>(PartyOp::Sync) || !r.u8(fromSlot) || !r.u8(targetSlot)) return false;
+  op = static_cast<PartyOp>(o);
+  return readList(r, members, kMaxPlayers, [&](PartyEntry& e) { return r.u8(e.slot) && r.u8(e.partyId); });
+}
+
+Channel channelOf(Msg m) {
+  switch (m) {
+    case Msg::Hello:
+    case Msg::Welcome:
+    case Msg::Reject:
+    case Msg::PlayerJoined:
+    case Msg::PlayerLeft:
+    case Msg::SessionState:
+    case Msg::HostStatus:
+      return Channel::Control;
+    case Msg::PlayerState:
+    case Msg::NpcSync:
+      return Channel::State;
+    default:
+      return Channel::World;
+  }
+}
+
+const char* nameOf(RejectReason r) {
+  switch (r) {
+    case RejectReason::ProtocolMismatch: return "protocol-mismatch";
+    case RejectReason::Incompatible: return "incompatible";
+    case RejectReason::Full: return "full";
+    case RejectReason::BadHostToken: return "bad-host-token";
+    case RejectReason::HostAlreadyPresent: return "host-already-present";
+    case RejectReason::AlreadyConnected: return "already-connected";
+    case RejectReason::Malformed: return "malformed";
+  }
+  return "unknown";
+}
+
+const char* nameOf(Phase p) {
+  switch (p) {
+    case Phase::Handshake: return "handshake";
+    case Phase::Waiting: return "waiting";
+    case Phase::Transfer: return "transfer";
+    case Phase::Loading: return "loading";
+    case Phase::CatchUp: return "catch-up";
+    case Phase::Live: return "live";
+    case Phase::Ended: return "ended";
+  }
+  return "unknown";
+}
+
+}  // namespace fo3coop

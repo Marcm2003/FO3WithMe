@@ -1,0 +1,220 @@
+#include <doctest/doctest.h>
+
+#include <limits>
+
+#include "fo3coop/compat.h"
+#include "fo3coop/crc32.h"
+#include "fo3coop/protocol.h"
+
+using namespace fo3coop;
+
+TEST_CASE("crc32 matches the reference value") {
+  const char* s = "123456789";
+  CHECK(crc32(s, 9) == 0xCBF43926u);
+  // Continuing a running CRC equals one pass.
+  CHECK(crc32(s + 4, 5, crc32(s, 4)) == 0xCBF43926u);
+}
+
+TEST_CASE("byte reader refuses truncated, oversized and non-finite fields") {
+  ByteWriter w;
+  w.u16(5);
+  w.raw("abc", 3);  // says 5 bytes, has 3
+  ByteReader r(w.data());
+  std::string s;
+  CHECK_FALSE(r.str(s, 100));
+  CHECK_FALSE(r.ok());
+
+  ByteWriter w2;
+  w2.str("toolong");
+  ByteReader r2(w2.data());
+  CHECK_FALSE(r2.str(s, 3));
+
+  ByteWriter w3;
+  w3.f32(std::numeric_limits<float>::quiet_NaN());
+  ByteReader r3(w3.data());
+  float f = 0;
+  CHECK_FALSE(r3.f32(f));
+
+  ByteWriter w4;
+  w4.u8(2);  // not a bool
+  ByteReader r4(w4.data());
+  bool b = false;
+  CHECK_FALSE(r4.boolean(b));
+}
+
+TEST_CASE("every message survives a round trip") {
+  Hello h;
+  h.modVersion = "0.1.0";
+  h.role = Role::Host;
+  h.hostToken = "secret";
+  h.playerId = "player-42";
+  h.playerName = "Marc";
+  h.compat.exeCrc = 1;
+  h.compat.exeSize = 2;
+  h.compat.foseVersion = kFoseMinVersion;
+  h.compat.plugins = {{"Fallout3.esm", 10, 20}, {"Zeta.esm", 30, 40}};
+  Hello h2;
+  REQUIRE(decode(encode(h), h2));
+  CHECK(h2.playerName == "Marc");
+  CHECK(h2.role == Role::Host);
+  CHECK(h2.compat.plugins.size() == 2);
+  CHECK(h2.compat.plugins[1].name == "Zeta.esm");
+  CHECK(compatDiff(h.compat, h2.compat).empty());
+
+  PlayerState s;
+  s.slot = 3;
+  s.timeMs = 77;
+  s.cell = 0xABCDEF;
+  s.pos[0] = 1.5f;
+  s.pos[2] = -9.25f;
+  s.rotZ = 3.14f;
+  s.moveFlags = 0x1234;
+  s.health = 200;
+  PlayerState s2;
+  REQUIRE(decode(encode(s), s2));
+  CHECK(s2.pos[2] == -9.25f);
+  CHECK(s2.moveFlags == 0x1234);
+
+  EventCommit e{99, 2, 5, {1, 2, 3}};
+  EventCommit e2;
+  REQUIRE(decode(encode(e), e2));
+  CHECK(e2.seq == 99);
+  CHECK(e2.payload == std::vector<uint8_t>{1, 2, 3});
+
+  CellPresence c{true, {1, 2, 3}};
+  CellPresence c2;
+  REQUIRE(decode(encode(c), c2));
+  CHECK(c2.paused);
+  CHECK(c2.cells.size() == 3);
+
+  PlayerLook look;
+  look.slot = 2;
+  look.female = true;
+  look.race = 0x00000019;
+  look.hair = 0x00022E4E;
+  look.eyes = 0x00004252;
+  look.hairColor = 0xFF332211;
+  look.hairLength = 0.75f;
+  look.height = 1.02f;
+  look.weight = 48.5f;
+  look.scale = 0.85f;
+  look.headParts = {0x00027F9D};
+  look.faceGeometry = {0.1f, -0.2f, 0.3f};
+  look.faceAsymmetry = {0.05f};
+  look.faceTexture = {0.5f, 0.25f};
+  look.equipped = {0x0001CBDC, 0x0000434F};
+  PlayerLook look2;
+  REQUIRE(decode(encode(look), look2));
+  CHECK(look2 == look);
+
+  Talk t;
+  t.slot = 1;
+  t.kind = TalkKind::Line;
+  t.npc = 0x00003B3D;
+  t.speaker = 1;
+  t.npcName = "Lucas Simms";
+  t.text = "Tell me about Megaton.";
+  Talk t2;
+  REQUIRE(decode(encode(t), t2));
+  CHECK(t2.kind == TalkKind::Line);
+  CHECK(t2.npc == 0x00003B3D);
+  CHECK(t2.speaker == 1);
+  CHECK(t2.npcName == "Lucas Simms");
+  CHECK(t2.text == "Tell me about Megaton.");
+
+  QuestStageEvent qs{0x00014E96, 20};
+  QuestStageEvent qs2;
+  REQUIRE(QuestStageEvent::decode(qs.encode(), qs2));
+  CHECK(qs2.questId == 0x00014E96);
+  CHECK(qs2.stage == 20);
+
+  QuestObjectiveEvent qo{0x00014E96, 10, QuestObjectiveOp::Completed, true};
+  QuestObjectiveEvent qo2;
+  REQUIRE(QuestObjectiveEvent::decode(qo.encode(), qo2));
+  CHECK(qo2.questId == 0x00014E96);
+  CHECK(qo2.index == 10);
+  CHECK(qo2.op == QuestObjectiveOp::Completed);
+  CHECK(qo2.value);
+
+  NpcBatch nb;
+  nb.timeMs = 12345;
+  nb.worldspace = 0;
+  nb.cell = 0x0001EA54;
+  nb.npcs.push_back(NpcPose{0x00019FD9, {10.5f, -20.25f, 3.0f}, 1.57f, move::kForward | move::kRunning, 1, 0});
+  NpcBatch nb2;
+  REQUIRE(decode(encode(nb), nb2));
+  CHECK(nb2.timeMs == 12345);
+  CHECK(nb2.cell == 0x0001EA54);
+  REQUIRE(nb2.npcs.size() == 1);
+  CHECK(nb2.npcs[0].refId == 0x00019FD9);
+  CHECK(nb2.npcs[0].moveFlags == (move::kForward | move::kRunning));
+  CHECK(nb2.npcs[0].weaponState == 1);
+
+  PartyMsg pm;
+  pm.op = PartyOp::Sync;
+  pm.fromSlot = 1;
+  pm.targetSlot = 2;
+  pm.members = {{1, 1}, {2, 1}, {3, 3}};
+  PartyMsg pm2;
+  REQUIRE(decode(encode(pm), pm2));
+  CHECK(pm2.op == PartyOp::Sync);
+  CHECK(pm2.fromSlot == 1);
+  CHECK(pm2.targetSlot == 2);
+  REQUIRE(pm2.members.size() == 3);
+  CHECK(pm2.members[1].slot == 2);
+  CHECK(pm2.members[1].partyId == 1);
+}
+
+TEST_CASE("decode refuses the wrong type and trailing bytes") {
+  auto bytes = encode(Loaded{5});
+  CatchUpDone wrong;
+  CHECK_FALSE(decode(bytes, wrong));
+  bytes.push_back(0);
+  Loaded l;
+  CHECK_FALSE(decode(bytes, l));
+}
+
+TEST_CASE("decode refuses oversize collections") {
+  ByteWriter w;
+  w.u8(static_cast<uint8_t>(Msg::CellPresence));
+  w.boolean(false);
+  w.u8(static_cast<uint8_t>(kMaxCells + 1));
+  for (size_t i = 0; i <= kMaxCells; ++i) w.u32(static_cast<uint32_t>(i));
+  CellPresence c;
+  CHECK_FALSE(decode(w.data(), c));
+}
+
+TEST_CASE("compatibility differences are named") {
+  CompatProfile host;
+  host.exeCrc = 1;
+  host.exeSize = 1;
+  host.foseVersion = kFoseMinVersion;
+  host.plugins = {{"Fallout3.esm", 1, 1}, {"Anchorage.esm", 1, 1}, {"ThePitt.esm", 1, 1}};
+
+  CompatProfile missing = host;
+  missing.plugins.pop_back();
+  auto d = compatDiff(host, missing);
+  REQUIRE(d.size() == 1);
+  CHECK(d[0].find("ThePitt.esm") != std::string::npos);
+
+  CompatProfile changed = host;
+  changed.plugins[1].crc = 2;
+  d = compatDiff(host, changed);
+  REQUIRE(d.size() == 1);
+  CHECK(d[0].find("Anchorage.esm") != std::string::npos);
+
+  CompatProfile reordered = host;
+  std::swap(reordered.plugins[1], reordered.plugins[2]);
+  d = compatDiff(host, reordered);
+  REQUIRE(d.size() == 1);
+  CHECK(d[0].find("load order") != std::string::npos);
+
+  CompatProfile exe = host;
+  exe.exeCrc = 9;
+  CHECK(compatDiff(host, exe).size() == 1);
+
+  // Plugin names compare case-insensitively, like Windows.
+  CompatProfile cased = host;
+  cased.plugins[0].name = "FALLOUT3.ESM";
+  CHECK(compatDiff(host, cased).empty());
+}

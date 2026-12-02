@@ -1,0 +1,108 @@
+#pragma once
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "fo3coop/motion.h"
+#include "fo3coop/protocol.h"
+#include "game.h"
+
+// Remote players drawn as actors in this game (M1, "Ghosts").
+//
+// Each remote player gets a temporary cloned TESNPC base form (never saved in .fos) carrying their
+// exact race/face/hair/gender/name, and an actor reference placed while in the same space. The
+// actor is restrained, ghosted, marked as a PlayerTeammate (compass & local-map ally), dressed
+// with their equipped items, and driven every frame with position, look yaw+pitch, sneak, weapon
+// alert, and walk/run/strafe/talking animations. Puppets are removed right before every save and
+// come back on the next frame; leftovers from a crash are purged after every load.
+class Puppets {
+public:
+  static constexpr uint32_t kBaseForm = 0x000568DF;  // CGPresetCaucasianM06, Fallout3.esm (RE-NOTES)
+
+  struct TagInfo {
+    uint8_t slot = 0;
+    std::string name;
+    std::string talkingTo;  // non-empty when talking to an NPC
+    float worldPos[3] = {0, 0, 0};
+    float headPos[3] = {0, 0, 0};
+    bool hasHeadPos = false;
+    float scale = 1.0f;
+    float distance = 0;
+    float relativeBearing = 0;  // radians relative to local player's heading (-pi..pi; 0 = straight ahead)
+    bool samePlace = false;
+  };
+
+  void onState(const fo3coop::PlayerState& s, uint64_t nowMs);
+  void onLook(const fo3coop::PlayerLook& look);
+  void setName(uint8_t slot, const std::string& name);
+  void setTalkingNpc(uint8_t slot, uint32_t npcRefId, const std::string& npcName);
+  void onPlayerLeft(uint8_t slot);
+
+  // Once per frame on the main thread, between frames. `me` matters only when `inWorld`.
+  void frame(uint64_t nowMs, bool inWorld, const game::PlayerSnapshot& me);
+
+  // Takes every puppet out of the world (before a save; when the session ends). They come back on
+  // the next frame if they should be there.
+  void despawnAll(const char* why);
+
+  // A save was loaded, a new game started or we went to the main menu: our references went with
+  // the old world. Forget them, and purge leftovers once the new world is up.
+  void worldChanged();
+
+  // Snapshot of remote players for the HUD/3D overlay (nametags + compass markers).
+  std::vector<TagInfo> overlayTags(const game::PlayerSnapshot& me) const;
+
+  // Looks up the latest known location of a remote player for Pip-Boy Online teleport.
+  bool teleportTarget(uint8_t slot, uint32_t& worldspace, uint32_t& cell, float pos[3], float& yaw, std::string& name) const;
+
+  // True if `refId` belongs to one of our remote player puppets (so we don't open NPC dialogue on them).
+  bool isPuppetRef(uint32_t refId) const;
+
+  void report() const;
+
+private:
+  struct Puppet {
+    fo3coop::MotionBuffer motion;
+    std::string name;
+    fo3coop::PlayerLook look;
+    bool hasLook = false;
+    bool appearanceDirty = false;  // body/face/hair/race/gender changed -> rebuild base + respawn
+    bool equipmentDirty = false;
+    uint32_t clonedBaseId = 0;
+    uint32_t refId = 0;
+    uint64_t retryAt = 0;
+    uint64_t lastStateAt = 0;
+    fo3coop::MotionFrame shown;
+
+    // Applied state on the live actor reference (so we only call engine fns on changes).
+    std::vector<uint32_t> appliedEquipped;
+    uint32_t appliedAnim = game::anim::kIdle;
+    uint32_t appliedMoveFlags = 0;
+    uint64_t lastAnimAt = 0;
+    bool appliedSneak = false;
+    bool appliedAlert = false;
+
+    // Smoothed velocity fallback & live 3D head bone position.
+    float prevPos[3] = {0, 0, 0};
+    uint64_t prevPosAt = 0;
+    bool hasPrevPos = false;
+    float headPos[3] = {0, 0, 0};
+    bool hasHeadPos = false;
+
+    // Active NPC conversation state (when remote player is talking to an NPC).
+    uint32_t talkingNpcId = 0;
+    std::string talkingNpcName;
+    uint32_t npcLookingRefId = 0;  // NPC we told to look at this puppet
+  };
+
+  bool sameSpace(const fo3coop::MotionFrame& f, const game::PlayerSnapshot& me) const;
+  uint32_t ensureBaseForm(uint8_t slot, Puppet& p);
+  bool syncEquipment(uint8_t slot, Puppet& p, void* ref);
+  void updateAnimation(Puppet& p, void* ref, const fo3coop::MotionFrame& f, float yaw, bool equipChanged, uint64_t nowMs);
+  void despawn(uint8_t slot, Puppet& p, const char* why);
+  void purgeLeftovers();
+
+  std::map<uint8_t, Puppet> puppets_;
+  bool purgePending_ = true;
+};

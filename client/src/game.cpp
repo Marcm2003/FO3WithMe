@@ -1,0 +1,1170 @@
+#include "game.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
+
+#include "patch.h"
+
+namespace game {
+namespace {
+
+// docs/RE-NOTES.md, "In use" & M1/M5 tables.
+constexpr uintptr_t kThePlayer = 0x0107A104;             // PlayerCharacter**
+constexpr uintptr_t kDataHandler = 0x0106CDCC;           // DataHandler**
+constexpr uintptr_t kNiRenderer = 0x0108F048;            // NiDX9Renderer**
+constexpr uintptr_t kWorldSceneGraph = 0x0107A224;       // SceneGraph**
+constexpr uintptr_t kInterfaceManager = 0x01075B24;      // InterfaceManager**
+constexpr uintptr_t kHudMainMenu = 0x010762B4;           // HUDMainMenu**
+constexpr uintptr_t kHudColorData = 0x01075B78;          // Setting uHUDColor:Interface .data.u (RGBA)
+constexpr uintptr_t kPipboyColorData = 0x01075B88;       // Setting uPipboyColor:Interface .data.u (RGBA)
+constexpr uintptr_t kScreenWidth = 0x00F4CC4C;           // int viewport width (InterfaceManager)
+constexpr uintptr_t kScreenHeight = 0x00F4CC50;          // int viewport height (InterfaceManager)
+constexpr uintptr_t kBip01HeadStr = 0x0106E7CC;          // NiFixedString* "Bip01 Head"
+constexpr uintptr_t kFindNodeByName = 0x00470700;        // cdecl NiAVObject* (NiNode*, NiFixedString*)
+constexpr uintptr_t kStartMenu = 0x010770AC;             // StartMenu**
+constexpr uintptr_t kMenuVisArray = 0x011793DB;          // bool[0x3C], indexed by menuType - 0x3E9
+constexpr uintptr_t kGameHeap = 0x01090A78;              // GameHeap singleton
+constexpr uintptr_t kDialogMenu = 0x01076138;            // DialogMenu**
+constexpr uintptr_t kQueueUIMessage = 0x0061B850;        // bool (msg, emotion, dds, sound, seconds)
+constexpr uintptr_t kLookupFormByID = 0x00455190;        // TESForm* (UInt32)
+constexpr uintptr_t kFormHeapAllocate = 0x00401000;      // void* (size_t)
+constexpr uintptr_t kCreateFormInstance = 0x0043CDA0;    // TESForm* (uint8_t typeID)
+constexpr uintptr_t kDataHandlerAddForm = 0x00444630;    // thiscall uint32_t (DataHandler*, TESForm*)
+constexpr uintptr_t kStringSet = 0x004019C0;             // thiscall void (BSStringT*, const char*, int)
+constexpr uintptr_t kFaceGenResize = 0x0055A0A0;         // thiscall void (FaceGenVec*, size_t, float)
+constexpr uintptr_t kGetExtraContChanges = 0x0040AB00;   // thiscall ExtraContainerChanges* (ExtraDataList*)
+constexpr uintptr_t kPlaceAtMe = 0x00539280;             // TESObjectREFR* (target, form, count, distance, direction, health)
+constexpr uintptr_t kSetPosAxis = 0x00522910;            // void (ref, char axis, float value)
+constexpr uintptr_t kSetAngleAxis = 0x00522B50;          // void (ref, char axis, float degrees)
+constexpr uintptr_t kRefSetScale = 0x004EBB30;           // thiscall void (TESObjectREFR*, float)
+constexpr uintptr_t kTileGetFloat = 0x00BECF40;          // thiscall float (Tile*, uint32_t traitId)
+constexpr uintptr_t kGetTileMenu = 0x00BEAF00;           // cdecl TileMenu* (uint32_t menuType)
+constexpr uintptr_t kFindTileChild = 0x00BEB8C0;         // cdecl Tile* (Tile* parent, const char* name)
+constexpr uintptr_t kGameHeapAlloc = 0x0086B930;         // thiscall void* (GameHeap*, size_t)
+constexpr uintptr_t kTeleportReqCtor = 0x00432E50;       // thiscall void* (TeleportRequest*)
+constexpr uintptr_t kPlayerQueueTeleport = 0x007882F0;   // thiscall void (PlayerCharacter*, TeleportRequest*)
+constexpr uintptr_t kCloseMenusTeleport = 0x00619660;    // cdecl void ()
+constexpr uintptr_t kCloseAllMenus = 0x006194F0;         // cdecl void ()
+constexpr uintptr_t kRTDynamicCast = 0x00C0050A;         // void* (in, vfDelta, srcType, dstType, isRef)
+constexpr uintptr_t kActorSetRestrained = 0x007010B0;    // thiscall void (Actor*, bool)
+constexpr uintptr_t kActorStopMoving = 0x006F4D30;       // thiscall void (Actor*)
+constexpr uintptr_t kActorSetGhost = 0x006F7BD0;         // thiscall void (Actor*, bool)
+constexpr uintptr_t kActorSetTeammate = 0x006F9C20;      // thiscall void (Actor*, bool)
+constexpr uintptr_t kActorAddToFaction = 0x006F8FB0;     // thiscall void (Actor*, TESFaction*, int8_t rank)
+constexpr uintptr_t kActorGetMoveFlags = 0x006F58B0;     // thiscall uint32_t (Actor*)
+constexpr uintptr_t kActorMoverGetFlagsSlot = 0x00E1E784;  // ActorMover vtbl[+0x20]
+constexpr uintptr_t kActorMoverGetFlagsFn = 0x007DDAD0;
+constexpr uintptr_t kActorIsWeaponOut = 0x006F6C70;      // thiscall bool (Actor*)
+constexpr uintptr_t kActorSetAlert = 0x006F6F90;         // thiscall void (Actor*, bool)
+constexpr uintptr_t kActorEquipItem = 0x007198E0;        // thiscall void (Actor*, TESForm*, u32, ExtraDataList*, u32, bool, u32)
+constexpr uintptr_t kActorUnequipItem = 0x007133E0;      // thiscall void (Actor*, TESForm*, u32, ExtraDataList*, u32, bool, u32)
+constexpr uintptr_t kActorGetAnimGroup = 0x006FCB20;     // thiscall uint16_t (Actor*, u32 group, u32, u32, u32)
+constexpr uintptr_t kAnimDataPlayAnim = 0x00461690;      // thiscall void (AnimData*, u32 animId, u32 flags, i32, i32)
+constexpr uintptr_t kActorGetAnimAction = 0x006F7370;    // thiscall int32_t (Actor*)
+constexpr uintptr_t kActorSetAnimAction = 0x006FF040;    // thiscall void (Actor*, int32_t action, void* anim)
+constexpr uintptr_t kExtraSetLookTarget = 0x00410250;    // thiscall void (ExtraDataList*, TESObjectREFR*)
+constexpr uintptr_t kActorClearLook = 0x006F8E10;        // thiscall void (Actor*)
+constexpr uintptr_t kDisableRef = 0x00518F70;            // void (ref, bool fadeOut)
+constexpr uintptr_t kCmdMarkForDelete = 0x00539E80;      // Cmd_MarkForDelete_Execute: uses only thisObj
+constexpr uintptr_t kWorldPtToScreenPt = 0x0083A030;     // thiscall bool (NiCamera*, const float[3], float*, float*, float)
+constexpr uintptr_t kQuestSetRunning = 0x0055C690;       // thiscall void (TESQuest*, bool)
+constexpr uintptr_t kQuestSetStage = 0x0055C9C0;         // thiscall bool (TESQuest*, uint16_t)
+constexpr uintptr_t kQuestSetCompleted = 0x0055C6B0;     // thiscall void (TESQuest*, bool)
+constexpr uintptr_t kQuestGetObjective = 0x0055C7D0;     // thiscall BGSQuestObjective* (TESQuest*, uint32_t)
+constexpr uintptr_t kObjectiveSetStatus = 0x00547860;    // thiscall void (BGSQuestObjective*, uint32_t)
+constexpr uintptr_t kDialogMenuClose = 0x0063D0A0;       // cdecl void ()
+
+// RTTI type descriptors.
+constexpr uintptr_t kTD_TESForm = 0x00F46078;
+constexpr uintptr_t kTD_TESObjectREFR = 0x00F47AA8;
+constexpr uintptr_t kTD_Actor = 0x00F47AC4;
+
+// Form IDs from Fallout3.esm.
+constexpr uint32_t kPlayerFactionId = 0x0001B2A4;
+
+// Form type IDs (FOSE GameForms.h).
+constexpr uint8_t kFormType_Armor = 0x18;
+constexpr uint8_t kFormType_Clothing = 0x1A;
+constexpr uint8_t kFormType_Weapon = 0x28;
+constexpr uint8_t kFormType_NPC = 0x2A;
+constexpr uint8_t kFormType_Quest = 0x47;
+
+// ExtraData types (FOSE GameExtraData.h).
+constexpr uint8_t kExtraWorn = 0x16;
+constexpr uint8_t kExtraWornLeft = 0x17;
+
+// Layouts (RE-NOTES & FOSE).
+constexpr uintptr_t kFormTypeID = 0x04;
+constexpr uintptr_t kFormFlags = 0x08;
+constexpr uintptr_t kFormRefId = 0x0C;
+constexpr uintptr_t kRefBaseForm = 0x1C;
+constexpr uintptr_t kRefRot = 0x20;
+constexpr uintptr_t kRefPos = 0x2C;
+constexpr uintptr_t kRefScale = 0x38;
+constexpr uintptr_t kRefParentCell = 0x3C;
+constexpr uintptr_t kRefExtraList = 0x40;
+constexpr uintptr_t kActorProcess = 0x60;
+constexpr uintptr_t kActorForceSneak = 0x119;
+constexpr uintptr_t kActorMover = 0x184;
+constexpr uintptr_t kActorMoverFlags = 0x3C;
+constexpr uintptr_t kCellObjectList = 0xAC;
+constexpr uintptr_t kCellWorldSpace = 0xC0;
+
+// TESNPC offsets (FOSE GameForms.h + RE TESNPC::SaveForm).
+constexpr uintptr_t kNpcBaseFlags = 0x34;
+constexpr uintptr_t kNpcFullNameStr = 0xD4;
+constexpr uintptr_t kNpcRace = 0x110;
+constexpr uintptr_t kNpcFaceGenBase = 0x134;  // 3 structs of 0x18 bytes (FGGS, FGGA, FGTS)
+constexpr uintptr_t kNpcHair = 0x198;
+constexpr uintptr_t kNpcHairLength = 0x19C;
+constexpr uintptr_t kNpcEyes = 0x1A0;
+constexpr uintptr_t kNpcHairColor = 0x1B8;
+constexpr uintptr_t kNpcHeadParts = 0x1BC;
+constexpr uintptr_t kNpcHeight = 0x1D4;
+constexpr uintptr_t kNpcWeight = 0x1D8;
+
+// TESQuest / BGSQuestObjective offsets.
+constexpr uintptr_t kQuestFlags = 0x3C;      // bit 0 = running, bit 1 = completed
+constexpr uintptr_t kObjectiveStatus = 0x20;  // bit 0 = displayed, bit 1 = completed
+
+// Menu type IDs (FOSE GameMenus.h).
+constexpr uint32_t kMenuMin = 0x03E9;
+constexpr uint32_t kMenuInventory = 0x03EA;
+constexpr uint32_t kMenuStats = 0x03EB;
+constexpr uint32_t kMenuStart = 0x03F5;
+constexpr uint32_t kMenuMap = 0x03FF;
+
+// DialogMenu / HUD / Renderer / SceneGraph offsets.
+constexpr uintptr_t kDialogStage = 0x28;
+constexpr uintptr_t kDialogSpeaker = 0x80;
+constexpr uintptr_t kIfaceCursorPixelX = 0x38;
+constexpr uintptr_t kIfaceCursorPixelY = 0x40;
+constexpr uintptr_t kIfaceMenuRoot = 0x9C;
+constexpr uintptr_t kIfacePipboyMgr = 0x174;
+constexpr uintptr_t kPipboyIsOpen = 0x28;
+constexpr uintptr_t kNiWorldTranslate = 0x8C;
+constexpr uintptr_t kHudTileHitPoints = 0x118;
+constexpr uint32_t kTileX = 0x0FA1;
+constexpr uint32_t kTileY = 0x0FA2;
+constexpr uint32_t kTileVisible = 0x0FA3;
+constexpr uint32_t kTileHeight = 0x0FB0;
+constexpr uint32_t kTileWidth = 0x0FB1;
+constexpr uintptr_t kRendererD3D9Device = 0x288;
+constexpr uintptr_t kSceneGraphCamera = 0xAC;
+
+constexpr uint32_t kFlagDeleted = 0x20;
+constexpr uint32_t kFlagDisabled = 0x800;
+constexpr uint32_t kFlagDontSave = 0x4000;
+
+constexpr float kRadToDeg = 57.2957795f;
+
+using QueueUIMessageFn = bool(__cdecl*)(const char* msg, uint32_t emotion, const char* ddsPath, const char* soundName, float seconds);
+using LookupFormByIDFn = void*(__cdecl*)(uint32_t id);
+using FormHeapAllocFn = void*(__cdecl*)(size_t size);
+using CreateFormFn = void*(__cdecl*)(uint8_t typeId);
+using DataHandlerAddFormFn = uint32_t(__thiscall*)(void* dh, void* form);
+using CopyFromFn = void(__thiscall*)(void* dst, const void* src);
+using StringSetFn = void(__thiscall*)(void* str, const char* text, int unk);
+using FaceGenResizeFn = void(__thiscall*)(void* vec, size_t count, float fill);
+using GetExtraContFn = void*(__thiscall*)(void* extraList);
+using PlaceAtMeFn = void*(__cdecl*)(void* target, void* form, uint32_t count, uint32_t distance, uint32_t direction, float health);
+using AxisFn = void(__cdecl*)(void* ref, char axis, float value);
+using RefSetScaleFn = void(__thiscall*)(void* ref, float scale);
+using RefUpdate3DFn = void(__thiscall*)(void* ref, uint32_t unk);
+using RefGetNiNodeFn = void*(__thiscall*)(void* ref);
+using FindNodeByNameFn = void*(__cdecl*)(void* rootNode, void* fixedName);
+using TileGetFloatFn = float(__thiscall*)(void* tile, uint32_t traitId);
+using GetTileMenuFn = void*(__cdecl*)(uint32_t menuType);
+using FindTileChildFn = void*(__cdecl*)(void* parent, const char* name);
+using GameHeapAllocFn = void*(__thiscall*)(void* heap, size_t size);
+using TeleportReqCtorFn = void*(__thiscall*)(void* req);
+using QueueTeleportFn = void(__thiscall*)(void* player, void* req);
+using VoidCdeclFn = void(__cdecl*)();
+using RTDynamicCastFn = void*(__cdecl*)(void* in, long vfDelta, void* srcType, void* dstType, int isReference);
+using ActorBoolFn = void(__thiscall*)(void* actor, bool value);
+using ActorFn = void(__thiscall*)(void* actor);
+using ActorU32Fn = uint32_t(__thiscall*)(void* actor);
+using ActorRetBoolFn = bool(__thiscall*)(void* actor);
+using ActorAddFactionFn = void(__thiscall*)(void* actor, void* faction, int8_t rank);
+using ActorAddItemFn = void(__thiscall*)(void* actor, void* item, void* extraData, uint32_t count);
+using ActorEquipFn = void(__thiscall*)(void* actor, void* item, uint32_t count, void* extraData, uint32_t unk1, bool lock, uint32_t unk2);
+using ActorGetAnimGroupFn = uint16_t(__thiscall*)(void* actor, uint32_t group, uint32_t a, uint32_t b, uint32_t c);
+using RefGetAnimDataFn = void*(__thiscall*)(void* ref);
+using AnimDataPlayFn = void(__thiscall*)(void* animData, uint32_t animId, uint32_t flags, int32_t a, int32_t b);
+using ActorGetAnimActionFn = int32_t(__thiscall*)(void* actor);
+using ActorSetAnimActionFn = void(__thiscall*)(void* actor, int32_t action, void* anim);
+using ProcessPtrArgFn = void(__thiscall*)(void* proc, void* arg);
+using ProcessU32ArgFn = void(__thiscall*)(void* proc, uint32_t arg);
+using ProcessSetWeaponOutFn = void(__thiscall*)(void* proc, void* actor, bool weaponOut);
+using ActorMoverGetFlagsFn = uint32_t(__thiscall*)(void* mover);
+using ExtraSetLookFn = void(__thiscall*)(void* extraList, void* target);
+using DisableRefFn = void(__cdecl*)(void* ref, bool fadeOut);
+using CmdExecuteFn = bool(__cdecl*)(void* paramInfo, void* scriptData, void* thisObj, void* containingObj, void* scriptObj, void* eventList,
+                                    double* result, uint32_t* opcodeOffsetPtr);
+using WorldToScreenFn = bool(__thiscall*)(void* camera, const float* pt, float* outX, float* outY, float zeroTol);
+using QuestBoolFn = void(__thiscall*)(void* quest, bool value);
+using QuestSetStageFn = bool(__thiscall*)(void* quest, uint16_t stage);
+using QuestGetObjFn = void*(__thiscall*)(void* quest, uint32_t index);
+using ObjSetStatusFn = void(__thiscall*)(void* obj, uint32_t status);
+using DialogCloseFn = void(__cdecl*)();
+
+template <class T>
+T at(uintptr_t base, uintptr_t offset) {
+  return *reinterpret_cast<const T*>(base + offset);
+}
+
+template <class T>
+T& refAt(uintptr_t base, uintptr_t offset) {
+  return *reinterpret_cast<T*>(base + offset);
+}
+
+void* cast(void* obj, uintptr_t from, uintptr_t to) {
+  if (!obj) return nullptr;
+  return reinterpret_cast<RTDynamicCastFn>(kRTDynamicCast)(obj, 0, reinterpret_cast<void*>(from), reinterpret_cast<void*>(to), 0);
+}
+
+uint32_t idOf(uintptr_t form) { return form ? at<uint32_t>(form, kFormRefId) : 0; }
+
+void placeOf(uintptr_t ref, uint32_t& cellId, uint32_t& worldspaceId) {
+  const auto cell = at<uintptr_t>(ref, kRefParentCell);
+  cellId = idOf(cell);
+  worldspaceId = cell ? idOf(at<uintptr_t>(cell, kCellWorldSpace)) : 0;
+}
+
+bool extraListHasType(uintptr_t extraList, uint8_t type) {
+  if (!extraList || type >= 0x60) return false;
+  const uint8_t byte = at<uint8_t>(extraList, 0x08 + (type >> 3));
+  return (byte & (1u << (type & 7))) != 0;
+}
+
+// Plain POD buffer for reading PlayerLook inside SEH __try (no std::vector unwinding).
+struct RawLook {
+  bool female = false;
+  uint32_t race = 0;
+  uint32_t hair = 0;
+  uint32_t eyes = 0;
+  uint32_t hairColor = 0;
+  float hairLength = 0;
+  float height = 1.0f;
+  float weight = 50.0f;
+  float scale = 1.0f;
+  uint32_t headParts[fo3coop::kMaxLookForms] = {};
+  size_t headPartCount = 0;
+  float face[3][fo3coop::kMaxFaceValues] = {};
+  size_t faceCount[3] = {};
+  uint32_t equipped[fo3coop::kMaxLookForms] = {};
+  size_t equippedCount = 0;
+};
+
+// ——— No C++ objects with destructors below: __try needs frames without unwinding. ———
+
+bool readPlayerUnsafe(PlayerSnapshot& out) {
+  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (player == 0) return false;
+  out.refId = idOf(player);
+  for (int i = 0; i < 3; ++i) {
+    out.rot[i] = at<float>(player, kRefRot + 4 * i);
+    out.pos[i] = at<float>(player, kRefPos + 4 * i);
+  }
+  placeOf(player, out.cellId, out.worldspaceId);
+  void* actor = reinterpret_cast<void*>(player);
+  out.moveFlags = static_cast<uint16_t>(reinterpret_cast<ActorU32Fn>(kActorGetMoveFlags)(actor) & 0xFFFFu);
+  out.weaponState = reinterpret_cast<ActorRetBoolFn>(kActorIsWeaponOut)(actor) ? 1 : 0;
+  return true;
+}
+
+bool readPlayerLookUnsafe(RawLook& out) {
+  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (!player) return false;
+  const auto npc = at<uintptr_t>(player, kRefBaseForm);
+  if (!npc || at<uint8_t>(npc, kFormTypeID) != kFormType_NPC) return false;
+
+  out.female = (at<uint32_t>(npc, kNpcBaseFlags) & 1u) != 0;
+  out.race = idOf(at<uintptr_t>(npc, kNpcRace));
+  out.hair = idOf(at<uintptr_t>(npc, kNpcHair));
+  out.hairLength = at<float>(npc, kNpcHairLength);
+  out.eyes = idOf(at<uintptr_t>(npc, kNpcEyes));
+  out.hairColor = at<uint32_t>(npc, kNpcHairColor);
+  out.height = at<float>(npc, kNpcHeight);
+  out.weight = at<float>(npc, kNpcWeight);
+  out.scale = at<float>(player, kRefScale);
+  if (!(out.scale > 0.1f && out.scale < 5.0f)) out.scale = 1.0f;
+
+  // Head parts (tList<BGSHeadPart> inline at +0x1BC).
+  out.headPartCount = 0;
+  for (uintptr_t node = npc + kNpcHeadParts; node && out.headPartCount < fo3coop::kMaxLookForms; node = at<uintptr_t>(node, 4)) {
+    const auto part = at<uintptr_t>(node, 0);
+    if (!part) continue;
+    const uint32_t fid = idOf(part);
+    if (fid) out.headParts[out.headPartCount++] = fid;
+  }
+
+  // Three FaceGen arrays: FGGS (+0x134), FGGA (+0x14C), FGTS (+0x164).
+  for (int f = 0; f < 3; ++f) {
+    const uintptr_t vec = npc + kNpcFaceGenBase + static_cast<uintptr_t>(f) * 0x18;
+    const auto begin = at<uintptr_t>(vec, 0x04);
+    const auto end = at<uintptr_t>(vec, 0x08);
+    const uint32_t count = at<uint32_t>(vec, 0x10);
+    const uint32_t stride = at<uint32_t>(vec, 0x14);
+    out.faceCount[f] = 0;
+    if (!begin || end <= begin || count == 0 || stride == 0) continue;
+    const size_t avail = (end - begin) / sizeof(float);
+    const size_t n = count < fo3coop::kMaxFaceValues ? count : fo3coop::kMaxFaceValues;
+    for (size_t i = 0; i < n; ++i) {
+      const size_t idx = i * stride;
+      if (idx >= avail) break;
+      out.face[f][out.faceCount[f]++] = *reinterpret_cast<const float*>(begin + idx * sizeof(float));
+    }
+  }
+
+  // Equipped items via ExtraContainerChanges.
+  // 0x0040AB00 returns ExtraContainerChanges::Data* directly (objList is at +0x00).
+  out.equippedCount = 0;
+  void* contData = reinterpret_cast<GetExtraContFn>(kGetExtraContChanges)(reinterpret_cast<void*>(player + kRefExtraList));
+  if (contData) {
+    const auto objList = at<uintptr_t>(reinterpret_cast<uintptr_t>(contData), 0x00);
+    for (uintptr_t node = objList; node && out.equippedCount < fo3coop::kMaxLookForms; node = at<uintptr_t>(node, 4)) {
+      const auto entry = at<uintptr_t>(node, 0);
+      if (!entry) continue;
+      const auto extendList = at<uintptr_t>(entry, 0x00);
+      const auto form = at<uintptr_t>(entry, 0x08);
+      if (!extendList || !form) continue;
+      const uint8_t ft = at<uint8_t>(form, kFormTypeID);
+      if (ft != kFormType_Armor && ft != kFormType_Clothing && ft != kFormType_Weapon) continue;
+      bool worn = false;
+      for (uintptr_t xn = extendList; xn; xn = at<uintptr_t>(xn, 4)) {
+        const auto xList = at<uintptr_t>(xn, 0);
+        if (extraListHasType(xList, kExtraWorn) || extraListHasType(xList, kExtraWornLeft)) {
+          worn = true;
+          break;
+        }
+      }
+      if (!worn) continue;
+      const uint32_t fid = idOf(form);
+      if (fid) out.equipped[out.equippedCount++] = fid;
+    }
+  }
+  return true;
+}
+
+void* findRefUnsafe(uint32_t refId) {
+  if (refId == 0) return nullptr;
+  void* form = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(refId);
+  if (!form) return nullptr;
+  void* ref = cast(form, kTD_TESForm, kTD_TESObjectREFR);
+  if (!ref) return nullptr;
+  if (at<uint32_t>(reinterpret_cast<uintptr_t>(ref), kFormFlags) & kFlagDeleted) return nullptr;
+  return ref;
+}
+
+uint32_t spawnUnsafe(uint32_t baseFormId) {
+  void* player = *reinterpret_cast<void* const*>(kThePlayer);
+  void* base = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(baseFormId);
+  if (!player || !base) return 0;
+  void* ref = reinterpret_cast<PlaceAtMeFn>(kPlaceAtMe)(player, base, 1, 0, 0, 1.0f);
+  return idOf(reinterpret_cast<uintptr_t>(ref));
+}
+
+uint32_t cloneNpcBaseUnsafe(uint32_t templateFormId) {
+  void* dh = *reinterpret_cast<void* const*>(kDataHandler);
+  void* src = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(templateFormId);
+  if (!dh || !src || at<uint8_t>(reinterpret_cast<uintptr_t>(src), kFormTypeID) != kFormType_NPC) return 0;
+  void* clone = reinterpret_cast<CreateFormFn>(kCreateFormInstance)(kFormType_NPC);
+  if (!clone) return 0;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(clone);
+  reinterpret_cast<CopyFromFn>(vtbl[0x42])(clone, src);
+  reinterpret_cast<DataHandlerAddFormFn>(kDataHandlerAddForm)(dh, clone);
+  // Temp clone only (not added to CreatedBaseObjectsList) + DontSave flag so it never touches saves.
+  refAt<uint32_t>(reinterpret_cast<uintptr_t>(clone), kFormFlags) |= kFlagDontSave;
+  return idOf(reinterpret_cast<uintptr_t>(clone));
+}
+
+bool applyNpcNameUnsafe(uint32_t npcFormId, const char* displayName) {
+  void* form = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(npcFormId);
+  if (!form || at<uint8_t>(reinterpret_cast<uintptr_t>(form), kFormTypeID) != kFormType_NPC) return false;
+  const auto npc = reinterpret_cast<uintptr_t>(form);
+  reinterpret_cast<StringSetFn>(kStringSet)(reinterpret_cast<void*>(npc + kNpcFullNameStr), displayName ? displayName : "", 0);
+  return true;
+}
+
+bool applyNpcAppearanceUnsafe(uint32_t npcFormId, const RawLook& look, const char* displayName) {
+  void* form = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(npcFormId);
+  if (!form || at<uint8_t>(reinterpret_cast<uintptr_t>(form), kFormTypeID) != kFormType_NPC) return false;
+  const auto npc = reinterpret_cast<uintptr_t>(form);
+  const auto lookup = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID);
+
+  uint32_t& baseFlags = refAt<uint32_t>(npc, kNpcBaseFlags);
+  if (look.female)
+    baseFlags |= 1u;
+  else
+    baseFlags &= ~1u;
+
+  if (look.race) {
+    if (void* r = lookup(look.race)) refAt<void*>(npc, kNpcRace) = r;
+  }
+  if (look.hair) {
+    if (void* h = lookup(look.hair)) refAt<void*>(npc, kNpcHair) = h;
+  }
+  if (look.eyes) {
+    if (void* e = lookup(look.eyes)) refAt<void*>(npc, kNpcEyes) = e;
+  }
+  refAt<float>(npc, kNpcHairLength) = look.hairLength;
+  refAt<uint32_t>(npc, kNpcHairColor) = look.hairColor;
+  if (look.height > 0.2f && look.height < 3.0f) refAt<float>(npc, kNpcHeight) = look.height;
+  refAt<float>(npc, kNpcWeight) = look.weight;
+
+  // Head parts (tList<BGSHeadPart> inline at +0x1BC).
+  refAt<void*>(npc, kNpcHeadParts) = nullptr;
+  refAt<void*>(npc, kNpcHeadParts + 4) = nullptr;
+  uintptr_t curNode = npc + kNpcHeadParts;
+  bool first = true;
+  for (size_t i = 0; i < look.headPartCount; ++i) {
+    void* part = lookup(look.headParts[i]);
+    if (!part) continue;
+    if (first) {
+      refAt<void*>(curNode, 0) = part;
+      first = false;
+    } else {
+      auto* nextNode = static_cast<uintptr_t*>(reinterpret_cast<FormHeapAllocFn>(kFormHeapAllocate)(8));
+      if (!nextNode) break;
+      nextNode[0] = reinterpret_cast<uintptr_t>(part);
+      nextNode[1] = 0;
+      refAt<uintptr_t>(curNode, 4) = reinterpret_cast<uintptr_t>(nextNode);
+      curNode = reinterpret_cast<uintptr_t>(nextNode);
+    }
+  }
+
+  // Three FaceGen arrays: resize via game's own allocator, then copy values.
+  for (int f = 0; f < 3; ++f) {
+    if (look.faceCount[f] == 0) continue;
+    const uintptr_t vec = npc + kNpcFaceGenBase + static_cast<uintptr_t>(f) * 0x18;
+    const size_t n = look.faceCount[f];
+    refAt<uint32_t>(vec, 0x10) = static_cast<uint32_t>(n);
+    refAt<uint32_t>(vec, 0x14) = 1;
+    reinterpret_cast<FaceGenResizeFn>(kFaceGenResize)(reinterpret_cast<void*>(vec), n, 0.0f);
+    const auto begin = at<uintptr_t>(vec, 0x04);
+    const auto end = at<uintptr_t>(vec, 0x08);
+    if (begin && end >= begin + n * sizeof(float)) {
+      std::memcpy(reinterpret_cast<void*>(begin), look.face[f], n * sizeof(float));
+    }
+  }
+
+  if (displayName && displayName[0]) {
+    reinterpret_cast<StringSetFn>(kStringSet)(reinterpret_cast<void*>(npc + kNpcFullNameStr), displayName, 0);
+  }
+  return true;
+}
+
+bool readRefUnsafe(void* ref, RefState& out) {
+  const auto r = reinterpret_cast<uintptr_t>(ref);
+  out.baseFormId = idOf(at<uintptr_t>(r, kRefBaseForm));
+  for (int i = 0; i < 3; ++i) out.pos[i] = at<float>(r, kRefPos + 4 * i);
+  out.rotZ = at<float>(r, kRefRot + 8);
+  out.disabled = (at<uint32_t>(r, kFormFlags) & kFlagDisabled) != 0;
+  placeOf(r, out.cellId, out.worldspaceId);
+  return true;
+}
+
+size_t refNameUnsafe(void* ref, char* buf, size_t cap) {
+  if (!ref || cap == 0) return 0;
+  buf[0] = '\0';
+  const auto base = at<uintptr_t>(reinterpret_cast<uintptr_t>(ref), kRefBaseForm);
+  if (!base) return 0;
+  const char* s = nullptr;
+  if (at<uint8_t>(base, kFormTypeID) == kFormType_NPC) {
+    s = at<const char*>(base, kNpcFullNameStr);
+  }
+  if (!s || !s[0]) return 0;
+  size_t n = std::strlen(s);
+  if (n >= cap) n = cap - 1;
+  std::memcpy(buf, s, n);
+  buf[n] = '\0';
+  return n;
+}
+
+size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
+  const auto p = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (!p) return 0;
+  const auto cell = at<uintptr_t>(p, kRefParentCell);
+  if (!cell) return 0;
+  uintptr_t node = cell + kCellObjectList;
+  size_t n = 0;
+  size_t visited = 0;
+  while (node && n < cap && visited < 2048) {
+    ++visited;
+    void* ref = at<void*>(node, 0);
+    if (ref) {
+      const auto r = reinterpret_cast<uintptr_t>(ref);
+      const uint32_t id = at<uint32_t>(r, kFormRefId);
+      const uint32_t flags = at<uint32_t>(r, kFormFlags);
+      if (id != 0 && id != 0x00000014u && id < 0xFF000000u && !(flags & (kFlagDeleted | kFlagDisabled))) {
+        if (void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor)) {
+          fo3coop::NpcPose& dst = out[n++];
+          dst.refId = id;
+          for (int i = 0; i < 3; ++i) dst.pos[i] = at<float>(r, kRefPos + 4 * i);
+          dst.rotZ = at<float>(r, kRefRot + 8);
+          dst.moveFlags = static_cast<uint16_t>(reinterpret_cast<ActorU32Fn>(kActorGetMoveFlags)(actor) & 0xFFFFu);
+          dst.weaponState = reinterpret_cast<ActorRetBoolFn>(kActorIsWeaponOut)(actor) ? 1u : 0u;
+          dst.flags = 0;
+        }
+      }
+    }
+    node = at<uintptr_t>(node, 4);
+  }
+  return n;
+}
+
+bool moveRefUnsafe(void* ref, const float* pos, float yaw, float pitch) {
+  const auto r = reinterpret_cast<uintptr_t>(ref);
+  const auto setPos = reinterpret_cast<AxisFn>(kSetPosAxis);
+  const auto setAngle = reinterpret_cast<AxisFn>(kSetAngleAxis);
+  static const char kAxes[3] = {'X', 'Y', 'Z'};
+  for (int i = 0; i < 3; ++i)
+    if (std::fabs(at<float>(r, kRefPos + 4 * i) - pos[i]) > 0.05f) setPos(ref, kAxes[i], pos[i]);
+
+  float deltaZ = at<float>(r, kRefRot + 8) - yaw;
+  while (deltaZ > 3.14159265f) deltaZ -= 6.28318531f;
+  while (deltaZ < -3.14159265f) deltaZ += 6.28318531f;
+  if (std::fabs(deltaZ) > 0.002f) setAngle(ref, 'Z', yaw * kRadToDeg);
+
+  // Clamp pitch so the actor's head/aim pitch stays natural (root matrix ignores pitch on Actors).
+  float clampedPitch = pitch;
+  if (clampedPitch > 1.2f) clampedPitch = 1.2f;
+  if (clampedPitch < -1.2f) clampedPitch = -1.2f;
+  if (std::fabs(at<float>(r, kRefRot) - clampedPitch) > 0.01f) setAngle(ref, 'X', clampedPitch * kRadToDeg);
+  return true;
+}
+
+bool setRefScaleUnsafe(void* ref, float scale) {
+  if (!(scale > 0.1f && scale < 5.0f)) return false;
+  const auto r = reinterpret_cast<uintptr_t>(ref);
+  if (std::fabs(at<float>(r, kRefScale) - scale) < 0.005f) return true;
+  reinterpret_cast<RefSetScaleFn>(kRefSetScale)(ref, scale);
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  reinterpret_cast<RefUpdate3DFn>(vtbl[0xC8 / 4])(ref, 1);
+  return true;
+}
+
+bool freezeUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  reinterpret_cast<ActorBoolFn>(kActorSetRestrained)(actor, true);
+  reinterpret_cast<ActorFn>(kActorStopMoving)(actor);
+  reinterpret_cast<ActorBoolFn>(kActorSetGhost)(actor, true);
+  reinterpret_cast<ActorBoolFn>(kActorSetTeammate)(actor, true);
+  if (void* fac = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(kPlayerFactionId)) {
+    reinterpret_cast<ActorAddFactionFn>(kActorAddToFaction)(actor, fac, 0);
+  }
+  return true;
+}
+
+bool unpreparePuppetUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  reinterpret_cast<ActorBoolFn>(kActorSetTeammate)(actor, false);
+  return true;
+}
+
+bool removeUnsafe(void* ref) {
+  const auto r = reinterpret_cast<uintptr_t>(ref);
+  if (!(at<uint32_t>(r, kFormFlags) & kFlagDisabled)) reinterpret_cast<DisableRefFn>(kDisableRef)(ref, false);
+  double result = 0;
+  reinterpret_cast<CmdExecuteFn>(kCmdMarkForDelete)(nullptr, nullptr, ref, nullptr, nullptr, nullptr, &result, nullptr);
+  return true;
+}
+
+bool equipItemUnsafe(void* ref, uint32_t itemFormId) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  void* item = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(itemFormId);
+  if (!actor || !item) return false;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
+  reinterpret_cast<ActorAddItemFn>(vtbl[0x190 / 4])(actor, item, nullptr, 1);
+  reinterpret_cast<ActorEquipFn>(kActorEquipItem)(actor, item, 1, nullptr, 1, true, 1);
+  return true;
+}
+
+bool unequipItemUnsafe(void* ref, uint32_t itemFormId) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  void* item = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(itemFormId);
+  if (!actor || !item) return false;
+  reinterpret_cast<ActorEquipFn>(kActorUnequipItem)(actor, item, 1, nullptr, 1, false, 1);
+  return true;
+}
+
+bool setSneakUnsafe(void* ref, bool sneak) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  refAt<uint8_t>(reinterpret_cast<uintptr_t>(actor), kActorForceSneak) = sneak ? 1 : 0;
+  return true;
+}
+
+bool setAlertUnsafe(void* ref, bool weaponOut) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  reinterpret_cast<ActorBoolFn>(kActorSetAlert)(actor, weaponOut);
+  const auto proc = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kActorProcess);
+  if (proc) {
+    const auto vtbl = *reinterpret_cast<uintptr_t* const*>(proc);
+    reinterpret_cast<ProcessSetWeaponOutFn>(vtbl[0x454 / 4])(reinterpret_cast<void*>(proc), actor, weaponOut);
+  }
+  return true;
+}
+
+void* actorMoverOfUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return nullptr;
+  return at<void*>(reinterpret_cast<uintptr_t>(actor), kActorMover);
+}
+
+void writeActorMoverFlagsUnsafe(void* mover, uint32_t flags) {
+  if (!mover) return;
+  refAt<uint32_t>(reinterpret_cast<uintptr_t>(mover), kActorMoverFlags) = flags;
+}
+
+uint32_t readHudColorUnsafe() { return *reinterpret_cast<const uint32_t*>(kHudColorData); }
+uint32_t readPipboyColorUnsafe() { return *reinterpret_cast<const uint32_t*>(kPipboyColorData); }
+
+bool readRefHeadPosUnsafe(void* ref, float* outPos) {
+  if (!ref || !outPos) return false;
+  void* headName = *reinterpret_cast<void* const*>(kBip01HeadStr);
+  if (!headName) return false;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  void* root = reinterpret_cast<RefGetNiNodeFn>(vtbl[0x1D0 / 4])(ref);
+  if (!root) return false;
+  void* head = reinterpret_cast<FindNodeByNameFn>(kFindNodeByName)(root, headName);
+  if (!head) return false;
+  const auto h = reinterpret_cast<uintptr_t>(head);
+  const float x = at<float>(h, kNiWorldTranslate);
+  const float y = at<float>(h, kNiWorldTranslate + 4);
+  const float z = at<float>(h, kNiWorldTranslate + 8);
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+  if (std::fabs(x) < 0.001f && std::fabs(y) < 0.001f && std::fabs(z) < 0.001f) return false;
+  outPos[0] = x;
+  outPos[1] = y;
+  outPos[2] = z;
+  return true;
+}
+
+bool setActorRestrainedUnsafe(void* ref, bool restrained) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  reinterpret_cast<ActorBoolFn>(kActorSetRestrained)(actor, restrained);
+  return true;
+}
+
+bool readMenuCursorUnsafe(float& xFrac, float& yFrac) {
+  const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
+  if (!iface) return false;
+  const int sw = *reinterpret_cast<const int*>(kScreenWidth);
+  const int sh = *reinterpret_cast<const int*>(kScreenHeight);
+  if (sw < 100 || sh < 100) return false;
+  const float px = at<float>(iface, kIfaceCursorPixelX);
+  const float py = at<float>(iface, kIfaceCursorPixelY);
+  if (!std::isfinite(px) || !std::isfinite(py)) return false;
+  xFrac = px / static_cast<float>(sw);
+  yFrac = py / static_cast<float>(sh);
+  return true;
+}
+
+bool playAnimGroupUnsafe(void* ref, uint32_t groupId, uint32_t flags) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  void* animData = reinterpret_cast<RefGetAnimDataFn>(vtbl[0x1E4 / 4])(ref);
+  if (!animData) return false;
+  const uint16_t animId = reinterpret_cast<ActorGetAnimGroupFn>(kActorGetAnimGroup)(actor, groupId, 0, 0, 0);
+  if (animId == 0xFF) return false;
+  reinterpret_cast<AnimDataPlayFn>(kAnimDataPlayAnim)(animData, animId, flags, -1, -1);
+  if (groupId != 0) {
+    void* curAnim = at<void*>(reinterpret_cast<uintptr_t>(animData), 0xE4);
+    reinterpret_cast<ActorSetAnimActionFn>(kActorSetAnimAction)(actor, 0x0E, curAnim);
+  } else {
+    if (reinterpret_cast<ActorGetAnimActionFn>(kActorGetAnimAction)(actor) == 0x0E) {
+      reinterpret_cast<ActorSetAnimActionFn>(kActorSetAnimAction)(actor, -1, nullptr);
+    }
+  }
+  return true;
+}
+
+bool actorLookAtUnsafe(void* ref, void* targetRef) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || !targetRef) return false;
+  const auto proc = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kActorProcess);
+  if (!proc) return false;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(proc);
+  reinterpret_cast<ProcessPtrArgFn>(vtbl[0x624 / 4])(reinterpret_cast<void*>(proc), targetRef);
+  reinterpret_cast<ExtraSetLookFn>(kExtraSetLookTarget)(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(actor) + kRefExtraList), targetRef);
+  return true;
+}
+
+bool actorStopLookUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  reinterpret_cast<ExtraSetLookFn>(kExtraSetLookTarget)(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(actor) + kRefExtraList), nullptr);
+  const auto proc = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kActorProcess);
+  if (!proc) return true;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(proc);
+  reinterpret_cast<ProcessU32ArgFn>(vtbl[0x640 / 4])(reinterpret_cast<void*>(proc), 1);
+  reinterpret_cast<ActorFn>(kActorClearLook)(actor);
+  reinterpret_cast<ProcessU32ArgFn>(vtbl[0x794 / 4])(reinterpret_cast<void*>(proc), 0);
+  return true;
+}
+
+size_t refsInPlayerCellUnsafe(uint32_t baseFormId, uint32_t* refIds, size_t capacity) {
+  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (!player) return 0;
+  const auto cell = at<uintptr_t>(player, kRefParentCell);
+  if (!cell) return 0;
+  size_t found = 0;
+  for (uintptr_t node = cell + kCellObjectList; node; node = at<uintptr_t>(node, 4)) {
+    const auto ref = at<uintptr_t>(node, 0);
+    if (!ref) continue;
+    if (idOf(at<uintptr_t>(ref, kRefBaseForm)) != baseFormId) continue;
+    if (found < capacity) refIds[found] = idOf(ref);
+    ++found;
+  }
+  return found;
+}
+
+bool worldToScreenUnsafe(const float* worldPos, float& normX, float& normY) {
+  const auto sg = *reinterpret_cast<const uintptr_t*>(kWorldSceneGraph);
+  if (!sg) return false;
+  void* cam = at<void*>(sg, kSceneGraphCamera);
+  if (!cam) return false;
+  return reinterpret_cast<WorldToScreenFn>(kWorldPtToScreenPt)(cam, worldPos, &normX, &normY, 1e-5f);
+}
+
+void* getD3D9DeviceUnsafe() {
+  const auto renderer = *reinterpret_cast<const uintptr_t*>(kNiRenderer);
+  if (!renderer) return nullptr;
+  return at<void*>(renderer, kRendererD3D9Device);
+}
+
+bool readHudCompassRectUnsafe(float& xFrac, float& yFrac, float& wFrac, float& hFrac) {
+  if (*reinterpret_cast<const uintptr_t*>(kDialogMenu) != 0) return false;
+  const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
+  const auto hud = *reinterpret_cast<const uintptr_t*>(kHudMainMenu);
+  if (!iface || !hud) return false;
+  void* root = at<void*>(iface, kIfaceMenuRoot);
+  void* hp = at<void*>(hud, kHudTileHitPoints);
+  if (!root || !hp) return false;
+  const auto getF = reinterpret_cast<TileGetFloatFn>(kTileGetFloat);
+  if (getF(hp, kTileVisible) <= 0.0f) return false;
+  const float hudW = getF(root, kTileWidth);
+  const float hudH = getF(root, kTileHeight);
+  if (!(hudW > 100.0f && hudH > 100.0f)) return false;
+  const float hpX = getF(hp, kTileX);
+  const float hpY = getF(hp, kTileY);
+  // HUDTemplates.xml: compass_window sits inside HitPoints at x=20, y=65, w=345, h=64.
+  xFrac = (hpX + 20.0f) / hudW;
+  yFrac = (hpY + 65.0f) / hudH;
+  wFrac = 345.0f / hudW;
+  hFrac = 64.0f / hudH;
+  return true;
+}
+
+bool menuVisibleUnsafe(uint32_t menuType) {
+  if (menuType < kMenuMin || menuType - kMenuMin >= 0x3C) return false;
+  return reinterpret_cast<const uint8_t*>(kMenuVisArray)[menuType - kMenuMin] != 0;
+}
+
+bool isPipBoyOpenUnsafe() {
+  const bool menuOpen = menuVisibleUnsafe(kMenuStats) || menuVisibleUnsafe(kMenuInventory) || menuVisibleUnsafe(kMenuMap);
+  if (!menuOpen) return false;
+  const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
+  if (!iface) return false;
+  const auto pip = at<uintptr_t>(iface, kIfacePipboyMgr);
+  if (pip && at<uint8_t>(pip, kPipboyIsOpen) == 0) return false;
+  return true;
+}
+
+bool readDisplayMenuRectUnsafe(float& xFrac, float& yFrac, float& wFrac, float& hFrac) {
+  if (!menuVisibleUnsafe(kMenuStart)) return false;
+  if (*reinterpret_cast<const uintptr_t*>(kStartMenu) == 0) return false;
+  const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
+  if (!iface) return false;
+  void* root = at<void*>(iface, kIfaceMenuRoot);
+  void* startTile = reinterpret_cast<GetTileMenuFn>(kGetTileMenu)(kMenuStart);
+  if (!root || !startTile) return false;
+  const auto findChild = reinterpret_cast<FindTileChildFn>(kFindTileChild);
+  const auto getF = reinterpret_cast<TileGetFloatFn>(kTileGetFloat);
+  // options_brightness_gradient is unique to StartMenu -> Settings -> Display.
+  void* bright = findChild(startTile, "options_brightness_gradient");
+  void* opts = findChild(startTile, "options_container");
+  if (!bright || !opts) return false;
+  if (getF(bright, kTileVisible) <= 0.0f || getF(opts, kTileVisible) <= 0.0f) return false;
+  const float hudW = getF(root, kTileWidth);
+  const float hudH = getF(root, kTileHeight);
+  if (!(hudW > 100.0f && hudH > 100.0f)) return false;
+  xFrac = getF(opts, kTileX) / hudW;
+  yFrac = getF(opts, kTileY) / hudH;
+  wFrac = getF(opts, kTileWidth) / hudW;
+  hFrac = getF(opts, kTileHeight) / hudH;
+  return true;
+}
+
+bool teleportPlayerToUnsafe(uint32_t worldspaceId, uint32_t cellId, const float* pos, float yaw) {
+  void* player = *reinterpret_cast<void* const*>(kThePlayer);
+  if (!player) return false;
+
+  // Offset slightly behind the teammate so the two players do not overlap on arrival.
+  float dstPos[3] = {
+      pos[0] - std::sin(yaw) * 48.0f,
+      pos[1] - std::cos(yaw) * 48.0f,
+      pos[2] + 4.0f,
+  };
+
+  uint32_t curCell = 0, curWs = 0;
+  placeOf(reinterpret_cast<uintptr_t>(player), curCell, curWs);
+  const bool sameInterior = (worldspaceId == 0 && curWs == 0 && cellId != 0 && cellId == curCell);
+  bool sameExteriorNear = false;
+  if (worldspaceId != 0 && worldspaceId == curWs) {
+    const float dx = dstPos[0] - at<float>(reinterpret_cast<uintptr_t>(player), kRefPos);
+    const float dy = dstPos[1] - at<float>(reinterpret_cast<uintptr_t>(player), kRefPos + 4);
+    sameExteriorNear = (dx * dx + dy * dy) < (4096.0f * 4096.0f);
+  }
+
+  if (sameInterior || sameExteriorNear) {
+    moveRefUnsafe(player, dstPos, yaw, 0.0f);
+    reinterpret_cast<VoidCdeclFn>(kCloseAllMenus)();
+    return true;
+  }
+
+  const auto lookup = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID);
+  void* wsPtr = worldspaceId ? lookup(worldspaceId) : nullptr;
+  void* cellPtr = (!wsPtr && cellId) ? lookup(cellId) : nullptr;
+  if (!wsPtr && !cellPtr) return false;
+
+  void* req = reinterpret_cast<GameHeapAllocFn>(kGameHeapAlloc)(reinterpret_cast<void*>(kGameHeap), 0x34);
+  if (!req) return false;
+  reinterpret_cast<TeleportReqCtorFn>(kTeleportReqCtor)(req);
+  const auto r = reinterpret_cast<uintptr_t>(req);
+  refAt<void*>(r, 0x00) = wsPtr;
+  refAt<void*>(r, 0x04) = cellPtr;
+  refAt<float>(r, 0x08) = dstPos[0];
+  refAt<float>(r, 0x0C) = dstPos[1];
+  refAt<float>(r, 0x10) = dstPos[2];
+  refAt<float>(r, 0x14) = 0.0f;
+  refAt<float>(r, 0x1C) = yaw;
+  refAt<uint8_t>(r, 0x20) = 1;
+  refAt<void*>(r, 0x2C) = nullptr;
+
+  reinterpret_cast<QueueTeleportFn>(kPlayerQueueTeleport)(player, req);
+  reinterpret_cast<VoidCdeclFn>(kCloseMenusTeleport)();
+  reinterpret_cast<VoidCdeclFn>(kCloseAllMenus)();
+  return true;
+}
+
+bool setQuestRunningUnsafe(uint32_t questId, bool running) {
+  void* q = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(questId);
+  if (!q || at<uint8_t>(reinterpret_cast<uintptr_t>(q), kFormTypeID) != kFormType_Quest) return false;
+  const bool cur = (at<uint8_t>(reinterpret_cast<uintptr_t>(q), kQuestFlags) & 1u) != 0;
+  if (cur == running) return true;
+  reinterpret_cast<QuestBoolFn>(kQuestSetRunning)(q, running);
+  return true;
+}
+
+bool setQuestStageUnsafe(uint32_t questId, uint16_t stage) {
+  void* q = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(questId);
+  if (!q || at<uint8_t>(reinterpret_cast<uintptr_t>(q), kFormTypeID) != kFormType_Quest) return false;
+  return reinterpret_cast<QuestSetStageFn>(kQuestSetStage)(q, stage);
+}
+
+bool setQuestCompletedUnsafe(uint32_t questId, bool completed) {
+  void* q = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(questId);
+  if (!q || at<uint8_t>(reinterpret_cast<uintptr_t>(q), kFormTypeID) != kFormType_Quest) return false;
+  const bool cur = (at<uint8_t>(reinterpret_cast<uintptr_t>(q), kQuestFlags) & 2u) != 0;
+  if (cur == completed) return true;
+  reinterpret_cast<QuestBoolFn>(kQuestSetCompleted)(q, completed);
+  return true;
+}
+
+bool setQuestObjectiveUnsafe(uint32_t questId, uint32_t index, uint8_t op, bool value) {
+  void* q = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(questId);
+  if (!q || at<uint8_t>(reinterpret_cast<uintptr_t>(q), kFormTypeID) != kFormType_Quest) return false;
+  void* obj = reinterpret_cast<QuestGetObjFn>(kQuestGetObjective)(q, index);
+  if (!obj) return false;
+  const uint32_t cur = at<uint32_t>(reinterpret_cast<uintptr_t>(obj), kObjectiveStatus);
+  uint32_t next = cur;
+  if (op == static_cast<uint8_t>(fo3coop::QuestObjectiveOp::Displayed)) {
+    next = value ? (cur | 1u) : 0u;
+  } else {
+    next = value ? ((cur & 1u) | 2u) : (cur & 1u);
+  }
+  if (next == cur) return true;
+  reinterpret_cast<ObjSetStatusFn>(kObjectiveSetStatus)(obj, next);
+  return true;
+}
+
+uint32_t activeDialogNpcUnsafe() {
+  const auto dlg = *reinterpret_cast<const uintptr_t*>(kDialogMenu);
+  if (!dlg) return 0;
+  return idOf(at<uintptr_t>(dlg, kDialogSpeaker));
+}
+
+bool closeDialogMenuUnsafe() {
+  const auto dlg = *reinterpret_cast<const uintptr_t*>(kDialogMenu);
+  if (!dlg) return false;
+  reinterpret_cast<DialogCloseFn>(kDialogMenuClose)();
+  refAt<uint32_t>(dlg, kDialogStage) = 4;
+  return true;
+}
+
+#define GUARDED(expr, fallback)            \
+  __try {                                  \
+    return expr;                           \
+  } __except (EXCEPTION_EXECUTE_HANDLER) { \
+    return fallback;                       \
+  }
+
+bool readPlayerGuarded(PlayerSnapshot& out) { GUARDED(readPlayerUnsafe(out), false) }
+bool readPlayerLookGuarded(RawLook& out) { GUARDED(readPlayerLookUnsafe(out), false) }
+void* findRefGuarded(uint32_t id) { GUARDED(findRefUnsafe(id), nullptr) }
+uint32_t spawnGuarded(uint32_t base) { GUARDED(spawnUnsafe(base), 0u) }
+uint32_t cloneNpcBaseGuarded(uint32_t tmpl) { GUARDED(cloneNpcBaseUnsafe(tmpl), 0u) }
+bool applyNpcNameGuarded(uint32_t id, const char* name) { GUARDED(applyNpcNameUnsafe(id, name), false) }
+bool applyNpcAppearanceGuarded(uint32_t id, const RawLook& look, const char* name) { GUARDED(applyNpcAppearanceUnsafe(id, look, name), false) }
+bool readRefGuarded(void* ref, RefState& out) { GUARDED(readRefUnsafe(ref, out), false) }
+size_t refNameGuarded(void* ref, char* buf, size_t cap) { GUARDED(refNameUnsafe(ref, buf, cap), size_t{0}) }
+bool moveRefGuarded(void* ref, const float* pos, float yaw, float pitch) { GUARDED(moveRefUnsafe(ref, pos, yaw, pitch), false) }
+bool setRefScaleGuarded(void* ref, float s) { GUARDED(setRefScaleUnsafe(ref, s), false) }
+bool freezeGuarded(void* ref) { GUARDED(freezeUnsafe(ref), false) }
+bool unpreparePuppetGuarded(void* ref) { GUARDED(unpreparePuppetUnsafe(ref), false) }
+bool removeGuarded(void* ref) { GUARDED(removeUnsafe(ref), false) }
+bool equipItemGuarded(void* ref, uint32_t item) { GUARDED(equipItemUnsafe(ref, item), false) }
+bool unequipItemGuarded(void* ref, uint32_t item) { GUARDED(unequipItemUnsafe(ref, item), false) }
+bool setSneakGuarded(void* ref, bool s) { GUARDED(setSneakUnsafe(ref, s), false) }
+bool setAlertGuarded(void* ref, bool w) { GUARDED(setAlertUnsafe(ref, w), false) }
+void* actorMoverOfGuarded(void* ref) { GUARDED(actorMoverOfUnsafe(ref), nullptr) }
+void writeActorMoverFlagsGuarded(void* mover, uint32_t flags) {
+  __try {
+    writeActorMoverFlagsUnsafe(mover, flags);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+uint32_t readHudColorGuarded() { GUARDED(readHudColorUnsafe(), 0u) }
+uint32_t readPipboyColorGuarded() { GUARDED(readPipboyColorUnsafe(), 0u) }
+bool readRefHeadPosGuarded(void* ref, float* outPos) { GUARDED(readRefHeadPosUnsafe(ref, outPos), false) }
+bool setActorRestrainedGuarded(void* ref, bool r) { GUARDED(setActorRestrainedUnsafe(ref, r), false) }
+bool readMenuCursorGuarded(float& x, float& y) { GUARDED(readMenuCursorUnsafe(x, y), false) }
+
+ActorMoverGetFlagsFn gActorMoverGetFlagsNext = nullptr;
+std::mutex gMoveOverrideMu;
+std::unordered_map<void*, uint32_t> gMoveOverrides;
+
+uint32_t __fastcall onActorMoverGetFlags(void* mover, void* /*edx*/) {
+  {
+    std::lock_guard<std::mutex> lock(gMoveOverrideMu);
+    auto it = gMoveOverrides.find(mover);
+    if (it != gMoveOverrides.end()) return it->second;
+  }
+  return gActorMoverGetFlagsNext(mover);
+}
+bool playAnimGroupGuarded(void* ref, uint32_t g, uint32_t f) { GUARDED(playAnimGroupUnsafe(ref, g, f), false) }
+bool actorLookAtGuarded(void* ref, void* tgt) { GUARDED(actorLookAtUnsafe(ref, tgt), false) }
+bool actorStopLookGuarded(void* ref) { GUARDED(actorStopLookUnsafe(ref), false) }
+size_t refsInPlayerCellGuarded(uint32_t base, uint32_t* ids, size_t cap) { GUARDED(refsInPlayerCellUnsafe(base, ids, cap), size_t{0}) }
+size_t readCellNpcsGuarded(fo3coop::NpcPose* out, size_t cap) { GUARDED(readCellNpcsUnsafe(out, cap), size_t{0}) }
+bool worldToScreenGuarded(const float* pt, float& x, float& y) { GUARDED(worldToScreenUnsafe(pt, x, y), false) }
+void* getD3D9DeviceGuarded() { GUARDED(getD3D9DeviceUnsafe(), nullptr) }
+bool readHudCompassRectGuarded(float& x, float& y, float& w, float& h) { GUARDED(readHudCompassRectUnsafe(x, y, w, h), false) }
+bool isPipBoyOpenGuarded() { GUARDED(isPipBoyOpenUnsafe(), false) }
+bool readDisplayMenuRectGuarded(float& x, float& y, float& w, float& h) { GUARDED(readDisplayMenuRectUnsafe(x, y, w, h), false) }
+bool teleportPlayerToGuarded(uint32_t ws, uint32_t cell, const float* pos, float yaw) {
+  GUARDED(teleportPlayerToUnsafe(ws, cell, pos, yaw), false)
+}
+bool setQuestRunningGuarded(uint32_t q, bool r) { GUARDED(setQuestRunningUnsafe(q, r), false) }
+bool setQuestStageGuarded(uint32_t q, uint16_t s) { GUARDED(setQuestStageUnsafe(q, s), false) }
+bool setQuestCompletedGuarded(uint32_t q, bool c) { GUARDED(setQuestCompletedUnsafe(q, c), false) }
+bool setQuestObjectiveGuarded(uint32_t q, uint32_t idx, uint8_t op, bool v) { GUARDED(setQuestObjectiveUnsafe(q, idx, op, v), false) }
+uint32_t activeDialogNpcGuarded() { GUARDED(activeDialogNpcUnsafe(), 0u) }
+bool closeDialogMenuGuarded() { GUARDED(closeDialogMenuUnsafe(), false) }
+
+void notifyGuarded(const char* text, float seconds) {
+  __try {
+    reinterpret_cast<QueueUIMessageFn>(kQueueUIMessage)(text, 0, nullptr, nullptr, seconds);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
+}  // namespace
+
+bool readPlayer(PlayerSnapshot& out) { return readPlayerGuarded(out); }
+
+bool readPlayerLook(fo3coop::PlayerLook& out) {
+  RawLook raw;
+  if (!readPlayerLookGuarded(raw)) return false;
+  out.female = raw.female;
+  out.race = raw.race;
+  out.hair = raw.hair;
+  out.eyes = raw.eyes;
+  out.hairColor = raw.hairColor;
+  out.hairLength = raw.hairLength;
+  out.height = raw.height;
+  out.weight = raw.weight;
+  out.scale = raw.scale;
+  out.headParts.assign(raw.headParts, raw.headParts + raw.headPartCount);
+  out.faceGeometry.assign(raw.face[0], raw.face[0] + raw.faceCount[0]);
+  out.faceAsymmetry.assign(raw.face[1], raw.face[1] + raw.faceCount[1]);
+  out.faceTexture.assign(raw.face[2], raw.face[2] + raw.faceCount[2]);
+  out.equipped.assign(raw.equipped, raw.equipped + raw.equippedCount);
+  std::sort(out.equipped.begin(), out.equipped.end());
+  out.equipped.erase(std::unique(out.equipped.begin(), out.equipped.end()), out.equipped.end());
+  return true;
+}
+
+void notify(const char* text, float seconds) { notifyGuarded(text, seconds); }
+void* findRef(uint32_t refId) { return findRefGuarded(refId); }
+uint32_t spawnAtPlayer(uint32_t baseFormId) { return spawnGuarded(baseFormId); }
+uint32_t cloneNpcBase(uint32_t templateFormId) { return cloneNpcBaseGuarded(templateFormId); }
+
+bool applyNpcAppearance(uint32_t npcFormId, const fo3coop::PlayerLook& look, const char* displayName) {
+  RawLook raw;
+  raw.female = look.female;
+  raw.race = look.race;
+  raw.hair = look.hair;
+  raw.eyes = look.eyes;
+  raw.hairColor = look.hairColor;
+  raw.hairLength = look.hairLength;
+  raw.height = look.height;
+  raw.weight = look.weight;
+  raw.headPartCount = (std::min)(look.headParts.size(), fo3coop::kMaxLookForms);
+  for (size_t i = 0; i < raw.headPartCount; ++i) raw.headParts[i] = look.headParts[i];
+  const std::vector<float>* faces[3] = {&look.faceGeometry, &look.faceAsymmetry, &look.faceTexture};
+  for (int f = 0; f < 3; ++f) {
+    raw.faceCount[f] = (std::min)(faces[f]->size(), fo3coop::kMaxFaceValues);
+    for (size_t i = 0; i < raw.faceCount[f]; ++i) raw.face[f][i] = (*faces[f])[i];
+  }
+  return applyNpcAppearanceGuarded(npcFormId, raw, displayName);
+}
+
+bool applyNpcName(uint32_t npcFormId, const char* displayName) { return applyNpcNameGuarded(npcFormId, displayName); }
+bool readRef(void* ref, RefState& out) { return ref && readRefGuarded(ref, out); }
+
+std::string refName(void* ref) {
+  char buf[128] = {};
+  const size_t n = ref ? refNameGuarded(ref, buf, sizeof buf) : 0;
+  return std::string(buf, n);
+}
+
+bool readRefHeadPos(void* ref, float outPos[3]) { return ref && outPos && readRefHeadPosGuarded(ref, outPos); }
+bool setActorRestrained(void* ref, bool restrained) { return ref && setActorRestrainedGuarded(ref, restrained); }
+bool moveRef(void* ref, const float pos[3], float yaw, float pitch) { return ref && moveRefGuarded(ref, pos, yaw, pitch); }
+bool setRefScale(void* ref, float scale) { return ref && setRefScaleGuarded(ref, scale); }
+bool freezeActor(void* ref) { return ref && freezeGuarded(ref); }
+bool unpreparePuppet(void* ref) { return ref && unpreparePuppetGuarded(ref); }
+bool removeRef(void* ref) { return ref && removeGuarded(ref); }
+bool equipActorItem(void* ref, uint32_t itemFormId) { return ref && itemFormId && equipItemGuarded(ref, itemFormId); }
+bool unequipActorItem(void* ref, uint32_t itemFormId) { return ref && itemFormId && unequipItemGuarded(ref, itemFormId); }
+bool installAnimHooks() {
+  if (gActorMoverGetFlagsNext) return true;
+  gActorMoverGetFlagsNext = reinterpret_cast<ActorMoverGetFlagsFn>(
+      patch::hookVtable(kActorMoverGetFlagsSlot, reinterpret_cast<void*>(&onActorMoverGetFlags), kActorMoverGetFlagsFn, "actor-mover-flags"));
+  return gActorMoverGetFlagsNext != nullptr;
+}
+
+void setPuppetMoveOverride(void* ref, uint32_t moveFlags) {
+  if (!ref) return;
+  void* mover = actorMoverOfGuarded(ref);
+  if (!mover) return;
+  writeActorMoverFlagsGuarded(mover, moveFlags);
+  std::lock_guard<std::mutex> lock(gMoveOverrideMu);
+  gMoveOverrides[mover] = moveFlags;
+}
+
+void clearPuppetMoveOverride(void* ref) {
+  if (!ref) return;
+  void* mover = actorMoverOfGuarded(ref);
+  if (!mover) return;
+  std::lock_guard<std::mutex> lock(gMoveOverrideMu);
+  gMoveOverrides.erase(mover);
+}
+
+void clearAllPuppetMoveOverrides() {
+  std::lock_guard<std::mutex> lock(gMoveOverrideMu);
+  gMoveOverrides.clear();
+}
+
+void readHudColorRgb(uint8_t& r, uint8_t& g, uint8_t& b) {
+  const uint32_t rgba = readHudColorGuarded();
+  const uint8_t rr = static_cast<uint8_t>((rgba >> 24) & 0xFFu);
+  const uint8_t gg = static_cast<uint8_t>((rgba >> 16) & 0xFFu);
+  const uint8_t bb = static_cast<uint8_t>((rgba >> 8) & 0xFFu);
+  if (rr == 0 && gg == 0 && bb == 0) {
+    // Classic Fallout 3 HUD Green fallback.
+    r = 26;
+    g = 255;
+    b = 128;
+  } else {
+    r = rr;
+    g = gg;
+    b = bb;
+  }
+}
+
+void readPipboyColorRgb(uint8_t& r, uint8_t& g, uint8_t& b) {
+  const uint32_t rgba = readPipboyColorGuarded();
+  const uint8_t rr = static_cast<uint8_t>((rgba >> 24) & 0xFFu);
+  const uint8_t gg = static_cast<uint8_t>((rgba >> 16) & 0xFFu);
+  const uint8_t bb = static_cast<uint8_t>((rgba >> 8) & 0xFFu);
+  if (rr == 0 && gg == 0 && bb == 0) {
+    readHudColorRgb(r, g, b);
+  } else {
+    r = rr;
+    g = gg;
+    b = bb;
+  }
+}
+
+bool readMenuCursor(float& xFrac, float& yFrac) { return readMenuCursorGuarded(xFrac, yFrac); }
+
+bool setActorSneak(void* ref, bool sneak) { return ref && setSneakGuarded(ref, sneak); }
+bool setActorAlert(void* ref, bool weaponOut) { return ref && setAlertGuarded(ref, weaponOut); }
+bool playAnimGroup(void* ref, uint32_t groupId, uint32_t flags) { return ref && playAnimGroupGuarded(ref, groupId, flags); }
+bool actorLookAt(void* ref, void* targetRef) { return ref && targetRef && actorLookAtGuarded(ref, targetRef); }
+bool actorStopLook(void* ref) { return ref && actorStopLookGuarded(ref); }
+size_t refsInPlayerCell(uint32_t baseFormId, uint32_t* refIds, size_t capacity) { return refsInPlayerCellGuarded(baseFormId, refIds, capacity); }
+
+size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxCount) {
+  if (!out || maxCount == 0) return 0;
+  fo3coop::NpcPose buf[128];
+  const size_t found = readCellNpcsGuarded(buf, 128);
+  if (found == 0) return 0;
+  if (playerPos && found > maxCount) {
+    auto distSq = [playerPos](const fo3coop::NpcPose& a) {
+      const float dx = a.pos[0] - playerPos[0];
+      const float dy = a.pos[1] - playerPos[1];
+      const float dz = a.pos[2] - playerPos[2];
+      return dx * dx + dy * dy + dz * dz;
+    };
+    std::sort(buf, buf + found, [&](const fo3coop::NpcPose& a, const fo3coop::NpcPose& b) { return distSq(a) < distSq(b); });
+  }
+  const size_t n = (std::min)(found, maxCount);
+  for (size_t i = 0; i < n; ++i) out[i] = buf[i];
+  return n;
+}
+bool worldToScreen(const float worldPos[3], float& normX, float& normY) { return worldToScreenGuarded(worldPos, normX, normY); }
+void* getD3D9Device() { return getD3D9DeviceGuarded(); }
+bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac) { return readHudCompassRectGuarded(xFrac, yFrac, wFrac, hFrac); }
+bool isPipBoyOpen() { return isPipBoyOpenGuarded(); }
+bool readDisplayMenuRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac) {
+  return readDisplayMenuRectGuarded(xFrac, yFrac, wFrac, hFrac);
+}
+bool teleportPlayerTo(uint32_t worldspaceId, uint32_t cellId, const float pos[3], float yaw) {
+  return teleportPlayerToGuarded(worldspaceId, cellId, pos, yaw);
+}
+bool setQuestRunning(uint32_t questId, bool running) { return questId && setQuestRunningGuarded(questId, running); }
+bool setQuestStage(uint32_t questId, uint16_t stage) { return questId && setQuestStageGuarded(questId, stage); }
+bool setQuestCompleted(uint32_t questId, bool completed) { return questId && setQuestCompletedGuarded(questId, completed); }
+bool setQuestObjective(uint32_t questId, uint32_t index, fo3coop::QuestObjectiveOp op, bool value) {
+  return questId && setQuestObjectiveGuarded(questId, index, static_cast<uint8_t>(op), value);
+}
+uint32_t activeDialogNpc() { return activeDialogNpcGuarded(); }
+bool closeDialogMenu() { return closeDialogMenuGuarded(); }
+
+}  // namespace game

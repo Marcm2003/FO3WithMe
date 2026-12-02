@@ -1,0 +1,229 @@
+# Reverse-engineering notes — Fallout3.exe 1.7.0.3
+
+Every address the plugin uses is listed here with its source. "FOSE" means it comes from FOSE
+1.3 beta 2's sources (`src/fose/fose/*.cpp`, the `FALLOUT_VERSION_1_7` blocks); "RE" means we
+found it ourselves, with how. An address without a row here does not go in the code.
+
+The runtime is the one the Fallout Anniversary Patcher produces from Steam's 1.7.0.4
+(FOSE `runtimeVersion` = `0x01070030`). Image base `0x00400000`.
+
+## In use
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `g_thePlayer` (`PlayerCharacter**`) | `0x0107A104` | data | FOSE GameObjects.cpp |
+| `QueueUIMessage(msg, emotion, dds, sound, seconds)` | `0x0061B850` | cdecl | FOSE GameInterface.cpp |
+| `LookupFormByID(id)` | `0x00455190` | cdecl | FOSE GameAPI.cpp |
+
+### Single instance (dev-multi, `client/src/dev_multi.cpp`)
+
+RE, 2026-12-02: the second copy said "There is already an instance of Fallout 3 running". The
+message string (`0x00E11488`) is pushed once, in the WinMain-level function at `0x006EE300`:
+
+| Address | Code | Meaning |
+|---|---|---|
+| `0x006EE31F` | `push 0x00E114BC` ("Fallout3GameMutex"); `call [CreateMutexA]` | the only `CreateMutexA` call in the exe |
+| `0x006EE32E` | `call [GetLastError]`; `cmp eax, 0xB7` | `ERROR_ALREADY_EXISTS` → `MessageBoxA(…, "Error")` and exit |
+| `0x006EE40C` | `call [FindWindowA]` with class `[0x00F6DD88]` ("Fallout3"), title NULL | the only `FindWindowA` call: if found, focuses that window and exits silently |
+
+Both calls go through the import table, so the plugin patches the two IAT entries (matched by
+name) instead of the code: no address of ours is involved. FOSE loads plugins before this code
+runs (the log shows the mutex renamed ~18 ms after `FOSEPlugin_Load`). Only with
+`FO3COOP_DEV_MULTI=1`; two instances on one PC share `My Games\Fallout3` (INIs, saves), which is
+fine for testing and not something players do.
+
+### FOSE 1.3b2 load messages (verified in game and in FOSE's sources)
+
+- `kMessage_PreLoadGame` and `kMessage_PostLoadGame` are declared but **never sent**:
+  `Serialization::HandlePreLoadGame`/`HandlePostLoadGame` have no callers.
+- Loading a save: FOSE's hook at `0x006D113A` (after the game has read the save) sends
+  `kMessage_LoadGame` with the `.fos` path, then `kMessage_NewGame` as well when the save has no
+  `.fose` cosave (saves made before FOSE was installed).
+- New game: `kMessage_NewGame` only (hook `0x00680E17`).
+- So there is no "load started" signal: M2 (snapshot loading) needs its own hook before the load
+  begins.
+
+### Frame and save hooks (`client/src/plugin.cpp`, `client/src/patch.cpp`)
+
+RE, 2026-12-02, dumpbin on the patched exe. Both hooks rewrite the `rel32` of one `E8` call and
+chain to whatever the call went to before (logged if it is not the game's function: another mod
+got there first). Each target has exactly one caller, so the hook sees every call.
+
+| Call site | Target | What | Found by |
+|---|---|---|---|
+| `0x006EEC86` | `0x006EDBE0` | Main loop body, once per frame on the main thread; `thiscall`, `ecx = [0x0107A0D4]` (`g_OSGlobals`) | the main loop in WinMain (`0x006EE300`). While the D3D device is lost (the call before returns < 0) the loop sleeps 50 ms at `0x006EEC76` instead, so there are no frames then |
+| `0x006D60C3` | `0x006CE8A0` | `BGSSaveLoadGame::SaveGame(name)`; `thiscall`, 1 arg, `ret 4` | the only call into the function that writes the `.fos`; runs before anything is written |
+
+FOSE's own `kMessage_SaveGame` comes from a hook *after* the save is written, too late to
+keep puppets out of it: hence our own hook. The M0 50 ms timer stays as a fallback that ticks
+only when no frame has run for 250 ms (device lost, long loads), so the network never stalls.
+
+### Puppets (`client/src/game.cpp`, `client/src/puppets.cpp`)
+
+RE, 2026-12-02. The console commands are the map: the command table (`0x00F54B78`..`0x00F5A438`,
+`0x28` bytes per entry, dumped by `tools/re/cmdtable.py`) gives each command's `Execute`, and
+the native it calls after `ExtractArgs` is the function we want.
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `PlaceAtMe(target, form, count, distance, direction, health)` → `TESObjectREFR*` | `0x00539280` | cdecl | RE: called by `Cmd_PlaceAtMe_Execute` |
+| `SetPosAxis(ref, axis 'X'/'Y'/'Z', value)` | `0x00522910` | cdecl | RE: called by `Cmd_SetPos_Execute` |
+| `SetAngleAxis(ref, axis, degrees)` | `0x00522B50` | cdecl | RE: called by `Cmd_SetAngle_Execute` |
+| `Actor::SetRestrained(bool)` | `0x007010B0` | thiscall | RE: `Cmd_SetRestrained_Execute` |
+| `Actor::StopMoving()` | `0x006F4D30` | thiscall | RE: `Cmd_SetRestrained_Execute` calls it right after `SetRestrained(1)` |
+| `Actor::SetGhost(bool)` | `0x006F7BD0` | thiscall | RE: `Cmd_SetGhost_Execute` |
+| `DisableRef(ref, fadeOut)` | `0x00518F70` | cdecl | RE: `Cmd_Disable_Execute`. **Deferred**: queues the ref (list at `0x01071BAC`, `0x01071BF0` with fade) unless already queued; the disable happens later |
+| `Cmd_MarkForDelete_Execute` | `0x00539E80` | cdecl, command signature | RE: uses only `thisObj` (arg 2). Skips the player and refs already flagged `0x20`; otherwise `vtbl[0xC4/4](1)` (sets deleted) and queues the ref at `0x01071BC8` |
+| `Fallout_DynamicCast` (`__RTDynamicCast`) | `0x00C0050A` | cdecl | FOSE GameAPI.cpp (1.7 block) |
+| RTTI `TESForm` / `TESObjectREFR` / `Actor` / `MobileObject` / `Character` | `0x00F46078` / `0x00F47AA8` / `0x00F47AC4` / `0x00F47C40` / `0x00F6BAB4` | data | FOSE GameRTTI_1_7_3.inl |
+
+The puppet's base form is `CGPresetCaucasianM06` (`0x000568DF`, Fallout3.esm): a chargen preset
+NPC with no script, no AI packages and no placed reference anywhere (`tools/re/esm.py`). It has no
+outfit, so the puppet is in underwear until M1 mirrors equipment. Puppets are restrained (no AI
+movement), ghosted (no collision, no hits) and teleported every frame with `SetPosAxis` /
+`SetAngleAxis`.
+
+Not available: FOSE 1.3b2's `RunScriptLine` console interface is `#if 0` in its sources, so
+there is no "run this console command" shortcut; every call above is native.
+
+Open questions (check in game):
+
+- Whether a puppet that was disabled + marked for delete in the save hook still ends up in the
+  `.fos` (the disable is queued). The purge after every load logs any that did.
+- `TESForm` flag `0x4000` is named `kFormFlags_DontSaveForm` in FOSE GameForms.h ("TODO:
+  investigate"). If it does what it says, it would keep puppets out of saves without removing
+  them first.
+- Whether `SetPos` across exterior cell borders moves the ref to the new parent cell.
+
+### Appearance, equipment, animations & teammate (`client/src/game.cpp`, `client/src/puppets.cpp`)
+
+RE & FOSE, 2026-12-02. Per-player puppets clone `kBaseForm` (`CGPresetCaucasianM06`, `0x000568DF`)
+via FOSE's temp-clone pattern (`CreateFormInstance(0x2A)` → `CopyFrom` → `DataHandler::AddForm`,
+not added to `TESSaveLoadGame::AddCreatedForm`, plus `kFormFlags_DontSaveForm` `0x4000`).
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `FormHeap_Allocate(size)` / `FormHeap_Free(ptr)` | `0x00401000` / `0x00401010` | cdecl | FOSE GameAPI.cpp |
+| `CreateFormInstance(typeID)` | `0x0043CDA0` | cdecl | FOSE GameAPI.cpp |
+| `DataHandler::AddForm(TESForm*)` | `0x00444630` | thiscall | FOSE GameData.h (`1_7`) |
+| `TESNPC::CopyFrom(const TESForm*)` | `0x00558520` (`vtbl[0x42]`) | thiscall | RE: `TESNPC` vtable `0x00DE4DE4` |
+| `BSStringT::Set(const char*, int)` | `0x004019C0` | thiscall | RE: `Cmd_SetActorFullName_Execute` (`0x00539D9C`) |
+| `FaceGenData::Resize(size_t count, float fill)` | `0x0055A0A0` | thiscall | RE: `TESNPC::LoadForm` (`0x0055C3DF`) |
+| `ExtraDataList::GetExtraContainerChanges()` | `0x0040AB00` | thiscall | RE: returns `ExtraContainerChanges::Data*` directly (`+0x00` = `objList`) |
+| `TESObjectREFR::SetScale(float)` | `0x004EBB30` | thiscall | RE: `Cmd_SetScale_Execute` (`0x00532DF9`), followed by `vtbl[0xC8/4](1)`; `scale` float at `ref + 0x38` |
+| `g_hudMainMenu` (`HUDMainMenu**`) | `0x010762B4` | data | RE: `0x0064F38D`; `tileHitPoints` at `+0x118`, `compass_npc_icon_group` at `+0x3C`, `compHalfW` (`int`) at `+0x1E4`, `compHalfDeg` (`int`) at `+0x1E8`; `_Heading` trait ID at `0x01076838`; `Tile::GetFloat`=`0x00BECF40`, `Tile::SetFloat`=`0x00BEE190`, `Tile::SetString`=`0x00BF11A0`, `Tile::ReadXML`=`0x00BF37B0`, `Menu::AddTileFromTemplate`=`0x00BFD250` |
+| `g_mapMenu` (`MapMenu**`) & Pip-Boy `Online` tab | `0x01076BB8`, `0x006622FC` (`BuildTabline` `0x0061D340`), `vtbl[3]` `0x00E06F50` (`HandleClick` `0x00667730`) | call/vtable | RE: `MapMenu::Create` (`0x006621C0`); `tileTabline` at `+0x6C`, `currentTabBtnId` at `+0x70`, `_CurrentTab` trait ID at `0x01076BB0`; tabs start at id `0x1C` (28..32 vanilla, 33 = `Online`) |
+| `LoadingMenu::ApplyLoadScreen` slide path | `0x00658A01` (`BSStringT::Format` `0x00403A00`) | call | RE: `0x006589D8..0x00658A22`; formats `"%s\\%s"` with `"Textures"` and `TESLoadScreen` relative DDS path; `LoadingMenu` menuType = `0x03EF` (`loading_plateno_text2`, `loading_info_text`) |
+| `GetTileMenu(menuType)` / `FindChildByName(tile, name)` | `0x00BEAF00` / `0x00BEB8C0` | cdecl | RE: `0x0064F37F`, `0x0064F388`; locates live menu tiles (Pip-Boy, `StartMenu` Display options) |
+| `g_startMenu` (`StartMenu**`) & `HandleClick` | `0x010770AC`, `vtbl[3]` `0x00E081D0` (`0x00682FD0`) | data/vtable | RE: `StartMenu` vtable `0x00E081C4`; `options_brightness_gradient` & `options_container` on Settings → Display; `FO3Coop_StartBadge` injected into `NOGLOW_BRANCH` (Discord button id `550`) |
+| `GameHeap_Alloc(size)` (`g_gameHeap` `0x01090A78`) | `0x0086B930` | thiscall | RE: `MoveTo` (`0x00528827`), `TESNPC::SaveForm` (`0x00558355`) |
+| `TeleportRequest::ctor()` | `0x00432E50` | thiscall | RE: `MoveTo` (`0x00528832`); `0x34` bytes: `+0x00` worldspace, `+0x04` interior cell, `+0x08` pos[3], `+0x14` rotX, `+0x1C` rotZ, `+0x20` u8=1 |
+| `PlayerCharacter::QueueTeleport(TeleportRequest*)` | `0x007882F0` | thiscall | RE: `MoveTo` (`0x00528881`); handles same-cell, cross-cell and cross-worldspace player teleport |
+| `CloseMenusForTeleport()` / `CloseAllMenus()` | `0x00619660` / `0x006194F0` | cdecl | RE: `MoveTo` (`0x00528886`), `Cmd_CloseAllMenus_Execute` (`0x0052E620`) |
+| `Actor::AddItem(item, extraData, count)` | `vtbl[0x190/4]` (`0x64`) | thiscall | RE: `0x00453378` (called from `Cmd_AddItem_Execute`) |
+| `Actor::EquipItem(item, count, xData, unk1, lock, unk2)` | `0x007198E0` | thiscall | RE: `Cmd_EquipItem_Execute` (`0x0053D094`) |
+| `Actor::UnequipItem(item, count, xData, unk1, lock, unk2)` | `0x007133E0` | thiscall | RE: `Cmd_UnequipItem_Execute` (`0x0053D276`) |
+| `Actor::GetMovementFlags()` | `0x006F58B0` | thiscall | RE: `IsSneaking` eval (`0x00515299`); calls `ActorMover::GetMovementFlags` (`vtbl[0x20/4]` at `0x00E1E784` → `0x007DDAD0`, reads `ActorMover+0x3C`); `0x1` Fwd, `0x2` Back, `0x4` Left, `0x8` Right, `0x100` Walk, `0x200` Run, `0x400` Sneak, `0x800` Swim |
+| `Actor::IsWeaponOut()` / `HighProcess::SetWeaponOut(actor, bool)` | `0x006F6C70` / `0x007526F0` (`vtbl[0x454/4]`) | thiscall | RE: `HighProcess` vtable `0x00E15224`; sets `proc+0x135`, attaches weapon 3D into hand (`actor->vtbl[0x3E4/4]`) and updates weapon anim (`0x006F5B30`) |
+| `g_uHUDColor` / `g_uPipboyColor` (`Setting`) | `0x01075B74` (`+4` data) / `0x01075B84` (`+4` data) | data | RE: `0x00CE6D87`, `0x00CE6DA3`; live RGBA HUD & Pip-Boy colors chosen in Settings → Display |
+| `InterfaceManager` cursor pixel X / Y & Pip-Boy open | `iface+0x38` / `+0x40` (`float`), `0x00F4CC4C`/`50` (`int` W/H), `pipboy+0x28` (`u8`) | field | RE: `0x0061FC27`, `0x0061FC66`, `0x0061B19D`; tracks Fallout 3's DirectInput menu cursor |
+| `Bip01 Head` world position (`FindNodeByName`) | `g_sBip01Head` `0x0106E7CC`, `ref->vtbl[0x1D0/4]`, `0x00470700` (cdecl), `node+0x8C..0x94` | cdecl/field | RE: `0x00708CD5`, `0x006FDF25`; live 3D head bone world coords (works for child/teen/adult/sneak) |
+| `Actor::SetAlert(bool)` | `0x006F6F90` | thiscall | RE: `Cmd_SetAlert_Execute` (`0x0052670B`) |
+| `Actor::SetForceSneak` | `actor + 0x119` (`u8`) | field | RE: `Cmd_SetForceSneak_Execute` (`0x00529DC7`) |
+| `Actor::GetAnimGroupID(groupId, 0, 0, 0)` | `0x006FCB20` | thiscall | RE: `Cmd_PlayGroup_Execute` (`0x00532779`) |
+| `AnimData::PlayAnim(animId, flags, -1, -1)` | `0x00461690` | thiscall | RE: `Cmd_PlayGroup_Execute` (`0x0053278D`); `animData` via `ref->vtbl[0x1E4/4]` |
+| `Actor::GetAnimAction()` / `Actor::SetAnimAction(action, anim)` | `0x006F7370` / `0x006FF040` | thiscall | RE: `Cmd_PlayGroup_Execute` (`0x005327B0`, `0x005327BC`) |
+| `Actor::SetPlayerTeammate(bool)` | `0x006F9C20` | thiscall | RE: `Cmd_SetPlayerTeammate_Execute` (`0x0052E8C0`); adjusts `player+0x91C` count — always unset before despawn |
+| `Actor::AddToFaction(TESFaction*, int8_t rank)` | `0x006F8FB0` | thiscall | RE: `Cmd_AddToFaction_Execute` (`0x0052CB75`); `PlayerFaction` = `0x0001B2A4` (Fallout3.esm) |
+| `Actor::Look(target)` / `StopLook` | `process->vtbl[0x624/4]`, `vtbl[0x640/4]` | thiscall | RE: `Cmd_Look_Execute` (`0x0052684A`), `Cmd_StopLook_Execute` (`0x005268F9`) |
+
+`TESNPC` layout (`FOSE GameForms.h` + RE `TESNPC::SaveForm` `0x005582A0..0x005584B1`):
+- `baseData.flags` (`+0x34`, bit 0 = Female)
+- `fullName.name` (`+0xD4`, `BSStringT`)
+- `race.race` (`+0x110`, `TESRace*`)
+- FaceGen vectors (`+0x134` FGGS, `+0x14C` FGGA, `+0x164` FGTS; each `0x18` bytes: `+0x04` begin, `+0x08` end, `+0x10` count, `+0x14` stride)
+- `hair` (`+0x198`, `TESHair*`), `hairLength` (`+0x19C`, `float`), `eyes` (`+0x1A0`, `TESEyes*`), `hairColor` (`+0x1B8`, `uint32_t` RGBA)
+- `headParts` (`+0x1BC`, `tList<BGSHeadPart>`), `height` (`+0x1D4`, `float`), `weight` (`+0x1D8`, `float`)
+
+### Overlay, WorldToScreen & D3D9 (`client/src/overlay.cpp`)
+
+RE, 2026-12-02:
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `g_niRenderer` (`NiDX9Renderer**`) | `0x0108F048` | data | RE: `NiRenderer::ctor` (`0x00828522`) |
+| `NiDX9Renderer::m_pkD3DDevice9` (`IDirect3DDevice9*`) | `renderer + 0x288` | field | RE: `NiDX9Renderer::Do_EndFrame` (`0x0086E76C`) |
+| `NiDX9Renderer::Do_EndFrame` vtable slot | `0x00E29184` (`vtbl+0x180`, target `0x0086E760`) | vtable | RE: calls `IDirect3DDevice9::EndScene` (`+0xA8`); hooking this runs right before `EndScene` |
+| `g_worldSceneGraph` (`SceneGraph**`) | `0x0107A224` | data | RE: `0x0077B958`; `NiCamera*` at `sceneGraph + 0xAC` |
+| `NiCamera::WorldPtToScreenPt(pt, &x, &y, zeroTol)` | `0x0083A030` | thiscall | RE: `0x0077B970`, `0x00689475`; returns `bool`, `x,y` in `[0,1]` (`y=0` bottom, `y=1` top) |
+
+### Shared Quests (`client/src/quests.cpp`)
+
+RE, 2026-12-02. Call-site hooks via `patch::hookCall` / `patch::hookJmp`:
+
+| Symbol | Address | Call sites hooked | Source |
+|---|---|---|---|
+| `TESQuest::SetStage(uint16_t stage)` | `0x0055C9C0` | `0x00524FE3` (`call`, `Cmd_SetStage`), `0x00546221` (`jmp`) | RE: all callers of `0x0055C9C0` |
+| `TESQuest::SetRunning(bool)` | `0x0055C690` | `0x00525047` (`Cmd_StartQuest`), `0x00525097` (`Cmd_StopQuest`), `0x00547891` | RE: callers of `0x0055C690` |
+| `TESQuest::SetCompleted(bool)` | `0x0055C6B0` | `0x005250E7` (`Cmd_CompleteQuest`), `0x0055E76E` | RE: all callers of `0x0055C6B0` |
+| `TESQuest::GetObjective(uint32_t index)` | `0x0055C7D0` | (called directly) | RE: `Cmd_SetObjectiveDisplayed` (`0x0052DC51`) |
+| `BGSQuestObjective::SetStatus(uint32_t status)` | `0x00547860` | `0x0052DB8D`, `0x0052DB9A`, `0x0052DC74`, `0x0052DC81` | RE: `Cmd_SetObjectiveCompleted`/`Displayed`; `objectiveId` at `+0x04`, `quest` at `+0x10`, `status` at `+0x20` (bit 0 displayed, bit 1 completed) |
+
+### Shared / Spectated Dialogue (`client/src/dialogue.cpp`)
+
+RE, 2026-12-02:
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `g_dialogMenu` (`DialogMenu**`) | `0x01076138` | data | RE: `DialogMenu::Create` (`0x0063E9F9`), `DialogMenu::dtor` (`0x0063E3B9`); speaker `Actor*` at `+0x80`, stage at `+0x28` (`4` = closing) |
+| `OpenDialogMenu(speaker, ...)` | `0x00619B60` (caller `0x0061CB17`) | cdecl | RE: jumps to `DialogMenu::Create` (`0x0063E9A0`); returning `nullptr` cleanly aborts opening dialogue when NPC is busy |
+| `DialogMenu::SelectTopic(MenuTopic*)` | `0x0063D290` (caller `0x0063F002`) | thiscall | RE: `DialogMenu::HandleClick` (`0x0063F002`); `*(const char**)menuTopic` (`+0x00`) is the displayed prompt string |
+| `Tile::SetString(traitId, str, propagate)` | `0x00BF11A0` (caller `0x0063E88C`) | thiscall | RE: `DialogMenu::ShowResponse` (`0x0063E88C`) sets subtitle tile (`[dialog+0x38]`, trait `0xFC4`) to exact NPC line |
+| `DialogMenu::Close` helper | `0x0063D0A0` | cdecl | RE: `DialogMenu::Update` (`0x0063F09E`), followed by `dialog->stage = 4` |
+
+## Known from FOSE, not used yet
+
+| Symbol | Address | Source |
+|---|---|---|
+| `g_dataHandler` | `0x0106CDCC` | FOSE GameAPI.cpp |
+| `g_saveLoadGame` | `0x01079CA4` | FOSE GameAPI.cpp |
+| `g_saveGameManager` | `0x010799FC` | FOSE GameAPI.cpp |
+| `CreateFormInstance` | `0x0043CDA0` | FOSE GameAPI.cpp |
+| `ExtractArgs` | `0x00517950` | FOSE GameAPI.cpp |
+| `ConsoleManager::GetSingleton` | `0x0062B5D0` | FOSE GameAPI.cpp |
+| `g_interfaceManager` | `0x01075B24` | FOSE GameInterface.cpp |
+| `g_MenuVisibilityArray` (bool[0x3C]) | `0x011793DB` | FOSE GameInterface.cpp |
+| `g_OSGlobals` | `0x0107A0D4` | FOSE GameOSDepend.cpp |
+| `g_OSInputGlobals` | `0x011795C4` | FOSE GameOSDepend.cpp |
+
+## Layouts
+
+| Type | Field | Offset | Source |
+|---|---|---|---|
+| `TESForm` | `typeID` (u8) | `0x04` | FOSE GameForms.h |
+| `TESForm` | `flags`: `0x20` deleted, `0x800` disabled | `0x08` | FOSE GameForms.h (offset); RE `0x00539E80` (`0x20`); record flag "initially disabled" (`0x800`) |
+| `TESForm` | `refID` | `0x0C` | FOSE GameForms.h |
+| `TESObjectREFR` | `baseForm` | `0x1C` | FOSE GameObjects.h (static_assert) |
+| `TESObjectREFR` | `rotX, rotY, rotZ` (radians) | `0x20` | FOSE GameObjects.h |
+| `TESObjectREFR` | `posX, posY, posZ` | `0x2C` | FOSE GameObjects.h |
+| `TESObjectREFR` | `parentCell` | `0x3C` | FOSE GameObjects.h |
+| `TESObjectREFR` | size | `0x54` | FOSE GameObjects.h (static_assert) |
+| `TESObjectCELL` | `objectList` (`tList<TESObjectREFR>`, first node inline) | `0xAC` | FOSE GameForms.h |
+| `TESObjectCELL` | `worldSpace` (NULL for interiors) | `0xC0` | FOSE GameForms.h |
+| `MobileObject` | size | `0x80` | FOSE GameObjects.h |
+| `PlayerCharacter` | `playerMover` | `0x184` | FOSE GameObjects.h |
+
+## To find (M1 and later)
+
+Use Ghidra on the patched exe with FOSE's RTTI table (`GameRTTI_1_7_3.inl`) to name vtables, and
+New Vegas research (xNVSE, JIP LN) as a map of the same engine one version later.
+
+- ~~Main loop~~ (found: "Frame and save hooks")
+- Cell attach/detach (`TES::...` grid change, interior load)
+- ~~`SetPos`, `SetAngle`~~ (found: "Puppets"); `MoveTo`; `Update3D`
+- Actor movement flags / `ActorMover` → animation group selection
+- Equip/unequip on actors; weapon drawn state
+- Actor damage entry point (`Actor::DamageActorValue`/hit data), kill, knockdown
+- ~~Save hook, before the write~~ (found: "Frame and save hooks"); after the write
+- Menu open/close (pause detection), loading screen begin/end
+- VATS activation, death menu, wait/sleep menu

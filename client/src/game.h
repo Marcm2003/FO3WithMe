@@ -1,0 +1,172 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#include "fo3coop/protocol.h"
+
+// Fallout3.exe 1.7.0.3 — the engine entry points the plugin touches. Every address here is
+// listed with its source in docs/RE-NOTES.md. Call only from the game's main thread, at a safe
+// point (the frame hook, between frames). Every accessor is guarded: a bad read returns false or
+// nullptr instead of taking the game down.
+namespace game {
+
+// Animation group indices from Fallout3.exe's table at 0x00F5ACA0.
+namespace anim {
+inline constexpr uint32_t kIdle = 0;
+inline constexpr uint32_t kForward = 3;
+inline constexpr uint32_t kBackward = 4;
+inline constexpr uint32_t kLeft = 5;
+inline constexpr uint32_t kRight = 6;
+inline constexpr uint32_t kFastForward = 7;
+inline constexpr uint32_t kFastBackward = 8;
+inline constexpr uint32_t kFastLeft = 9;
+inline constexpr uint32_t kFastRight = 10;
+inline constexpr uint32_t kTalking = 166;
+inline constexpr uint32_t kJumpStart = 168;
+}  // namespace anim
+
+struct PlayerSnapshot {
+  uint32_t refId = 0;
+  uint32_t cellId = 0;
+  uint32_t worldspaceId = 0;  // 0 in interiors
+  float pos[3] = {0, 0, 0};
+  float rot[3] = {0, 0, 0};  // radians: x = pitch, z = heading
+  uint16_t moveFlags = 0;
+  uint8_t weaponState = 0;
+};
+
+// False while there is no player (main menu, early loading) or the read faulted.
+bool readPlayer(PlayerSnapshot& out);
+
+// Reads the local player's appearance (race, face, hair, gender, height/weight) and worn items.
+bool readPlayerLook(fo3coop::PlayerLook& out);
+
+// The game's own corner notification (as quest updates use). Safe to call at the main menu: the
+// message waits for the HUD.
+void notify(const char* text, float seconds = 4.0f);
+
+// ——— References & puppets ———
+// A reference is handled by its form id: pointers are re-resolved every frame, because the game
+// frees references on its own (cell unloads, deletion).
+
+// The live reference with this id, or nullptr (never existed, deleted, or not a reference).
+void* findRef(uint32_t refId);
+
+// PlaceAtMe(player, base, 1): a new reference of `baseFormId` at the player's feet, or 0.
+uint32_t spawnAtPlayer(uint32_t baseFormId);
+
+// Creates a temporary clone of a TESNPC base form (not saved in .fos), returning its form id or 0.
+uint32_t cloneNpcBase(uint32_t templateFormId);
+
+// Copies PlayerLook (body/face/hair/race/gender) and display name onto a cloned TESNPC base form.
+bool applyNpcAppearance(uint32_t npcFormId, const fo3coop::PlayerLook& look, const char* displayName);
+
+// Sets only the TESFullName on a TESNPC base form.
+bool applyNpcName(uint32_t npcFormId, const char* displayName);
+
+struct RefState {
+  uint32_t baseFormId = 0;
+  uint32_t cellId = 0;
+  uint32_t worldspaceId = 0;
+  float pos[3] = {0, 0, 0};
+  float rotZ = 0;
+  bool disabled = false;
+};
+bool readRef(void* ref, RefState& out);
+
+// Reads the display name of a reference's base form (empty if unavailable).
+std::string refName(void* ref);
+
+// Reads the live 3D world position of an actor's head bone ("Bip01 Head").
+bool readRefHeadPos(void* ref, float outPos[3]);
+
+// Sets or clears Actor::SetRestrained (used for Host-authoritative NPC sync on Guest).
+bool setActorRestrained(void* ref, bool restrained);
+
+// Teleports the reference to `pos`, facing `yaw` and looking `pitch` radians.
+// Only axes that changed by more than a hair are written.
+bool moveRef(void* ref, const float pos[3], float yaw, float pitch);
+
+// Sets TESObjectREFR::scale (child/teen/adult scaling) and refreshes 3D.
+bool setRefScale(void* ref, float scale);
+
+// For a puppet actor: restrained (no AI), ghost (no collision/hits), teammate (compass/map ally)
+// and in PlayerFaction.
+bool freezeActor(void* ref);
+
+// Unsets PlayerTeammate before removing a puppet so player->teammateCount stays balanced.
+bool unpreparePuppet(void* ref);
+
+// Disable + MarkForDelete: gone from view now, and from the world when its cell unloads.
+bool removeRef(void* ref);
+
+// Equipment on a puppet actor.
+bool equipActorItem(void* ref, uint32_t itemFormId);
+bool unequipActorItem(void* ref, uint32_t itemFormId);
+
+// Animation & stance on a puppet actor.
+bool installAnimHooks();
+void setPuppetMoveOverride(void* ref, uint32_t moveFlags);
+void clearPuppetMoveOverride(void* ref);
+void clearAllPuppetMoveOverrides();
+bool setActorSneak(void* ref, bool sneak);
+bool setActorAlert(void* ref, bool weaponOut);
+bool playAnimGroup(void* ref, uint32_t groupId, uint32_t flags = 2);
+bool actorLookAt(void* ref, void* targetRef);
+bool actorStopLook(void* ref);
+
+// References in the player's current cell whose base is `baseFormId`. Returns how many were
+// found (up to `capacity` written).
+size_t refsInPlayerCell(uint32_t baseFormId, uint32_t* refIds, size_t capacity);
+
+// Reads live non-dynamic Actor references in the player's current cell (closest `maxCount` first).
+size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxCount);
+
+// ——— Camera & Renderer (overlay) ———
+
+// Projects a world-space point into normalized screen space [0..1] (x: left->right, y: bottom->top).
+// Returns false if behind the camera, outside the view frustum, or camera unavailable.
+bool worldToScreen(const float worldPos[3], float& normX, float& normY);
+
+// Returns the live IDirect3DDevice9* (opaque void* here so headers stay free of d3d9.h).
+void* getD3D9Device();
+
+// Reads Fallout 3's live HUD and Pip-Boy colors (uHUDColor / uPipboyColor:Interface) as R, G, B.
+void readHudColorRgb(uint8_t& r, uint8_t& g, uint8_t& b);
+void readPipboyColorRgb(uint8_t& r, uint8_t& g, uint8_t& b);
+
+// Reads Fallout 3's live DirectInput menu cursor position as normalized [0..1] screen coords.
+bool readMenuCursor(float& xFrac, float& yFrac);
+
+// Reads the vanilla bottom-left HUD compass bar as normalized [0..1] screen coordinates
+// (top-down Y). Returns false when the HUD is hidden (menus, Pip-Boy, dialogue).
+bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac);
+
+// True while any Pip-Boy tab (Stats, Inventory, Data/Map) is open.
+bool isPipBoyOpen();
+
+// Reads StartMenu's Settings -> Display options_container rect in normalized [0..1] screen coords.
+// Returns false unless the player is currently on Settings -> Display.
+bool readDisplayMenuRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac);
+
+// Teleports the local player to the target worldspace/cell/position/yaw (works same-cell,
+// cross-cell interior, and cross-worldspace) and closes menus cleanly.
+bool teleportPlayerTo(uint32_t worldspaceId, uint32_t cellId, const float pos[3], float yaw);
+
+// ——— Quests ———
+
+bool setQuestRunning(uint32_t questId, bool running);
+bool setQuestStage(uint32_t questId, uint16_t stage);
+bool setQuestCompleted(uint32_t questId, bool completed);
+bool setQuestObjective(uint32_t questId, uint32_t index, fo3coop::QuestObjectiveOp op, bool value);
+
+// ——— Dialogue ———
+
+// Ref ID of the NPC currently in DialogMenu with the local player, or 0 if not in dialogue.
+uint32_t activeDialogNpc();
+
+// Forces DialogMenu closed (used when server reports Busy).
+bool closeDialogMenu();
+
+}  // namespace game

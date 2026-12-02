@@ -1,0 +1,4 @@
+LIBRARY fo3coop_fose
+EXPORTS
+  FOSEPlugin_Query
+  FOSEPlugin_Load

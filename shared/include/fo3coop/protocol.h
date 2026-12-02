@@ -1,0 +1,515 @@
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "fo3coop/bytes.h"
+#include "fo3coop/compat.h"
+#include "fo3coop/version.h"
+
+/*
+ * Protocol v1 — the wire layouts. Meaning and rules live in docs/ARCHITECTURE.md §8.
+ *
+ * Every message is [u8 type][fields...], little-endian. Each struct below knows its type, its
+ * channel, and how to write/read its fields; encode()/decode() add and check the type byte and
+ * refuse trailing bytes. The sender's slot is never trusted from a payload: the server fills it
+ * in from the connection.
+ */
+
+namespace fo3coop {
+
+enum class Channel : uint8_t { Control = 0, World = 1, State = 2 };
+inline constexpr uint8_t kChannelCount = 3;
+
+enum class Msg : uint8_t {
+  Hello = 1,
+  Welcome = 2,
+  Reject = 3,
+  PlayerJoined = 4,
+  PlayerLeft = 5,
+  SessionState = 6,
+  HostStatus = 7,
+
+  SnapshotRequest = 10,
+  SnapshotBegin = 11,
+  SnapshotChunk = 12,
+  SnapshotEnd = 13,
+  SnapshotAbort = 14,
+  Loaded = 15,
+  CatchUpDone = 16,
+
+  EventPropose = 20,
+  EventCommit = 21,
+  ContainerOpen = 22,
+  ContainerGrant = 23,
+  ContainerClose = 24,
+  CellPresence = 25,
+  CellOwner = 26,
+
+  PlayerState = 30,
+  PlayerLook = 31,
+  Talk = 32,
+  NpcSync = 33,
+  Party = 34,
+
+  CharacterRecord = 35,
+};
+
+enum class Role : uint8_t { Guest = 0, Host = 1 };
+
+enum class RejectReason : uint8_t {
+  ProtocolMismatch = 1,
+  Incompatible = 2,
+  Full = 3,
+  BadHostToken = 4,
+  HostAlreadyPresent = 5,
+  AlreadyConnected = 6,
+  Malformed = 7,
+};
+
+// Where a client is in the session (ARCHITECTURE §4).
+enum class Phase : uint8_t {
+  Handshake = 0,
+  Waiting = 1,   // connected; the host is not in a world guests can join yet
+  Transfer = 2,  // receiving the host's world snapshot
+  Loading = 3,   // snapshot received; the game is loading it
+  CatchUp = 4,   // replaying events newer than the snapshot
+  Live = 5,
+  Ended = 6,     // the session is over (host left); go back to the main menu
+};
+
+// World event kinds. Payload layouts are owned by the game side; the server only orders them.
+// Every kind is an idempotent "X is now Y" assignment (ARCHITECTURE §5).
+enum class EventKind : uint16_t {
+  Test = 0,  // bots and tests
+  QuestStage = 1,
+  DoorOpen = 2,
+  Lock = 3,
+  RefEnabled = 4,
+  Container = 5,
+  RefCreated = 6,
+  ActorDead = 7,
+  Global = 8,
+  QuestStart = 9,
+  QuestComplete = 10,
+  QuestObjective = 11,
+};
+inline constexpr uint16_t kMaxEventKind = static_cast<uint16_t>(EventKind::QuestObjective);
+
+// Compact payloads for quest events (carried inside EventPropose/EventCommit).
+struct QuestStageEvent {
+  uint32_t questId = 0;
+  uint16_t stage = 0;
+  std::vector<uint8_t> encode() const {
+    ByteWriter w;
+    w.u32(questId);
+    w.u16(stage);
+    return w.take();
+  }
+  static bool decode(const std::vector<uint8_t>& v, QuestStageEvent& out) {
+    ByteReader r(v);
+    return r.u32(out.questId) && r.u16(out.stage) && r.done();
+  }
+};
+
+struct QuestIdEvent {
+  uint32_t questId = 0;
+  std::vector<uint8_t> encode() const {
+    ByteWriter w;
+    w.u32(questId);
+    return w.take();
+  }
+  static bool decode(const std::vector<uint8_t>& v, QuestIdEvent& out) {
+    ByteReader r(v);
+    return r.u32(out.questId) && r.done();
+  }
+};
+
+enum class QuestObjectiveOp : uint8_t {
+  Displayed = 0,
+  Completed = 1,
+};
+
+struct QuestObjectiveEvent {
+  uint32_t questId = 0;
+  uint32_t index = 0;
+  QuestObjectiveOp op = QuestObjectiveOp::Displayed;
+  bool value = true;
+  std::vector<uint8_t> encode() const {
+    ByteWriter w;
+    w.u32(questId);
+    w.u32(index);
+    w.u8(static_cast<uint8_t>(op));
+    w.boolean(value);
+    return w.take();
+  }
+  static bool decode(const std::vector<uint8_t>& v, QuestObjectiveEvent& out) {
+    ByteReader r(v);
+    uint8_t op = 0;
+    if (!r.u32(out.questId) || !r.u32(out.index) || !r.u8(op) || op > 1 || !r.boolean(out.value) || !r.done()) return false;
+    out.op = static_cast<QuestObjectiveOp>(op);
+    return true;
+  }
+};
+
+inline constexpr uint8_t kNoSlot = 0;  // slots are 1..kMaxPlayers
+inline constexpr size_t kMaxNameLen = 32;
+inline constexpr size_t kMaxIdLen = 64;
+inline constexpr size_t kMaxTokenLen = 64;
+inline constexpr size_t kMaxDetailLen = 2048;
+inline constexpr size_t kMaxCells = 64;
+
+struct PlayerInfo {
+  uint8_t slot = kNoSlot;
+  bool isHost = false;
+  std::string playerId;
+  std::string name;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct Hello {
+  static constexpr Msg kType = Msg::Hello;
+  uint16_t protocol = kProtocolVersion;
+  std::string modVersion;
+  Role role = Role::Guest;
+  std::string hostToken;
+  std::string playerId;
+  std::string playerName;
+  CompatProfile compat;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct Welcome {
+  static constexpr Msg kType = Msg::Welcome;
+  uint8_t slot = kNoSlot;
+  std::vector<PlayerInfo> players;  // everyone, you included
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct Reject {
+  static constexpr Msg kType = Msg::Reject;
+  RejectReason reason = RejectReason::Malformed;
+  std::string detail;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct PlayerJoined {
+  static constexpr Msg kType = Msg::PlayerJoined;
+  PlayerInfo player;
+  void write(ByteWriter& w) const { player.write(w); }
+  bool read(ByteReader& r) { return player.read(r); }
+};
+
+struct PlayerLeft {
+  static constexpr Msg kType = Msg::PlayerLeft;
+  uint8_t slot = kNoSlot;
+  void write(ByteWriter& w) const { w.u8(slot); }
+  bool read(ByteReader& r) { return r.u8(slot); }
+};
+
+struct SessionState {
+  static constexpr Msg kType = Msg::SessionState;
+  Phase phase = Phase::Waiting;
+  std::string detail;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+// Host → server, whenever it changes.
+struct HostStatus {
+  static constexpr Msg kType = Msg::HostStatus;
+  bool inWorld = false;
+  bool acceptsGuests = false;  // past Vault 101
+  bool worldSync = false;      // guests load the host's world (M2+); false = each plays their own save
+  std::string worldId;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+  bool operator==(const HostStatus&) const = default;
+};
+
+struct SnapshotRequest {
+  static constexpr Msg kType = Msg::SnapshotRequest;
+  uint32_t transferId = 0;
+  void write(ByteWriter& w) const { w.u32(transferId); }
+  bool read(ByteReader& r) { return r.u32(transferId); }
+};
+
+struct SnapshotBegin {
+  static constexpr Msg kType = Msg::SnapshotBegin;
+  uint32_t transferId = 0;
+  uint64_t seq = 0;  // last world event already in the snapshot
+  uint32_t size = 0;
+  uint32_t crc = 0;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct SnapshotChunk {
+  static constexpr Msg kType = Msg::SnapshotChunk;
+  uint32_t transferId = 0;
+  uint32_t offset = 0;
+  std::vector<uint8_t> data;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct SnapshotEnd {
+  static constexpr Msg kType = Msg::SnapshotEnd;
+  uint32_t transferId = 0;
+  void write(ByteWriter& w) const { w.u32(transferId); }
+  bool read(ByteReader& r) { return r.u32(transferId); }
+};
+
+struct SnapshotAbort {
+  static constexpr Msg kType = Msg::SnapshotAbort;
+  uint32_t transferId = 0;
+  std::string reason;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct Loaded {
+  static constexpr Msg kType = Msg::Loaded;
+  uint64_t seq = 0;
+  void write(ByteWriter& w) const { w.u64(seq); }
+  bool read(ByteReader& r) { return r.u64(seq); }
+};
+
+struct CatchUpDone {
+  static constexpr Msg kType = Msg::CatchUpDone;
+  uint64_t seq = 0;
+  void write(ByteWriter& w) const { w.u64(seq); }
+  bool read(ByteReader& r) { return r.u64(seq); }
+};
+
+struct EventPropose {
+  static constexpr Msg kType = Msg::EventPropose;
+  uint16_t kind = 0;
+  std::vector<uint8_t> payload;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct EventCommit {
+  static constexpr Msg kType = Msg::EventCommit;
+  uint64_t seq = 0;
+  uint8_t origin = kNoSlot;
+  uint16_t kind = 0;
+  std::vector<uint8_t> payload;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct ContainerOpen {
+  static constexpr Msg kType = Msg::ContainerOpen;
+  uint32_t ref = 0;
+  void write(ByteWriter& w) const { w.u32(ref); }
+  bool read(ByteReader& r) { return r.u32(ref); }
+};
+
+struct ContainerGrant {
+  static constexpr Msg kType = Msg::ContainerGrant;
+  uint32_t ref = 0;
+  bool granted = false;
+  uint8_t holder = kNoSlot;  // who has it (you, when granted)
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct ContainerClose {
+  static constexpr Msg kType = Msg::ContainerClose;
+  uint32_t ref = 0;
+  void write(ByteWriter& w) const { w.u32(ref); }
+  bool read(ByteReader& r) { return r.u32(ref); }
+};
+
+struct CellPresence {
+  static constexpr Msg kType = Msg::CellPresence;
+  bool paused = false;
+  std::vector<uint32_t> cells;  // cells this client has loaded
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct CellOwner {
+  static constexpr Msg kType = Msg::CellOwner;
+  uint32_t cell = 0;
+  uint8_t owner = kNoSlot;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+// The game's actor movement flags (Actor::GetMovementFlags, RE-NOTES "Animation"), sent as-is.
+namespace move {
+inline constexpr uint16_t kForward = 0x0001;
+inline constexpr uint16_t kBackward = 0x0002;
+inline constexpr uint16_t kLeft = 0x0004;
+inline constexpr uint16_t kRight = 0x0008;
+inline constexpr uint16_t kWalking = 0x0100;
+inline constexpr uint16_t kRunning = 0x0200;
+inline constexpr uint16_t kSneaking = 0x0400;
+inline constexpr uint16_t kSwimming = 0x0800;
+}  // namespace move
+
+struct PlayerState {
+  static constexpr Msg kType = Msg::PlayerState;
+  uint8_t slot = kNoSlot;  // filled in by the server
+  uint32_t timeMs = 0;  // the sender's clock (GetTickCount), for interpolation on the receiving side
+  uint32_t worldspace = 0;
+  uint32_t cell = 0;
+  float pos[3] = {0, 0, 0};
+  float rotX = 0;  // pitch, radians
+  float rotZ = 0;  // heading, radians
+  uint16_t moveFlags = 0;  // move::*
+  uint8_t weaponState = 0;  // 1: weapon drawn
+  uint8_t health = 0;  // 0..255 of max
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+inline constexpr size_t kMaxFaceValues = 64;   // FaceGen arrays: 50 / 30 / 50 in the vanilla races
+inline constexpr size_t kMaxLookForms = 32;    // head parts, equipped items
+
+// What a player looks like: their character's base form (race, face, hair) and what they wear.
+// Sent reliably when a player goes Live and whenever it changes; the server keeps the latest one
+// and hands it to players who arrive later. Form ids are load-order ids (the compat gate makes
+// them the same for everyone).
+struct PlayerLook {
+  static constexpr Msg kType = Msg::PlayerLook;
+  uint8_t slot = kNoSlot;  // filled in by the server
+  bool female = false;
+  uint32_t race = 0;
+  uint32_t hair = 0;
+  uint32_t eyes = 0;
+  uint32_t hairColor = 0;  // RGBA as the game stores it
+  float hairLength = 0;
+  float height = 1;
+  float weight = 50;
+  float scale = 1;  // TESObjectREFR::scale (child/teenage/adult scaling)
+  std::vector<uint32_t> headParts;
+  std::vector<float> faceGeometry;   // FGGS: symmetric shape
+  std::vector<float> faceAsymmetry;  // FGGA
+  std::vector<float> faceTexture;    // FGTS
+  std::vector<uint32_t> equipped;    // armor, clothing and the weapon in hand
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+  bool operator==(const PlayerLook&) const = default;
+};
+
+// Conversations (ARCHITECTURE §9.6). One player talks to an NPC at a time: the server holds the NPC
+// for them from Begin to End, tells everyone, and answers Busy to anyone else who tries.
+enum class TalkKind : uint8_t {
+  Begin = 0,  // slot started talking to npc
+  Line = 1,   // a line of that conversation: speaker 0 = the NPC, 1 = the player
+  End = 2,    // slot stopped talking to npc (also sent by the server when they leave)
+  Busy = 3,   // server → one client: npc is already talking to `slot`
+};
+
+inline constexpr size_t kMaxTalkText = 1024;
+
+struct Talk {
+  static constexpr Msg kType = Msg::Talk;
+  uint8_t slot = kNoSlot;  // who talks (filled in by the server; for Busy, who holds the NPC)
+  TalkKind kind = TalkKind::Begin;
+  uint32_t npc = 0;        // the NPC's reference id
+  uint8_t speaker = 0;     // Line only
+  std::string npcName;     // Begin only, for the other players' overlay
+  std::string text;        // Line only
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+inline constexpr size_t kMaxNpcBatch = 32;
+
+struct NpcPose {
+  uint32_t refId = 0;
+  float pos[3] = {0, 0, 0};
+  float rotZ = 0;
+  uint16_t moveFlags = 0;
+  uint8_t weaponState = 0;
+  uint8_t flags = 0;
+};
+
+// Host → Guests: live positions, facing & locomotion of non-dynamic cell NPCs so everyone sees
+// NPCs (Dad, Amata, guards, etc.) in the exact same spot.
+struct NpcBatch {
+  static constexpr Msg kType = Msg::NpcSync;
+  uint32_t timeMs = 0;
+  uint32_t worldspace = 0;
+  uint32_t cell = 0;
+  std::vector<NpcPose> npcs;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+// Party system: players can form independent parties so each party shares quests together without
+// interfering with solo players or other parties in the same session.
+enum class PartyOp : uint8_t {
+  Create = 0,   // client -> server: create a party led by self
+  Invite = 1,   // client -> server (targetSlot); server -> target (fromSlot = leader)
+  Accept = 2,   // client -> server: accept pending invite from targetSlot (leader)
+  Decline = 3,  // client -> server: decline pending invite from targetSlot (leader)
+  Leave = 4,    // client -> server: leave current party
+  Kick = 5,     // client -> server: leader kicks targetSlot; server -> target: kicked notification
+  Sync = 6,     // server -> clients: authoritative slot -> partyId map (partyId = leader slot, 0 = solo)
+};
+
+struct PartyEntry {
+  uint8_t slot = kNoSlot;
+  uint8_t partyId = 0;  // 0 = solo, otherwise the leader's slot
+};
+
+struct PartyMsg {
+  static constexpr Msg kType = Msg::Party;
+  PartyOp op = PartyOp::Sync;
+  uint8_t fromSlot = kNoSlot;
+  uint8_t targetSlot = kNoSlot;
+  std::vector<PartyEntry> members;  // Sync only
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+struct CharacterRecord {
+  static constexpr Msg kType = Msg::CharacterRecord;
+  std::vector<uint8_t> blob;
+  void write(ByteWriter& w) const { w.blob(blob); }
+  bool read(ByteReader& r) { return r.blob(blob, kMaxRecordBytes); }
+};
+
+template <class M>
+std::vector<uint8_t> encode(const M& m) {
+  ByteWriter w;
+  w.u8(static_cast<uint8_t>(M::kType));
+  m.write(w);
+  return w.take();
+}
+
+template <class M>
+bool decode(const uint8_t* p, size_t n, M& out) {
+  ByteReader r(p, n);
+  uint8_t type = 0;
+  if (!r.u8(type) || type != static_cast<uint8_t>(M::kType)) return false;
+  return out.read(r) && r.done();
+}
+
+template <class M>
+bool decode(const std::vector<uint8_t>& v, M& out) {
+  return decode(v.data(), v.size(), out);
+}
+
+inline std::optional<Msg> peekType(const uint8_t* p, size_t n) {
+  if (n == 0) return std::nullopt;
+  return static_cast<Msg>(p[0]);
+}
+
+// The channel each message travels on (ARCHITECTURE §8).
+Channel channelOf(Msg m);
+const char* nameOf(RejectReason r);
+const char* nameOf(Phase p);
+
+}  // namespace fo3coop
