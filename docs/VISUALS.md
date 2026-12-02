@@ -7,7 +7,7 @@ play together.
 | Tier | What it gives | Cost to set up | Status |
 |---|---|---|---|
 | 0 — DLDSR | Supersampled image downscaled by the tensor cores: clean edges, sharp distance. Best "AI" image quality an unmodified D3D9 game can get. | NVIDIA Control Panel, 2 minutes | Works today |
-| 1 — Remaster layer | ReShade 6.8: ambient occlusion with screen-space indirect light, grading that tames the green cast, soft bloom, sharpening, debanding | `scripts\setup-visuals.ps1` | Ready, needs tuning in game |
+| 1 — Remaster layer | ReShade 6.8 (Fallout-faithful): dual-layer MXAO + Screen-Space Indirect Lighting (SSIL bounce light), ray-marched SSR reflections, soft bloom, depth sharpening, debanding — preserving Fallout 3's original color palette | `scripts\setup-visuals.ps1` | Ready |
 | 2 — Path tracing | RTX Remix: real path-traced lighting, shadows and reflections; DLSS Super Resolution + Ray Reconstruction (Frame Generation on RTX 40/50) | A port of New Vegas RTX to Fallout 3 — a project of its own | Planned (below) |
 
 What is **not** possible: DLSS on the normal renderer. DLSS needs motion vectors and a modern API;
@@ -40,11 +40,11 @@ Effects in `visuals\FO3Coop-Remaster.ini`, in order:
 
 | Effect | Shader | Why |
 |---|---|---|
-| MXAO | qUINT | Contact shadows under and between objects plus one bounce of screen-space indirect light: the biggest "this looks modern" step for a 2008 engine. |
-| Lightroom | qUINT | Grading: less green and aqua, a bit warmer, more contrast and vibrance, light vignette. |
-| Bloom | qUINT | Wide, soft glow on top of the game's own HDR bloom. |
+| MXAO + SSIL | qUINT (`MXAO_ENABLE_IL=1`, `MXAO_TWO_LAYER=1`, `MXAO_SMOOTHNORMALS=1`) | Dual-layer contact shadows under and between objects plus real screen-space indirect bounce light on smoothed 2008 geometry — keeps Fallout 3's original palette intact. |
+| SSR | qUINT (`qUINT_ssr.fx`) | Ray-marched screen-space reflections on water, puddles, Vault floors, metal and Power Armor. |
+| Bloom | qUINT | Subtle, physically-weighted highlight glow on top of the game's own HDR bloom. |
 | DELC_Sharpen | qUINT | Depth-aware sharpening; pairs with DLDSR's downscale. |
-| Deband | reshade-shaders | Removes the banding in skies and fog. |
+| Deband | reshade-shaders | Removes 8-bit banding in skies and fog. |
 
 In game: **Home** opens ReShade, **Scroll Lock** toggles everything for comparison.
 

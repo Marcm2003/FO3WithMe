@@ -26,7 +26,6 @@ struct VisualState {
   uint32_t keyEffectsVk = VK_SCROLL;  // 145 from visuals/ReShade.ini
   fs::path gameDir;
   fs::path reshadeIni;
-  fs::path fallbackPref;
 } gV;
 
 std::string trim(const std::string& s) {
@@ -137,7 +136,6 @@ void Visuals::init() {
 
   if (auto dir = fo3coop::files::findGameDir()) gV.gameDir = *dir;
   gV.reshadeIni = gV.gameDir.empty() ? fs::path{} : (gV.gameDir / "ReShade.ini");
-  gV.fallbackPref = fo3coop::files::coopDir() / "visuals_enabled.txt";
 
   std::error_code ec;
   gV.reshadeInstalled = !gV.gameDir.empty() && fs::exists(gV.gameDir / "d3d9.dll", ec) && fs::exists(gV.reshadeIni, ec);
@@ -155,10 +153,6 @@ void Visuals::init() {
     } else {
       gV.enabled = true;
     }
-  } else {
-    std::ifstream in(gV.fallbackPref);
-    int v = 0;
-    if (in >> v) gV.enabled = (v != 0);
   }
 
   LOG_INFO("visuals: enabled=%d reshadeInstalled=%d reshadeLoaded=%d keyVk=%u", gV.enabled ? 1 : 0, gV.reshadeInstalled ? 1 : 0,
@@ -173,41 +167,29 @@ Visuals::Status Visuals::status() {
   s.reshadeLoaded = gV.reshadeLoaded;
   s.reshadeInstalled = gV.reshadeInstalled;
   if (gV.reshadeLoaded)
-    s.detail = "ReShade Remaster (MXAO + Lightroom + Bloom + Sharpen)";
+    s.detail = "ReShade Remaster (SSGI + Reflections + Bloom + Sharpen)";
   else if (gV.reshadeInstalled)
     s.detail = "ReShade installed (restart game to apply)";
   else
-    s.detail = "Built-in color pass (run setup-visuals.ps1 for ReShade)";
+    s.detail = "Not installed (run scripts\\setup-visuals.ps1)";
   return s;
 }
 
 bool Visuals::enabled() {
   init();
   std::lock_guard<std::mutex> lock(gV.mu);
-  return gV.enabled;
-}
-
-bool Visuals::useBuiltinPass() {
-  init();
-  std::lock_guard<std::mutex> lock(gV.mu);
-  return gV.enabled && !gV.reshadeLoaded;
+  return gV.reshadeLoaded && gV.enabled;
 }
 
 void Visuals::setEnabled(bool on, HWND gameHwnd) {
   init();
   std::lock_guard<std::mutex> lock(gV.mu);
+  if (!gV.reshadeInstalled || gV.reshadeIni.empty()) return;
   if (gV.enabled == on) return;
   gV.enabled = on;
 
-  if (gV.reshadeInstalled && !gV.reshadeIni.empty()) {
-    writeIniValue(gV.reshadeIni, "GENERAL", "NoEffects", on ? "0" : "1");
-    if (gV.reshadeLoaded) sendReshadeToggleKey(gameHwnd, gV.keyEffectsVk);
-  } else {
-    std::error_code ec;
-    fs::create_directories(gV.fallbackPref.parent_path(), ec);
-    std::ofstream out(gV.fallbackPref, std::ios::trunc);
-    if (out) out << (on ? "1\n" : "0\n");
-  }
+  writeIniValue(gV.reshadeIni, "GENERAL", "NoEffects", on ? "0" : "1");
+  if (gV.reshadeLoaded) sendReshadeToggleKey(gameHwnd, gV.keyEffectsVk);
   LOG_INFO("visuals: toggled -> %s (reshadeLoaded=%d)", on ? "ON" : "OFF", gV.reshadeLoaded ? 1 : 0);
 }
 

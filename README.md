@@ -44,7 +44,7 @@
 | **Native Compass & Head Nametags** | Native `compass_npc_icon` pills color-coded by party, plus official-style HUD nametags anchored directly above each player's live 3D `Bip01 Head` bone with distance and active NPC dialogue status. |
 | **Shared & Spectated Dialogue** | Exclusive NPC conversation locks (busy notifications when a teammate is talking to an NPC), mutual look-at & talking animation, and a live Fallout-styled subtitle box showing both NPC lines and your teammate's chosen replies. |
 | **Host-Authoritative NPC Sync** | Synchronizes the positions, headings, walk/run animations and drawn weapons of the NPCs in the host's cell. Guests in the same cell see Dad, Amata, guards and creatures where the host sees them. AI is released automatically on dialogue, cell change, disconnect or save. |
-| **Start Menu Badge & Visuals** | Native Start Menu atomic logo with live mod version and clickable **Discord** button, plus a **Graphical Enhancements** toggle inside **Settings → Display** (`G`) and **Pip-Boy → DATA → Online** supporting ReShade 6.8 or a built-in D3D9 color pass. |
+| **Start Menu Badge & Visuals** | Native Start Menu atomic logo with live mod version and clickable **Discord** button, plus optional ReShade 6.8 Remaster graphics (SSGI bounce lighting, contact shadows & reflections) toggled inside **Settings → Display** (`G`) without altering Fallout 3's original palette. |
 | **Clean Saves & Solo Silence** | Temporary `DontSaveForm` puppet bases, automatic pre-save puppet removal & NPC release, post-load leftover purge, and **completely inert when playing single player**. |
 
 <div align="center">
@@ -140,13 +140,12 @@ PIP-BOY 3000  //  DATA  ->  ONLINE
 │    Wastelander - Talking to Dad      │  > Quest Sync: Party / Off   │
 │    Scavenger - Other Cell            │  > Nametags: On / Off        │
 │                                      │  > Dialogue Box: On / Off    │
-│                                      │  > Visuals: On / Off         │
 └──────────────────────────────────────┴──────────────────────────────┘
 ```
 
 - Open **Pip-Boy → `DATA` → `Online`** (6th tab at bottom right).
 - Select any player on the left to **Fast Travel**, **Invite to Party**, or **Kick** (when Party Leader).
-- Press **`G`** (or click) in **Settings → Display** to toggle **Graphical Enhancements**.
+- Press **`G`** (or click) in **Settings → Display** when the optional ReShade Remaster layer is installed to toggle **Remaster Graphics**.
 
 <div align="center">
   <img src="assets/media/divider_pulse.svg" alt="" width="100%" />

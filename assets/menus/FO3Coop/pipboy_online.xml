@@ -262,16 +262,4 @@
 		<clicksound> UIMenuOK </clicksound>
 		<string> Dialogue Box: On </string>
 	</hotrect>
-
-	<hotrect name="FO3Coop_BtnVisuals">
-		<include src="super_text_box.xml"/>
-		<id> 516 </id>
-		<_x> 530 </_x>
-		<_y> 430 </_y>
-		<_fixedwidth> 305 </_fixedwidth>
-		<_horbuf> 16 </_horbuf>
-		<_verbuf> 12 </_verbuf>
-		<clicksound> UIMenuOK </clicksound>
-		<string> Visuals: Off </string>
-	</hotrect>
 </rect>

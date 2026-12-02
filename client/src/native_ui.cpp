@@ -64,7 +64,6 @@ constexpr uint32_t kBtnPartyId = 512;
 constexpr uint32_t kBtnQuestSyncId = 513;
 constexpr uint32_t kBtnNametagsId = 514;
 constexpr uint32_t kBtnDialogueId = 515;
-constexpr uint32_t kBtnVisualsId = 516;
 constexpr uint32_t kBtnAcceptId = 520;
 constexpr uint32_t kBtnDeclineId = 521;
 constexpr uint32_t kBtnDiscordId = 550;
@@ -114,7 +113,7 @@ constexpr const char* kCoopLoadingTips[] = {
     "Cyan compass ticks mark your Party members. Amber ticks mark other Wastelanders in your session.",
     "Form separate Parties in Pip-Boy DATA -> Online to run different questlines independently.",
     "While a teammate speaks with an NPC, that NPC is busy and you can follow the live conversation on your HUD.",
-    "Toggle FO3 Remaster Graphical Enhancements anytime from Settings -> Display or Pip-Boy DATA -> Online.",
+    "NPC positions in the host's cell stay synced across teammates and automatically release when anyone speaks or saves.",
 };
 constexpr size_t kNumCoopTips = sizeof(kCoopLoadingTips) / sizeof(kCoopLoadingTips[0]);
 bool gHasCoopSlide = false;
@@ -140,7 +139,6 @@ void* gTileBtnParty = nullptr;
 void* gTileBtnQuestSync = nullptr;
 void* gTileBtnNametags = nullptr;
 void* gTileBtnDialogue = nullptr;
-void* gTileBtnVisuals = nullptr;
 
 uint8_t gRowSlots[kMaxRows] = {};
 uint8_t gSelectedSlot = 0;
@@ -159,7 +157,6 @@ char gCacheBtnParty[64] = {};
 char gCacheBtnQuest[64] = {};
 char gCacheBtnTags[64] = {};
 char gCacheBtnDlg[64] = {};
-char gCacheBtnVis[64] = {};
 
 NativeUI::Actions gPendingActions;
 
@@ -175,7 +172,6 @@ void clearStringCaches() {
   gCacheBtnQuest[0] = '\0';
   gCacheBtnTags[0] = '\0';
   gCacheBtnDlg[0] = '\0';
-  gCacheBtnVis[0] = '\0';
 }
 
 void setTileTextCached(void* tile, char* cache, size_t cacheCap, const char* text) {
@@ -329,7 +325,6 @@ void injectOnlinePanelGuarded() {
     gTileBtnQuestSync = onlineRect ? findChild(onlineRect, "FO3Coop_BtnQuestSync") : nullptr;
     gTileBtnNametags = onlineRect ? findChild(onlineRect, "FO3Coop_BtnNametags") : nullptr;
     gTileBtnDialogue = onlineRect ? findChild(onlineRect, "FO3Coop_BtnDialogue") : nullptr;
-    gTileBtnVisuals = onlineRect ? findChild(onlineRect, "FO3Coop_BtnVisuals") : nullptr;
     clearStringCaches();
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     gLastMap = nullptr;
@@ -400,9 +395,6 @@ void __fastcall onMapHandleClick(void* mapMenu, void* /*edx*/, uint32_t buttonId
       return;
     case kBtnDialogueId:
       gPendingActions.toggleDialogueBox = true;
-      return;
-    case kBtnVisualsId:
-      gPendingActions.toggleVisuals = true;
       return;
     case kBtnAcceptId:
       if (gPendingInviteFrom != 0) gPendingActions.partyAcceptFrom = gPendingInviteFrom;
@@ -502,7 +494,6 @@ struct OnlineUiSnapshot {
   char btnQuest[64] = {};
   char btnTags[64] = {};
   char btnDlg[64] = {};
-  char btnVis[64] = {};
 };
 
 void updateOnlineUiGuarded(const OnlineUiSnapshot& s) {
@@ -546,7 +537,6 @@ void updateOnlineUiGuarded(const OnlineUiSnapshot& s) {
     setTileTextCached(gTileBtnQuestSync, gCacheBtnQuest, sizeof gCacheBtnQuest, s.btnQuest);
     setTileTextCached(gTileBtnNametags, gCacheBtnTags, sizeof gCacheBtnTags, s.btnTags);
     setTileTextCached(gTileBtnDialogue, gCacheBtnDlg, sizeof gCacheBtnDlg, s.btnDlg);
-    setTileTextCached(gTileBtnVisuals, gCacheBtnVis, sizeof gCacheBtnVis, s.btnVis);
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
 }
@@ -589,7 +579,7 @@ void NativeUI::reset() {
   gTileInviteText = nullptr;
   for (auto& t : gTileRows) t = nullptr;
   gTileBtnTravel = gTileBtnInvite = gTileBtnParty = nullptr;
-  gTileBtnQuestSync = gTileBtnNametags = gTileBtnDialogue = gTileBtnVisuals = nullptr;
+  gTileBtnQuestSync = gTileBtnNametags = gTileBtnDialogue = nullptr;
   for (auto& s : gRowSlots) s = 0;
   gSelectedSlot = 0;
   gPendingActions = {};
@@ -684,7 +674,6 @@ void NativeUI::frame(bool active, const std::vector<Puppets::TagInfo>& tags, con
   std::snprintf(ui.btnQuest, sizeof ui.btnQuest, "Quest Sync: %s", opts.questSyncEnabled ? (party.myPartyId ? "Party" : "On") : "Off");
   std::snprintf(ui.btnTags, sizeof ui.btnTags, "Nametags: %s", opts.showNametags ? "On" : "Off");
   std::snprintf(ui.btnDlg, sizeof ui.btnDlg, "Dialogue Box: %s", opts.showDialogueBox ? "On" : "Off");
-  std::snprintf(ui.btnVis, sizeof ui.btnVis, "Visuals: %s", opts.visualsEnabled ? "On" : "Off");
 
   char verStr[32];
   std::snprintf(verStr, sizeof verStr, "v%s", fo3coop::kModVersion);

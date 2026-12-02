@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Installs the FO3 Co-op "Remaster" visual layer (tier 1, see docs\VISUALS.md) into Fallout 3,
   or removes it with -Remove. Purely local: nothing here is synchronised or checked by co-op.
@@ -74,7 +74,8 @@ function Expand-Pinned($archive, $dest) {
 
 if (-not $GameDir) { $GameDir = Find-GameDir }
 Write-Host "Fallout 3: $GameDir"
-$repo = Split-Path -Parent $PSScriptRoot
+$visualsDir = Join-Path $PSScriptRoot 'visuals'
+if (-not (Test-Path $visualsDir)) { $visualsDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'visuals' }
 $cache = Join-Path $env:LOCALAPPDATA 'FO3Coop\setup-cache'
 New-Item -ItemType Directory -Force $cache | Out-Null
 
@@ -143,7 +144,7 @@ Ok "installed in $shaderDir"
 Step 'Preset'
 foreach ($f in 'ReShade.ini', 'FO3Coop-Remaster.ini') {
   $dst = Join-Path $GameDir $f
-  if ($ResetPreset -or -not (Test-Path $dst)) { Copy-Item (Join-Path $repo "visuals\$f") $dst -Force; Ok "$f written" }
+  if ($ResetPreset -or -not (Test-Path $dst)) { Copy-Item (Join-Path $visualsDir $f) $dst -Force; Ok "$f written" }
   else { Ok "$f kept (yours; -ResetPreset restores the defaults)" }
 }
 

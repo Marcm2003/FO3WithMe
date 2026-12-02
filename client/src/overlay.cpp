@@ -438,27 +438,6 @@ std::vector<std::string> wrapLines(const std::string& text, float maxWidth) {
   return lines;
 }
 
-// Built-in lightweight Remaster color-grading pass (when ReShade is not installed).
-void drawBuiltinRemasterPass(IDirect3DDevice9* dev, float W, float H) {
-  drawRect(dev, 0.0f, 0.0f, W, H, D3DCOLOR_ARGB(14, 255, 195, 130));
-  const float vh = H * 0.14f;
-  Vertex2D top[4] = {
-      {0, 0, 0, 1, D3DCOLOR_ARGB(64, 0, 0, 0), 0, 0},
-      {W, 0, 0, 1, D3DCOLOR_ARGB(64, 0, 0, 0), 0, 0},
-      {0, vh, 0, 1, D3DCOLOR_ARGB(0, 0, 0, 0), 0, 0},
-      {W, vh, 0, 1, D3DCOLOR_ARGB(0, 0, 0, 0), 0, 0},
-  };
-  Vertex2D bot[4] = {
-      {0, H - vh, 0, 1, D3DCOLOR_ARGB(0, 0, 0, 0), 0, 0},
-      {W, H - vh, 0, 1, D3DCOLOR_ARGB(0, 0, 0, 0), 0, 0},
-      {0, H, 0, 1, D3DCOLOR_ARGB(72, 0, 0, 0), 0, 0},
-      {W, H, 0, 1, D3DCOLOR_ARGB(72, 0, 0, 0), 0, 0},
-  };
-  dev->SetTexture(0, nullptr);
-  dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, top, sizeof(Vertex2D));
-  dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, bot, sizeof(Vertex2D));
-}
-
 void renderOverlay(IDirect3DDevice9* dev) {
   // NiDX9Renderer::Do_EndFrame also fires for off-screen render targets (HDR/bloom/glow buffers).
   // Only draw on the main full-resolution backbuffer.
@@ -495,10 +474,10 @@ void renderOverlay(IDirect3DDevice9* dev) {
   const bool pipBoyOpen = inWorldLive && game::isPipBoyOpen();
 
   float dispXFrac = 0, dispYFrac = 0, dispWFrac = 0, dispHFrac = 0;
-  const bool displayMenuOpen = game::readDisplayMenuRect(dispXFrac, dispYFrac, dispWFrac, dispHFrac);
-  const bool builtinVisuals = inWorldLive && Visuals::useBuiltinPass();
+  const Visuals::Status vs = Visuals::status();
+  const bool displayMenuOpen = vs.reshadeLoaded && game::readDisplayMenuRect(dispXFrac, dispYFrac, dispWFrac, dispHFrac);
 
-  const bool anythingToDraw = builtinVisuals || displayMenuOpen || (inWorldLive && (!tags.empty() || dialogue.active));
+  const bool anythingToDraw = displayMenuOpen || (inWorldLive && (!tags.empty() || dialogue.active));
   if (!anythingToDraw) return;
   if (!gFont.ensure(dev)) return;
 
@@ -540,9 +519,6 @@ void renderOverlay(IDirect3DDevice9* dev) {
   dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
   dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
   dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-
-  // 0. Built-in Remaster post-processing fallback (when enabled without ReShade).
-  if (builtinVisuals) drawBuiltinRemasterPass(dev, W, H);
 
   // 1. Official-style 3D nametag anchored directly above each teammate's live Bip01 Head bone.
   if (hudVisible && showNametags) {
@@ -637,9 +613,8 @@ void renderOverlay(IDirect3DDevice9* dev) {
 
   // 4. Pip-Boy DATA -> Online tab is rendered natively on the 3D Pip-Boy CRT (NativeUI).
 
-  // 5. Integrated Graphics Enhancements option inside StartMenu -> Settings -> Display.
+  // 5. Integrated Remaster Graphics toggle inside Settings -> Display (only when ReShade is loaded).
   if (displayMenuOpen) {
-    const Visuals::Status vs = Visuals::status();
     const float optX = dispXFrac * W;
     const float optY = dispYFrac * H;
     const float optW = (std::max)(360.0f, dispWFrac * W);
@@ -659,7 +634,7 @@ void renderOverlay(IDirect3DDevice9* dev) {
     }
 
     drawFalloutFrame(dev, boxX, boxY, boxW, boxH, rowHover ? hud.hoverFill : hud.panelFill, rowHover ? hud.bright : hud.dim, 10.0f);
-    drawText(dev, boxX + 14.0f, boxY + 8.0f, "GRAPHICAL ENHANCEMENTS (FO3 REMASTER)  [G]", rowHover ? hud.bright : hud.main);
+    drawText(dev, boxX + 14.0f, boxY + 8.0f, "REMASTER GRAPHICS (SSGI + REFLECTIONS)  [G]", rowHover ? hud.bright : hud.main);
     drawText(dev, boxX + 14.0f, boxY + 28.0f, toUpperHud(vs.detail), hud.mutedText);
 
     const std::string stLbl = vs.enabled ? "[ ON ]" : "[ OFF ]";

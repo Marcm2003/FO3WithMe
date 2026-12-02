@@ -200,7 +200,6 @@ public:
     uiOpts.questSyncEnabled = questSyncEnabled_;
     uiOpts.showNametags = showNametags_;
     uiOpts.showDialogueBox = showDialogueBox_;
-    uiOpts.visualsEnabled = Visuals::enabled();
 
     NativeUI::frame(active, tags, partyView, uiOpts);
     Overlay::update(active, showNametags_, showDialogueBox_, tags, active ? dialogue_.overlayBanner() : Overlay::DialogueBanner{});
@@ -209,11 +208,11 @@ public:
     const Overlay::PendingActions overlayActions = Overlay::consumeActions();
     const NativeUI::Actions uiActions = NativeUI::consumeActions();
 
-    if (overlayActions.toggleVisuals || uiActions.toggleVisuals) {
+    if (overlayActions.toggleVisuals) {
       HWND hwnd = overlayActions.gameHwnd ? static_cast<HWND>(overlayActions.gameHwnd) : GetForegroundWindow();
       Visuals::toggle(hwnd);
       const auto vs = Visuals::status();
-      notify(std::string("Graphical Enhancements: ") + (vs.enabled ? "ON" : "OFF"));
+      notify(std::string("Remaster Graphics: ") + (vs.enabled ? "ON" : "OFF"));
     }
     if (uiActions.toggleQuestSync) {
       questSyncEnabled_ = !questSyncEnabled_;
