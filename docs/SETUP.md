@@ -27,8 +27,9 @@ What `doctor --fix` changes in the game folder, and why:
 | Sets the five DLC masters' file dates to their release order | Fallout 3 orders masters by file date, and Steam installs them all with the same one, so the DLC order — and every DLC FormID — would otherwise be up to chance and differ between PCs. |
 | Writes `steam_appid.txt` (22370) | Lets `Fallout3.exe` start directly instead of restarting through Steam, which would lose the session's environment. |
 
-Everybody must end up with **byte-identical** game files and plugin list — the host's game
-refuses guests that differ, and says what differs.
+Everybody must end up with the same game executable and plugin list, and **byte-identical**
+mods — the host's game refuses guests that differ, and says what differs. The official masters
+are the exception: they may be in any language (Spanish and English players can play together).
 
 ## For developers
 

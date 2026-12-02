@@ -58,7 +58,7 @@
 - **Executable:** **1.7.0.3** (downgraded from Steam's 1.7.0.4 via Fallout Anniversary Patcher)
 - **Script Extender:** **FOSE 1.3 beta 2** (`fose_1_7.dll`)
 
-> All players in a session must have byte-identical masters and DLC load order. The server verifies compatibility at handshake and reports any mismatch.
+> All players in a session need the same game executable, the same masters in the same DLC load order, and byte-identical mods. The official masters may be in any language: Fallout 3 keeps its text inside them, so friends playing in Spanish and in English can play together. The server verifies compatibility at handshake and reports any mismatch.
 
 <div align="center">
   <img src="assets/media/divider_pulse.svg" alt="" width="100%" />

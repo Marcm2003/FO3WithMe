@@ -168,10 +168,7 @@ std::string sha1File(const fs::path& file) {
   return out;
 }
 
-const std::vector<std::string>& vanillaMasters() {
-  static const std::vector<std::string> v = {"Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm"};
-  return v;
-}
+const std::vector<std::string>& vanillaMasters() { return officialMasters(); }
 
 std::vector<std::string> activePlugins(const fs::path& gameDir, std::string* error) {
   const fs::path data = gameDir / "Data";

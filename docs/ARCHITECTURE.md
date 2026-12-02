@@ -16,7 +16,9 @@ serves one of them:
    container) exactly one machine decides; everyone else applies what it decided. No two
    machines ever "both" do something and hope they agree.
 2. **Same inputs.** Nobody joins with a different game build, script extender, plugin list or
-   plugin file. The server refuses the join and says exactly what differs.
+   plugin file. The server refuses the join and says exactly what differs. The one exception is
+   the six official masters: each game language ships its own copies (Fallout 3 keeps its text
+   inside them) with the same records and FormIDs, so they only have to be present, in order.
 3. **Joining starts from identical state.** A guest does not bring their own world: they load
    a fresh copy of the host's world and then replay what happened since. Every join (and every
    rejoin) resets drift to zero.
@@ -104,7 +106,8 @@ guest:  Connecting ─► Handshake ─► Waiting ─► Transfer ─► Loadin
    host token (host only) and its **compatibility profile**: CRC32 + size of `Fallout3.exe`,
    FOSE version, and the ordered plugin list with CRC32 + size of every plugin file. The host's
    profile is the reference. A guest whose profile differs is rejected with the exact
-   difference ("ThePitt.esm differs from the host's", "you have no Zeta.esm").
+   difference ("Mod.esp differs from the host's", "you have no Zeta.esm"). Official masters that
+   differ only in their bytes (another language, a cleaned copy) pass (`compatDiff`).
 2. **Waiting.** Until the host is in its world (and past Vault 101), guests wait at the main menu.
 3. **Transfer.** The server asks the host for a snapshot. The host saves the world to
    `Saves\FO3Coop\<world>\snapshot.fos` (plus FOSE's `.fose` cosave), tags it with the last world

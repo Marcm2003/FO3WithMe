@@ -189,19 +189,28 @@ TEST_CASE("compatibility differences are named") {
   host.exeCrc = 1;
   host.exeSize = 1;
   host.foseVersion = kFoseMinVersion;
-  host.plugins = {{"Fallout3.esm", 1, 1}, {"Anchorage.esm", 1, 1}, {"ThePitt.esm", 1, 1}};
+  host.plugins = {{"Fallout3.esm", 1, 1}, {"Anchorage.esm", 1, 1}, {"ThePitt.esm", 1, 1}, {"Mod.esp", 1, 1}};
 
   CompatProfile missing = host;
-  missing.plugins.pop_back();
+  missing.plugins.erase(missing.plugins.begin() + 2);
   auto d = compatDiff(host, missing);
   REQUIRE(d.size() == 1);
   CHECK(d[0].find("ThePitt.esm") != std::string::npos);
 
   CompatProfile changed = host;
-  changed.plugins[1].crc = 2;
+  changed.plugins[3].crc = 2;
   d = compatDiff(host, changed);
   REQUIRE(d.size() == 1);
-  CHECK(d[0].find("Anchorage.esm") != std::string::npos);
+  CHECK(d[0].find("Mod.esp") != std::string::npos);
+
+  // Official masters in another language (or cleaned) differ byte for byte but share their
+  // records: still compatible. Missing one, or another load order, still is not.
+  CompatProfile spanish = host;
+  spanish.plugins[0] = {"FALLOUT3.ESM", 7, 7};
+  spanish.plugins[1].size = 2;
+  CHECK(compatDiff(host, spanish).empty());
+  CHECK(isOfficialMaster("brokensteel.esm"));
+  CHECK_FALSE(isOfficialMaster("Mod.esp"));
 
   CompatProfile reordered = host;
   std::swap(reordered.plugins[1], reordered.plugins[2]);

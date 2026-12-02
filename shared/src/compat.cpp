@@ -54,6 +54,16 @@ std::string foseText(uint32_t v) {
 
 }  // namespace
 
+const std::vector<std::string>& officialMasters() {
+  static const std::vector<std::string> v = {"Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm"};
+  return v;
+}
+
+bool isOfficialMaster(const std::string& name) {
+  const std::string n = lower(name);
+  return std::any_of(officialMasters().begin(), officialMasters().end(), [&](const std::string& m) { return lower(m) == n; });
+}
+
 std::vector<std::string> compatDiff(const CompatProfile& host, const CompatProfile& mine) {
   std::vector<std::string> out;
   if (host.exeCrc != mine.exeCrc || host.exeSize != mine.exeSize)
@@ -71,7 +81,8 @@ std::vector<std::string> compatDiff(const CompatProfile& host, const CompatProfi
     if (it == mineByName.end()) {
       out.push_back("You don't have " + p.name + " active (the host does).");
       sameSet = false;
-    } else if (it->second->crc != p.crc || it->second->size != p.size) {
+    } else if ((it->second->crc != p.crc || it->second->size != p.size) && !isOfficialMaster(p.name)) {
+      // An official master in another language has the same records: only mods must match.
       out.push_back("Your " + p.name + " is a different file from the host's.");
     }
   }
