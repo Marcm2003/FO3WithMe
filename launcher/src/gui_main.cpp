@@ -72,10 +72,17 @@ enum CtrlId : int {
   kLblHostIp = 1013,
   kBtnCopyIp = 1014,
   kLblVisuals = 1015,
-  kBtnVisuals = 1016,
-  kBtnLaunch = 1017,
-  kBtnLogs = 1018,
-  kBtnGithub = 1019,
+  kBtnVisOff = 1016,
+  kBtnVisOn = 1017,
+  kBtnDispFull = 1018,
+  kBtnDispWin = 1019,
+  kCmbRes = 1020,
+  kBtnShadLow = 1021,
+  kBtnShadHigh = 1022,
+  kBtnShadUltra = 1023,
+  kBtnLaunch = 1024,
+  kBtnLogs = 1025,
+  kBtnGithub = 1026,
 };
 
 // Pip-Boy 3000 dark phosphor palette
@@ -130,6 +137,11 @@ struct AppState {
   std::wstring visualsStatus = L"Not installed (optional SSGI + reflections)";
   bool visualsInstalled = false;
   bool visualsEnabled = false;
+  bool fullscreen = false;
+  int resW = 1920;
+  int resH = 1080;
+  int shadowRes = 1024;  // 512, 1024, 2048
+  std::vector<std::pair<int, int>> resChoices;
 
   int hoverCtrl = 0;
   std::mutex resultMu;
@@ -358,6 +370,54 @@ DoctorSummary parseDoctorJson(const std::string& json) {
   return r;
 }
 
+fs::path fo3IniDir() { return fo3coop::files::coopDir().parent_path(); }
+
+void loadGraphicsFromIni() {
+  const fs::path prefs = fo3IniDir() / L"FalloutPrefs.ini";
+  std::error_code ec;
+  const int scrW = GetSystemMetrics(SM_CXSCREEN);
+  const int scrH = GetSystemMetrics(SM_CYSCREEN);
+  g.resW = scrW > 0 ? scrW : 1920;
+  g.resH = scrH > 0 ? scrH : 1080;
+  g.fullscreen = false;
+  g.shadowRes = 1024;
+
+  if (fs::exists(prefs, ec)) {
+    g.fullscreen = GetPrivateProfileIntW(L"Display", L"bFull Screen", 0, prefs.c_str()) != 0;
+    const int w = static_cast<int>(GetPrivateProfileIntW(L"Display", L"iSize W", static_cast<INT>(g.resW), prefs.c_str()));
+    const int h = static_cast<int>(GetPrivateProfileIntW(L"Display", L"iSize H", static_cast<INT>(g.resH), prefs.c_str()));
+    if (w >= 640 && h >= 480) {
+      g.resW = w;
+      g.resH = h;
+    }
+    const int sh = static_cast<int>(GetPrivateProfileIntW(L"Display", L"iShadowMapResolution", 1024, prefs.c_str()));
+    if (sh <= 512) g.shadowRes = 512;
+    else if (sh >= 2048) g.shadowRes = 2048;
+    else g.shadowRes = 1024;
+  }
+}
+
+void saveGraphicsToIni() {
+  std::error_code ec;
+  const fs::path prefs = fo3IniDir() / L"FalloutPrefs.ini";
+  const fs::path mainIni = fo3IniDir() / L"FALLOUT.INI";
+  if (fs::exists(prefs, ec)) {
+    WritePrivateProfileStringW(L"Display", L"bFull Screen", g.fullscreen ? L"1" : L"0", prefs.c_str());
+    WritePrivateProfileStringW(L"Display", L"iSize W", std::to_wstring(g.resW).c_str(), prefs.c_str());
+    WritePrivateProfileStringW(L"Display", L"iSize H", std::to_wstring(g.resH).c_str(), prefs.c_str());
+    WritePrivateProfileStringW(L"Display", L"iShadowMapResolution", std::to_wstring(g.shadowRes).c_str(), prefs.c_str());
+    WritePrivateProfileStringW(L"Display", L"bShadowsOnGrass", g.shadowRes >= 1024 ? L"1" : L"0", prefs.c_str());
+    if (g.visualsEnabled) {
+      // Depth-buffer access in ReShade requires MSAA off; boost anisotropic filtering to compensate.
+      WritePrivateProfileStringW(L"Display", L"iMultiSample", L"0", prefs.c_str());
+      WritePrivateProfileStringW(L"Display", L"iMaxAnisotropy", L"15", prefs.c_str());
+    }
+  }
+  if (fs::exists(mainIni, ec)) {
+    WritePrivateProfileStringW(L"General", L"bAlwaysActive", L"1", mainIni.c_str());
+  }
+}
+
 void refreshVisualsState() {
   const fs::path gameDir(getText(kEdGameDir));
   std::error_code ec;
@@ -371,11 +431,11 @@ void refreshVisualsState() {
     wchar_t val[32] = {};
     GetPrivateProfileStringW(L"GENERAL", L"NoEffects", L"0", val, 32, ini.c_str());
     g.visualsEnabled = (std::wstring(val) == L"0");
-    g.visualsStatus = g.visualsEnabled ? L"Remaster Graphics: ON  (SSGI + Reflections + Shadows)" : L"Remaster Graphics: OFF  (Original Fallout 3)";
-    setText(kBtnVisuals, g.visualsEnabled ? L"Turn OFF" : L"Turn ON");
+    g.visualsStatus = g.visualsEnabled ? L"Remaster Shaders (SSGI + Reflections): ON" : L"Remaster Shaders (SSGI + Reflections): OFF";
+    setText(kBtnVisOn, L"Remaster");
   } else {
-    g.visualsStatus = L"Remaster Graphics: Not installed  (optional ReShade 6.8 SSGI + Reflections)";
-    setText(kBtnVisuals, L"Install Remaster");
+    g.visualsStatus = L"Remaster Shaders (ReShade 6.8 SSGI + Reflections)";
+    setText(kBtnVisOn, L"Install & On");
   }
   setText(kLblVisuals, g.visualsStatus);
   InvalidateRect(g.hwnd, nullptr, FALSE);
@@ -401,7 +461,14 @@ void updateButtonsEnabled() {
   EnableWindow(GetDlgItem(g.hwnd, kBtnBrowse), idle);
   EnableWindow(GetDlgItem(g.hwnd, kBtnCheck), idle);
   EnableWindow(GetDlgItem(g.hwnd, kBtnSetup), idle);
-  EnableWindow(GetDlgItem(g.hwnd, kBtnVisuals), idle);
+  EnableWindow(GetDlgItem(g.hwnd, kBtnDispFull), idle);
+  EnableWindow(GetDlgItem(g.hwnd, kBtnDispWin), idle);
+  EnableWindow(GetDlgItem(g.hwnd, kCmbRes), idle);
+  EnableWindow(GetDlgItem(g.hwnd, kBtnShadLow), idle);
+  EnableWindow(GetDlgItem(g.hwnd, kBtnShadHigh), idle);
+  EnableWindow(GetDlgItem(g.hwnd, kBtnShadUltra), idle);
+  EnableWindow(GetDlgItem(g.hwnd, kBtnVisOff), idle);
+  EnableWindow(GetDlgItem(g.hwnd, kBtnVisOn), idle);
   EnableWindow(GetDlgItem(g.hwnd, kBtnLaunch), idle);
   setText(kBtnLaunch, g.gameRunning ? L"FALLOUT 3 RUNNING..." : (g.busySetup ? L"WORKING..." : L"LAUNCH FALLOUT 3"));
   InvalidateRect(g.hwnd, nullptr, FALSE);
@@ -501,7 +568,7 @@ void runAutoSetup() {
   }).detach();
 }
 
-void toggleOrInstallVisuals() {
+void setVisualsMode(bool enableRemaster) {
   if (g.busySetup || g.gameRunning) return;
   const fs::path gameDir(getText(kEdGameDir));
   if (gameDir.empty()) {
@@ -509,10 +576,21 @@ void toggleOrInstallVisuals() {
     return;
   }
 
+  if (!enableRemaster) {
+    if (g.visualsInstalled) {
+      const fs::path ini = gameDir / L"ReShade.ini";
+      WritePrivateProfileStringW(L"GENERAL", L"NoEffects", L"1", ini.c_str());
+    }
+    refreshVisualsState();
+    saveGraphicsToIni();
+    return;
+  }
+
   if (g.visualsInstalled) {
     const fs::path ini = gameDir / L"ReShade.ini";
-    WritePrivateProfileStringW(L"GENERAL", L"NoEffects", g.visualsEnabled ? L"1" : L"0", ini.c_str());
+    WritePrivateProfileStringW(L"GENERAL", L"NoEffects", L"0", ini.c_str());
     refreshVisualsState();
+    saveGraphicsToIni();
     return;
   }
 
@@ -544,6 +622,7 @@ void toggleOrInstallVisuals() {
 void launchGame() {
   if (g.gameRunning || g.busySetup) return;
   saveConfig();
+  saveGraphicsToIni();
 
   const std::wstring dir = getText(kEdGameDir);
   if (dir.empty()) {
@@ -635,7 +714,11 @@ void drawOwnerButton(const DRAWITEMSTRUCT* dis) {
   const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
   const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
   const bool primary = (id == kBtnLaunch);
-  const bool modeActive = (id == kBtnModeHost && g.hostMode) || (id == kBtnModeJoin && !g.hostMode);
+  const bool modeActive = (id == kBtnModeHost && g.hostMode) || (id == kBtnModeJoin && !g.hostMode) ||
+                          (id == kBtnDispFull && g.fullscreen) || (id == kBtnDispWin && !g.fullscreen) ||
+                          (id == kBtnShadLow && g.shadowRes == 512) || (id == kBtnShadHigh && g.shadowRes == 1024) ||
+                          (id == kBtnShadUltra && g.shadowRes == 2048) || (id == kBtnVisOff && !g.visualsEnabled) ||
+                          (id == kBtnVisOn && g.visualsEnabled);
   const bool hovered = (g.hoverCtrl == id) && !disabled;
 
   COLORREF fill = kColBtnBg;
@@ -760,14 +843,46 @@ void createControls(HWND hwnd) {
 
   makeEdit(kEdServer, savedServer, 36, 334, 528, 28, g.fMono);
 
-  // Card 3: Graphics (y = 402..474)
-  makeLbl(kLblVisuals, g.visualsStatus.c_str(), 36, 438, 390, 22, g.fBody);
-  makeBtn(kBtnVisuals, L"Install Remaster", 434, 434, 130, 28);
+  // Card 3: Display & Graphics (y = 400..558)
+  loadGraphicsFromIni();
+  makeLbl(0, L"Window Mode", 36, 432, 160, 18, g.fBody);
+  makeBtn(kBtnDispFull, L"Fullscreen", 36, 452, 118, 28);
+  makeBtn(kBtnDispWin, L"Windowed", 160, 452, 118, 28);
 
-  // Bottom bar (y = 492..536)
-  makeBtn(kBtnLogs, L"Open Logs", 22, 496, 94, 34);
-  makeBtn(kBtnGithub, L"GitHub", 124, 496, 78, 34);
-  makeBtn(kBtnLaunch, L"LAUNCH FALLOUT 3", 318, 492, 260, 42);
+  makeLbl(0, L"Resolution", 296, 432, 160, 18, g.fBody);
+  HWND cmb = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 296, 452, 268, 220,
+                             hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(kCmbRes)), g.hInst, nullptr);
+  SendMessageW(cmb, WM_SETFONT, reinterpret_cast<WPARAM>(g.fMono), TRUE);
+  const int natW = GetSystemMetrics(SM_CXSCREEN);
+  const int natH = GetSystemMetrics(SM_CYSCREEN);
+  const std::pair<int, int> presets[] = {{natW, natH}, {3840, 2160}, {2560, 1440}, {1920, 1080}, {1600, 900}, {1280, 720}};
+  g.resChoices.clear();
+  auto addRes = [&](int rw, int rh) {
+    if (rw < 640 || rh < 480) return;
+    for (const auto& e : g.resChoices)
+      if (e.first == rw && e.second == rh) return;
+    g.resChoices.emplace_back(rw, rh);
+    std::wstring label = std::to_wstring(rw) + L" x " + std::to_wstring(rh);
+    if (rw == natW && rh == natH) label += L" (Native)";
+    SendMessageW(cmb, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+  };
+  addRes(g.resW, g.resH);
+  for (const auto& [rw, rh] : presets) addRes(rw, rh);
+  SendMessageW(cmb, CB_SETCURSEL, 0, 0);
+
+  makeLbl(0, L"Shadows", 36, 492, 160, 18, g.fBody);
+  makeBtn(kBtnShadLow, L"Low", 36, 512, 76, 28);
+  makeBtn(kBtnShadHigh, L"High", 118, 512, 76, 28);
+  makeBtn(kBtnShadUltra, L"Ultra 2K", 200, 512, 78, 28);
+
+  makeLbl(kLblVisuals, g.visualsStatus.c_str(), 296, 492, 272, 18, g.fBody);
+  makeBtn(kBtnVisOff, L"Original", 296, 512, 130, 28);
+  makeBtn(kBtnVisOn, L"Install & On", 434, 512, 130, 28);
+
+  // Bottom bar (y = 572..616)
+  makeBtn(kBtnLogs, L"Open Logs", 22, 576, 94, 34);
+  makeBtn(kBtnGithub, L"GitHub", 124, 576, 78, 34);
+  makeBtn(kBtnLaunch, L"LAUNCH FALLOUT 3", 318, 572, 260, 42);
 }
 
 LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -830,7 +945,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       // Section cards
       drawCard(hdc, 22, 84, 556, 124, L"01 // FALLOUT 3 INSTALLATION");
       drawCard(hdc, 22, 220, 556, 168, L"02 // CO-OP SESSION");
-      drawCard(hdc, 22, 400, 556, 76, L"03 // OPTIONAL GRAPHICS (LOCAL ONLY)");
+      drawCard(hdc, 22, 400, 556, 156, L"03 // DISPLAY & GRAPHICS (LOCAL ONLY)");
 
       EndPaint(hwnd, &ps);
       return 0;
@@ -849,6 +964,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return reinterpret_cast<INT_PTR>(g.brPanel);
     }
 
+    case WM_CTLCOLORLISTBOX:
     case WM_CTLCOLOREDIT: {
       HDC hdc = reinterpret_cast<HDC>(wp);
       SetBkColor(hdc, kColInput);
@@ -872,7 +988,9 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       HWND target = reinterpret_cast<HWND>(wp);
       const int id = GetDlgCtrlID(target);
       const bool isBtn = (id == kBtnBrowse || id == kBtnCheck || id == kBtnSetup || id == kBtnModeHost || id == kBtnModeJoin ||
-                          id == kBtnCopyIp || id == kBtnVisuals || id == kBtnLaunch || id == kBtnLogs || id == kBtnGithub);
+                          id == kBtnCopyIp || id == kBtnDispFull || id == kBtnDispWin || id == kBtnShadLow || id == kBtnShadHigh ||
+                          id == kBtnShadUltra || id == kBtnVisOff || id == kBtnVisOn || id == kBtnLaunch || id == kBtnLogs ||
+                          id == kBtnGithub);
       const int nextHover = isBtn ? id : 0;
       if (nextHover != g.hoverCtrl) {
         const int prev = g.hoverCtrl;
@@ -901,6 +1019,15 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         updateModeVisibility();
         return 0;
       }
+      if (id == kCmbRes && code == CBN_SELCHANGE) {
+        const LRESULT sel = SendMessageW(GetDlgItem(hwnd, kCmbRes), CB_GETCURSEL, 0, 0);
+        if (sel >= 0 && static_cast<size_t>(sel) < g.resChoices.size()) {
+          g.resW = g.resChoices[static_cast<size_t>(sel)].first;
+          g.resH = g.resChoices[static_cast<size_t>(sel)].second;
+          saveGraphicsToIni();
+        }
+        return 0;
+      }
       if (code != BN_CLICKED) break;
       switch (id) {
         case kBtnBrowse: browseGameDir(); return 0;
@@ -924,7 +1051,33 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           saveConfig();
           return 0;
         case kBtnCopyIp: copyHostAddress(); return 0;
-        case kBtnVisuals: toggleOrInstallVisuals(); return 0;
+        case kBtnDispFull:
+          g.fullscreen = true;
+          saveGraphicsToIni();
+          InvalidateRect(hwnd, nullptr, FALSE);
+          return 0;
+        case kBtnDispWin:
+          g.fullscreen = false;
+          saveGraphicsToIni();
+          InvalidateRect(hwnd, nullptr, FALSE);
+          return 0;
+        case kBtnShadLow:
+          g.shadowRes = 512;
+          saveGraphicsToIni();
+          InvalidateRect(hwnd, nullptr, FALSE);
+          return 0;
+        case kBtnShadHigh:
+          g.shadowRes = 1024;
+          saveGraphicsToIni();
+          InvalidateRect(hwnd, nullptr, FALSE);
+          return 0;
+        case kBtnShadUltra:
+          g.shadowRes = 2048;
+          saveGraphicsToIni();
+          InvalidateRect(hwnd, nullptr, FALSE);
+          return 0;
+        case kBtnVisOff: setVisualsMode(false); return 0;
+        case kBtnVisOn: setVisualsMode(true); return 0;
         case kBtnLaunch: launchGame(); return 0;
         case kBtnLogs: {
           const fs::path logs = fo3coop::files::coopDir() / L"logs";
@@ -962,6 +1115,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_VISUALS_DONE:
       g.busySetup = false;
       updateButtonsEnabled();
+      refreshVisualsState();
+      saveGraphicsToIni();
       startDoctorCheck();
       return 0;
 
@@ -1017,7 +1172,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nCmdShow) {
   if (!RegisterClassExW(&wc)) return 1;
 
   const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-  RECT rc{0, 0, 600, 554};
+  RECT rc{0, 0, 600, 632};
   AdjustWindowRectEx(&rc, style, FALSE, 0);
   const int w = rc.right - rc.left;
   const int h = rc.bottom - rc.top;
