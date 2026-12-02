@@ -39,6 +39,7 @@ void NpcSync::onBatch(const NpcBatch& batch, uint64_t nowMs) {
     t.cell = batch.cell;
     t.worldspace = batch.worldspace;
     for (int i = 0; i < 3; ++i) t.targetPos[i] = pose.pos[i];
+    t.targetPitch = pose.rotX;
     t.targetYaw = pose.rotZ;
     t.moveFlags = pose.moveFlags;
     t.weaponState = pose.weaponState;
@@ -66,8 +67,11 @@ void NpcSync::releaseAll() {
   lastFrameAt_ = 0;
 }
 
-void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, const game::PlayerSnapshot& me, uint32_t localDialogNpc, const SendFn& sendFn) {
-  if (!active) {
+void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, const game::PlayerSnapshot& me, uint32_t localDialogNpc,
+                    const SendFn& sendFn) {
+  // Never restrain or override NPCs while the player is in a cutscene/scripted sequence
+  // (e.g. Broken Steel Metro ride, Anchorage VR pod, Zeta abduction, Vault 101 intro).
+  if (!active || inCutscene) {
     if (!npcs_.empty()) releaseAll();
     return;
   }
@@ -142,9 +146,11 @@ void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, const game::Player
 
     const float yawErr = wrapPi(t.targetYaw - cur.rotZ);
     const float nextYaw = (std::fabs(yawErr) > 0.015f) ? wrapPi(cur.rotZ + yawErr * rotAlpha) : cur.rotZ;
+    const float pitchErr = t.targetPitch - cur.rotX;
+    const float nextPitch = (std::fabs(pitchErr) > 0.015f) ? (cur.rotX + pitchErr * rotAlpha) : cur.rotX;
 
-    if (distSq > 0.25f || std::fabs(yawErr) > 0.015f) {
-      game::moveRef(ref, nextPos, nextYaw, 0.0f);
+    if (distSq > 0.25f || std::fabs(yawErr) > 0.015f || std::fabs(pitchErr) > 0.015f) {
+      game::moveRef(ref, nextPos, nextYaw, nextPitch);
     }
 
     // Drive movement flags & animation so synced NPCs walk smoothly instead of sliding.

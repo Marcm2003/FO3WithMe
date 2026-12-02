@@ -140,15 +140,34 @@ TEST_CASE("every message survives a round trip") {
   nb.timeMs = 12345;
   nb.worldspace = 0;
   nb.cell = 0x0001EA54;
-  nb.npcs.push_back(NpcPose{0x00019FD9, {10.5f, -20.25f, 3.0f}, 1.57f, move::kForward | move::kRunning, 1, 0});
+  nb.npcs.push_back(NpcPose{0x00019FD9, {10.5f, -20.25f, 3.0f}, -0.15f, 1.57f, move::kForward | move::kRunning, 1, 0});
   NpcBatch nb2;
   REQUIRE(decode(encode(nb), nb2));
   CHECK(nb2.timeMs == 12345);
   CHECK(nb2.cell == 0x0001EA54);
   REQUIRE(nb2.npcs.size() == 1);
   CHECK(nb2.npcs[0].refId == 0x00019FD9);
+  CHECK(nb2.npcs[0].rotX == doctest::Approx(-0.15f));
   CHECK(nb2.npcs[0].moveFlags == (move::kForward | move::kRunning));
   CHECK(nb2.npcs[0].weaponState == 1);
+
+  InteractMsg im;
+  im.op = InteractOp::TradeOffer;
+  im.fromSlot = 1;
+  im.targetSlot = 2;
+  im.tradeId = 42;
+  im.caps = -75;
+  im.giveItems = {{0x00015169, 3}};
+  im.takeItems = {{0x00004333, 1}, {0x0002937E, 24}};
+  InteractMsg im2;
+  REQUIRE(decode(encode(im), im2));
+  CHECK(im2.op == InteractOp::TradeOffer);
+  CHECK(im2.fromSlot == 1);
+  CHECK(im2.targetSlot == 2);
+  CHECK(im2.tradeId == 42);
+  CHECK(im2.caps == -75);
+  CHECK(im2.giveItems == im.giveItems);
+  CHECK(im2.takeItems == im.takeItems);
 
   PartyMsg pm;
   pm.op = PartyOp::Sync;

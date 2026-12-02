@@ -54,6 +54,7 @@ enum class Msg : uint8_t {
   Party = 34,
 
   CharacterRecord = 35,
+  Interact = 36,
 };
 
 enum class Role : uint8_t { Guest = 0, Host = 1 };
@@ -429,7 +430,8 @@ inline constexpr size_t kMaxNpcBatch = 32;
 struct NpcPose {
   uint32_t refId = 0;
   float pos[3] = {0, 0, 0};
-  float rotZ = 0;
+  float rotX = 0;  // head/look pitch (radians)
+  float rotZ = 0;  // body heading (radians)
   uint16_t moveFlags = 0;
   uint8_t weaponState = 0;
   uint8_t flags = 0;
@@ -479,6 +481,38 @@ struct CharacterRecord {
   std::vector<uint8_t> blob;
   void write(ByteWriter& w) const { w.blob(blob); }
   bool read(ByteReader& r) { return r.blob(blob, kMaxRecordBytes); }
+};
+
+inline constexpr size_t kMaxTradeItems = 128;
+
+enum class InteractOp : uint8_t {
+  TradeRequest = 0,  // A -> B: asks to open official Barter trade
+  TradeAccept = 1,   // B -> A: accepted; carries B's tradable items (giveItems) and caps
+  TradeDecline = 2,  // B -> A or A -> B: declined or cancelled
+  TradeOffer = 3,    // A -> B: BarterMenu result: giveItems (A->B), takeItems (B->A), caps (signed: >0 A pays B)
+  TradeConfirm = 4,  // B -> A: confirmed atomic trade execution (matches tradeId)
+  TradeBusy = 5,     // B -> A: target is in a cutscene or modal menu
+  HealStimpak = 6,   // A -> B: A used a Stimpak on B (caps field carries HP restored)
+  Emote = 7,         // A -> all/B: wave/salute animation
+};
+
+struct TradeItem {
+  uint32_t formId = 0;
+  uint32_t count = 0;
+  bool operator==(const TradeItem&) const = default;
+};
+
+struct InteractMsg {
+  static constexpr Msg kType = Msg::Interact;
+  InteractOp op = InteractOp::TradeRequest;
+  uint8_t fromSlot = kNoSlot;    // filled in by the server
+  uint8_t targetSlot = kNoSlot;  // 0 = broadcast (Emote), otherwise target slot
+  uint32_t tradeId = 0;
+  int32_t caps = 0;
+  std::vector<TradeItem> giveItems;
+  std::vector<TradeItem> takeItems;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
 };
 
 template <class M>

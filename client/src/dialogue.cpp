@@ -110,6 +110,7 @@ void* __cdecl onOpenDialogHook(void* speaker, void* a2, void* a3) {
     const uint32_t npcId = refIdGuarded(speaker);
     if (npcId) {
       if (gDlg->isPuppetRef_ && gDlg->isPuppetRef_(npcId)) {
+        if (gDlg->onPuppetActivate_) gDlg->onPuppetActivate_(npcId);
         return nullptr;  // never open empty NPC dialogue on a teammate's puppet
       }
       std::string holder, npcName;
@@ -156,11 +157,13 @@ void __fastcall onSubtitleSetHook(void* tile, void* /*edx*/, uint32_t traitId, c
   gSubtitleSetNext(tile, traitId, text, prop);
 }
 
-void Dialogue::install(SendTalkFn sendTalk, NameLookupFn nameOf, PuppetTalkFn onPuppetTalk, IsPuppetRefFn isPuppetRef) {
+void Dialogue::install(SendTalkFn sendTalk, NameLookupFn nameOf, PuppetTalkFn onPuppetTalk, IsPuppetRefFn isPuppetRef,
+                       OnPuppetActivateFn onPuppetActivate) {
   sendTalk_ = std::move(sendTalk);
   nameOf_ = std::move(nameOf);
   onPuppetTalk_ = std::move(onPuppetTalk);
   isPuppetRef_ = std::move(isPuppetRef);
+  onPuppetActivate_ = std::move(onPuppetActivate);
   gDlg = this;
 
   gOpenDialogNext = reinterpret_cast<OpenDialogFn>(

@@ -382,11 +382,28 @@ bool Puppets::teleportTarget(uint8_t slot, uint32_t& worldspace, uint32_t& cell,
   return true;
 }
 
-bool Puppets::isPuppetRef(uint32_t refId) const {
-  if (!refId) return false;
+bool Puppets::isPuppetRef(uint32_t refId) const { return slotForPuppetRef(refId) != kNoSlot; }
+
+uint8_t Puppets::slotForPuppetRef(uint32_t refId) const {
+  if (!refId) return kNoSlot;
   for (const auto& [slot, p] : puppets_)
-    if (p.refId == refId) return true;
-  return false;
+    if (p.refId == refId) return slot;
+  return kNoSlot;
+}
+
+uint32_t Puppets::refIdForSlot(uint8_t slot) const {
+  const auto it = puppets_.find(slot);
+  return it == puppets_.end() ? 0u : it->second.refId;
+}
+
+void Puppets::triggerEmote(uint8_t slot, uint64_t nowMs) {
+  auto it = puppets_.find(slot);
+  if (it == puppets_.end() || !it->second.refId) return;
+  if (void* ref = game::findRef(it->second.refId)) {
+    game::playAnimGroup(ref, game::anim::kTalking, 2);
+    it->second.appliedAnim = game::anim::kTalking;
+    it->second.lastAnimAt = nowMs;
+  }
 }
 
 void Puppets::report() const {

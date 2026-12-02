@@ -212,6 +212,24 @@ void ServerCore::onReceive(PeerId peer, Channel ch, const std::vector<uint8_t>& 
       handleParty(c, m);
       break;
     }
+    case Msg::Interact: {
+      InteractMsg m;
+      if (!(ok = decode(data, m))) break;
+      if (c.phase != Phase::Live) break;
+      m.fromSlot = c.slot;
+      const PeerId from = c.peer;
+      if (m.targetSlot == kNoSlot) {
+        broadcast(m, [from](const Client& x) { return x.phase == Phase::Live && x.peer != from; });
+      } else if (m.targetSlot != c.slot) {
+        for (auto& [p, dst] : clients_) {
+          if (dst.phase == Phase::Live && dst.slot == m.targetSlot) {
+            sendTo(dst, m);
+            break;
+          }
+        }
+      }
+      break;
+    }
     case Msg::CharacterRecord: {
       CharacterRecord m;
       if (!(ok = !c.isHost && decode(data, m))) break;

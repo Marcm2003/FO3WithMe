@@ -58,6 +58,9 @@ public:
 
   // True if `refId` belongs to one of our remote player puppets (so we don't open NPC dialogue on them).
   bool isPuppetRef(uint32_t refId) const;
+  uint8_t slotForPuppetRef(uint32_t refId) const;
+  uint32_t refIdForSlot(uint8_t slot) const;
+  void triggerEmote(uint8_t slot, uint64_t nowMs);
 
   void report() const;
 

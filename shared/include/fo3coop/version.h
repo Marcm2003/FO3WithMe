@@ -4,7 +4,7 @@
 namespace fo3coop {
 
 // Bump on ANY change to what goes on the wire. Mismatched versions are refused at the handshake.
-inline constexpr uint16_t kProtocolVersion = 6;  // 6: Party system (Create/Invite/Accept/Decline/Leave/Kick/Sync)
+inline constexpr uint16_t kProtocolVersion = 7;  // 7: NPC look pitch + in-world player interaction & Barter trade
 inline constexpr const char* kModVersion = FO3COOP_VERSION;
 
 inline constexpr uint16_t kDefaultPort = 7850;

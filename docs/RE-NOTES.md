@@ -123,6 +123,12 @@ not added to `TESSaveLoadGame::AddCreatedForm`, plus `kFormFlags_DontSaveForm` `
 | `PlayerCharacter::QueueTeleport(TeleportRequest*)` | `0x007882F0` | thiscall | RE: `MoveTo` (`0x00528881`); handles same-cell, cross-cell and cross-worldspace player teleport |
 | `CloseMenusForTeleport()` / `CloseAllMenus()` | `0x00619660` / `0x006194F0` | cdecl | RE: `MoveTo` (`0x00528886`), `Cmd_CloseAllMenus_Execute` (`0x0052E620`) |
 | `Actor::AddItem(item, extraData, count)` | `vtbl[0x190/4]` (`0x64`) | thiscall | RE: `0x00453378` (called from `Cmd_AddItem_Execute`) |
+| `Actor::RemoveItem(item, xData, count, ...)` | `vtbl[0x17C/4]` (`0x5F`) | thiscall | RE: `Cmd_RemoveItem_Execute` (`0x0053A6D2`); 10 args (`item, nullptr, count, 0, 0, nullptr, nullptr, nullptr, 1, 0`) |
+| `Actor::RestoreActorValue(avIndex, amount)` | `0x006F6120` | thiscall | RE: `Cmd_RestoreActorValue_Execute` (`0x00521EE0`); `avIndex = 0x10` (Health) |
+| `GetFormFullName(TESForm*)` | `0x004526E0` | cdecl | RE: `Cmd_RemoveItem_Execute` (`0x0053A72F`); RTTI cast to `TESFullName`, returns display name or `""` |
+| `ShowMessageBox` & `GetMessageBoxResult` | `0x00619700` / `0x00619750` | cdecl | RE: `Cmd_ShowMessage_Execute` (`0x0053DF47`) & callback `0x0051E270`; varargs buttons null-terminated, result at `ifaceMgr+0xE4` |
+| `OpenBarterMenu(Actor*, int)` & `g_barterMenu` | `0x00619B10` (`0x00634870`), `0x01075E6C` | cdecl/data | RE: `Cmd_ShowBarterMenu_Execute` (`0x0052A2D7`); `TESNPC::aiForm.servicesFlags` at `+0x9C` (`0xFFFFFFFF` enables all item categories) |
+| `PlayerCharacter::disabledControlsMask` | `player + 0x5DC` (`uint8_t`) | field | RE: `Cmd_GetPlayerControlsDisabled_Execute` (`0x00510C72`); non-zero during cutscenes/scripted sequences (Metro ride, VR pod, abductions) |
 | `Actor::EquipItem(item, count, xData, unk1, lock, unk2)` | `0x007198E0` | thiscall | RE: `Cmd_EquipItem_Execute` (`0x0053D094`) |
 | `Actor::UnequipItem(item, count, xData, unk1, lock, unk2)` | `0x007133E0` | thiscall | RE: `Cmd_UnequipItem_Execute` (`0x0053D276`) |
 | `Actor::GetMovementFlags()` | `0x006F58B0` | thiscall | RE: `IsSneaking` eval (`0x00515299`); calls `ActorMover::GetMovementFlags` (`vtbl[0x20/4]` at `0x00E1E784` → `0x007DDAD0`, reads `ActorMover+0x3C`); `0x1` Fwd, `0x2` Back, `0x4` Left, `0x8` Right, `0x100` Walk, `0x200` Run, `0x400` Sneak, `0x800` Swim |

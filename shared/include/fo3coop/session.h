@@ -33,6 +33,7 @@ public:
   virtual void onTalk(const Talk&) {}
   virtual void onNpcBatch(const NpcBatch&) {}
   virtual void onParty(const PartyMsg&) {}
+  virtual void onInteract(const InteractMsg&) {}
   virtual void onEvent(const EventCommit&) {}
   virtual void onCellOwner(uint32_t /*cell*/, uint8_t /*owner*/) {}
   virtual void onContainerGrant(const ContainerGrant&) {}
@@ -67,6 +68,7 @@ public:
   void sendTalk(const Talk& talk);
   void sendNpcBatch(const NpcBatch& batch);
   void sendParty(const PartyMsg& party);
+  void sendInteract(const InteractMsg& msg);
   void proposeEvent(EventKind kind, std::vector<uint8_t> payload);
   void openContainer(uint32_t ref);
   void closeContainer(uint32_t ref);

@@ -70,6 +70,7 @@ struct RefState {
   uint32_t cellId = 0;
   uint32_t worldspaceId = 0;
   float pos[3] = {0, 0, 0};
+  float rotX = 0;
   float rotZ = 0;
   bool disabled = false;
 };
@@ -77,6 +78,8 @@ bool readRef(void* ref, RefState& out);
 
 // Reads the display name of a reference's base form (empty if unavailable).
 std::string refName(void* ref);
+// Reads the display name of any form id (weapon, armor, aid, misc, NPC, etc.).
+std::string formName(uint32_t formId);
 
 // Reads the live 3D world position of an actor's head bone ("Bip01 Head").
 bool readRefHeadPos(void* ref, float outPos[3]);
@@ -145,6 +148,31 @@ bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac);
 
 // True while any Pip-Boy tab (Stats, Inventory, Data/Map) is open.
 bool isPipBoyOpen();
+// True while Fallout 3 has disabled player controls (cutscenes, Metro ride, VR pod, abductions).
+bool isInCutscene();
+// True while a modal menu (Pip-Boy, Dialog, Barter, Pause, Message, Loading, etc.) is open.
+bool isAnyMenuOpen();
+// True while Fallout 3's official BarterMenu (vendor dialog) is open.
+bool isBarterMenuOpen();
+
+// Opens Fallout 3's official BarterMenu (vendor dialog) against an actor reference.
+bool openBarterMenu(void* vendorRef);
+
+// Shows Fallout 3's official native MessageMenu with up to 5 buttons; `callback` runs on click.
+bool showMessageBox(const char* body, const char* title, void(__cdecl* callback)(), const char* b0, const char* b1 = nullptr,
+                    const char* b2 = nullptr, const char* b3 = nullptr, const char* b4 = nullptr);
+// Reads the clicked button index (0..N, or -1) inside the MessageBox callback.
+int8_t getMessageBoxResult();
+
+// Inventory & healing helpers for player-to-player Barter trade and Stimpak healing.
+bool readPlayerInventory(std::vector<fo3coop::TradeItem>& outItems, int32_t& outCaps, bool includeEquipped);
+uint32_t getPlayerItemCount(uint32_t formId);
+bool addActorItem(void* ref, uint32_t formId, uint32_t count);
+bool removeActorItem(void* ref, uint32_t formId, uint32_t count);
+bool addPlayerItem(uint32_t formId, uint32_t count);
+bool removePlayerItem(uint32_t formId, uint32_t count);
+bool clearNonEquippedItems(void* ref);
+bool restorePlayerHealth(float amount);
 
 // Reads StartMenu's Settings -> Display options_container rect in normalized [0..1] screen coords.
 // Returns false unless the player is currently on Settings -> Display.

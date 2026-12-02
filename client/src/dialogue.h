@@ -21,8 +21,10 @@ public:
   using NameLookupFn = std::function<std::string(uint8_t slot)>;
   using PuppetTalkFn = std::function<void(uint8_t slot, uint32_t npcRefId, const std::string& npcName)>;
   using IsPuppetRefFn = std::function<bool(uint32_t refId)>;
+  using OnPuppetActivateFn = std::function<void(uint32_t refId)>;
 
-  void install(SendTalkFn sendTalk, NameLookupFn nameOf, PuppetTalkFn onPuppetTalk, IsPuppetRefFn isPuppetRef);
+  void install(SendTalkFn sendTalk, NameLookupFn nameOf, PuppetTalkFn onPuppetTalk, IsPuppetRefFn isPuppetRef,
+               OnPuppetActivateFn onPuppetActivate = nullptr);
   void setActive(bool active);
   void frame();
   void onTalk(const fo3coop::Talk& t);
@@ -56,6 +58,7 @@ private:
   NameLookupFn nameOf_;
   PuppetTalkFn onPuppetTalk_;
   IsPuppetRefFn isPuppetRef_;
+  OnPuppetActivateFn onPuppetActivate_;
 
   friend void* __cdecl onOpenDialogHook(void* speaker, void* a2, void* a3);
   friend void __fastcall onSelectTopicHook(void* dialog, void* edx, void* menuTopic);

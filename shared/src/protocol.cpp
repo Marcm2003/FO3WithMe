@@ -229,6 +229,7 @@ void NpcBatch::write(ByteWriter& w) const {
     const auto& npc = npcs[i];
     w.u32(npc.refId);
     for (float v : npc.pos) w.f32(v);
+    w.f32(npc.rotX);
     w.f32(npc.rotZ);
     w.u16(npc.moveFlags);
     w.u8(npc.weaponState);
@@ -238,8 +239,8 @@ void NpcBatch::write(ByteWriter& w) const {
 bool NpcBatch::read(ByteReader& r) {
   if (!r.u32(timeMs) || !r.u32(worldspace) || !r.u32(cell)) return false;
   return readList(r, npcs, kMaxNpcBatch, [&](NpcPose& npc) {
-    return r.u32(npc.refId) && r.f32(npc.pos[0]) && r.f32(npc.pos[1]) && r.f32(npc.pos[2]) && r.f32(npc.rotZ) && r.u16(npc.moveFlags) &&
-           r.u8(npc.weaponState) && r.u8(npc.flags);
+    return r.u32(npc.refId) && r.f32(npc.pos[0]) && r.f32(npc.pos[1]) && r.f32(npc.pos[2]) && r.f32(npc.rotX) && r.f32(npc.rotZ) &&
+           r.u16(npc.moveFlags) && r.u8(npc.weaponState) && r.u8(npc.flags);
   });
 }
 
@@ -259,6 +260,38 @@ bool PartyMsg::read(ByteReader& r) {
   if (!r.u8(o) || o > static_cast<uint8_t>(PartyOp::Sync) || !r.u8(fromSlot) || !r.u8(targetSlot)) return false;
   op = static_cast<PartyOp>(o);
   return readList(r, members, kMaxPlayers, [&](PartyEntry& e) { return r.u8(e.slot) && r.u8(e.partyId); });
+}
+
+void InteractMsg::write(ByteWriter& w) const {
+  w.u8(static_cast<uint8_t>(op));
+  w.u8(fromSlot);
+  w.u8(targetSlot);
+  w.u32(tradeId);
+  w.u32(static_cast<uint32_t>(caps));
+  const size_t nGive = (std::min)(giveItems.size(), kMaxTradeItems);
+  w.u8(static_cast<uint8_t>(nGive));
+  for (size_t i = 0; i < nGive; ++i) {
+    w.u32(giveItems[i].formId);
+    w.u32(giveItems[i].count);
+  }
+  const size_t nTake = (std::min)(takeItems.size(), kMaxTradeItems);
+  w.u8(static_cast<uint8_t>(nTake));
+  for (size_t i = 0; i < nTake; ++i) {
+    w.u32(takeItems[i].formId);
+    w.u32(takeItems[i].count);
+  }
+}
+
+bool InteractMsg::read(ByteReader& r) {
+  uint8_t o = 0;
+  uint32_t rawCaps = 0;
+  if (!r.u8(o) || o > static_cast<uint8_t>(InteractOp::Emote) || !r.u8(fromSlot) || !r.u8(targetSlot) || !r.u32(tradeId) ||
+      !r.u32(rawCaps))
+    return false;
+  op = static_cast<InteractOp>(o);
+  caps = static_cast<int32_t>(rawCaps);
+  auto readItem = [&](TradeItem& it) { return r.u32(it.formId) && r.u32(it.count); };
+  return readList(r, giveItems, kMaxTradeItems, readItem) && readList(r, takeItems, kMaxTradeItems, readItem);
 }
 
 Channel channelOf(Msg m) {

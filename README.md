@@ -6,12 +6,12 @@
 
 **Online Cooperative Multiplayer Mod for Fallout 3: Game of the Year Edition**
 
-[![Download](https://img.shields.io/badge/DOWNLOAD-v0.1.5-24ff88?style=for-the-badge&labelColor=07140c)](https://github.com/Marcm2003/FO3WithMe/releases/latest)
+[![Download](https://img.shields.io/badge/DOWNLOAD-v0.1.6-24ff88?style=for-the-badge&labelColor=07140c)](https://github.com/Marcm2003/FO3WithMe/releases/latest)
 [![Platform](https://img.shields.io/badge/WINDOWS%20%7C%20LINUX%20%7C%20STEAM%20DECK-PROTON-24ff88?style=for-the-badge&labelColor=07140c)](docs/LINUX.md)
 [![Fallout 3](https://img.shields.io/badge/FALLOUT%203%20GOTY-1.7.0.3-24ff88?style=for-the-badge&labelColor=07140c)](docs/SETUP.md)
 [![FOSE](https://img.shields.io/badge/FOSE-1.3%20beta%202-24ff88?style=for-the-badge&labelColor=07140c)](https://fose.silverlock.org/)
 [![Players](https://img.shields.io/badge/CO--OP-2%E2%80%938%20PLAYERS-41dcff?style=for-the-badge&labelColor=07140c)](#features)
-[![Protocol](https://img.shields.io/badge/PROTOCOL-V6%20ENET%20UDP-ffb642?style=for-the-badge&labelColor=181207)](docs/ARCHITECTURE.md)
+[![Protocol](https://img.shields.io/badge/PROTOCOL-V7%20ENET%20UDP-ffb642?style=for-the-badge&labelColor=181207)](docs/ARCHITECTURE.md)
 [![Discord](https://img.shields.io/badge/DISCORD-JOIN%20SERVER-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=0b0e1a)](https://discord.gg/5G4QwWjXgS)
 
 <br />
@@ -45,7 +45,8 @@
 | **Fast Travel to Player** | Teleport straight to any connected player from **Pip-Boy → DATA → Online** — works in the same cell, across interiors, and across exterior worldspaces. |
 | **Native Compass & Head Nametags** | Native `compass_npc_icon` pills color-coded by party, plus official-style HUD nametags anchored directly above each player's live 3D `Bip01 Head` bone with distance and active NPC dialogue status. |
 | **Shared & Spectated Dialogue** | Exclusive NPC conversation locks (busy notifications when a teammate is talking to an NPC), mutual look-at & talking animation, and a live Fallout-styled subtitle box showing both NPC lines and your teammate's chosen replies. |
-| **Host-Authoritative NPC Sync** | Synchronizes the positions, headings, walk/run animations and drawn weapons of the NPCs in the host's cell. Guests in the same cell see Dad, Amata, guards and creatures where the host sees them. AI is released automatically on dialogue, cell change, disconnect or save. |
+| **In-World Player Interaction & Barter Trade** | Walk up to any teammate and press **`E` / `A`** to open a native Fallout 3 interaction menu: **Request Trade** (opens Fallout 3's official **`BarterMenu`** vendor screen with their tradable items & Caps, followed by an atomic confirmation prompt on their side), **Heal with Stimpak**, **Party Invite / Accept / Kick**, or **Wave**. |
+| **Host-Authoritative NPC Sync & Cutscene Safety** | Synchronizes positions, headings, vertical look pitch, walk/run animations and drawn weapons of NPCs in the host's cell. Automatically releases NPCs and blocks modal popups/teleports during cutscenes & DLC scripted sequences (Broken Steel Metro ride, Anchorage VR pod, Zeta abduction, Vault 101 intro), dialogue, disconnect or save. |
 | **Start Menu Badge & Visuals** | Native Start Menu atomic logo with live mod version and clickable **Discord** button, plus optional ReShade 6.8 Remaster graphics (SSGI bounce lighting, contact shadows & reflections) toggled inside **Settings → Display** (`G`) without altering Fallout 3's original palette. |
 | **Clean Saves & Solo Silence** | Temporary `DontSaveForm` puppet bases, automatic pre-save puppet removal & NPC release, post-load leftover purge, and **completely inert when playing single player**. |
 
@@ -68,19 +69,19 @@
 
 ## Quick Start (Recommended — Launcher)
 
-1. Download **`FO3WithMe-0.1.5-win32.zip`** from [**Releases**](https://github.com/Marcm2003/FO3WithMe/releases/latest) and extract it anywhere.
+1. Download **`FO3WithMe-0.1.6-win32.zip`** from [**Releases**](https://github.com/Marcm2003/FO3WithMe/releases/latest) and extract it anywhere.
 2. Start Fallout 3 once from Steam (verify all 5 DLCs are checked in *Data Files*), then double-click **`FO3WithMe-Launcher.exe`**.
 3. Pick your Fallout 3 folder (auto-detected for Steam) and click **`Auto Setup / Fix`** once — it downgrades `Fallout3.exe` `1.7.0.4 → 1.7.0.3` (backing up the original), installs FOSE 1.3 beta 2, installs the plugin & native UI menus/textures, and fixes the DLC load order.
 4. Enter your player name, choose **Host Session** (copy your IP to share with friends over LAN, port-forwarded UDP `7850`, or Tailscale/WireGuard) or **Join Session**, and click **`LAUNCH FALLOUT 3`**.
 
 ### Linux & Steam Deck (Steam Proton)
 
-1. Download and extract **`FO3WithMe-0.1.5-linux-x86_64.tar.gz`** from [**Releases**](https://github.com/Marcm2003/FO3WithMe/releases/latest) (includes Proton scripts with execute permissions ready + native Linux `fo3coop-server`), and launch Fallout 3 once from Steam so Proton creates its prefix.
+1. Download and extract **`FO3WithMe-0.1.6-linux-x86_64.tar.gz`** from [**Releases**](https://github.com/Marcm2003/FO3WithMe/releases/latest) (includes Proton scripts with execute permissions ready + native Linux `fo3coop-server`), and launch Fallout 3 once from Steam so Proton creates its prefix.
 2. Run the automated Linux installer (handles 1.7.0.3 downgrade, FOSE 1.3 beta 2, plugin, UI, DLC order, and optional `--remaster` ReShade):
    ```bash
    ./setup-linux.sh
    ```
-3. Launch with `./play-linux.sh` (or add `WINEDLLOVERRIDES="d3d9=n,b" /path/to/FO3WithMe-0.1.5-linux/play-linux.sh # %command%` to Fallout 3's Steam Launch Options for Steam Deck Gaming Mode). Windows ↔ Linux/Steam Deck cross-play works seamlessly — see [docs/LINUX.md](docs/LINUX.md) for full details.
+3. Launch with `./play-linux.sh` (or add `WINEDLLOVERRIDES="d3d9=n,b" /path/to/FO3WithMe-0.1.6-linux/play-linux.sh # %command%` to Fallout 3's Steam Launch Options for Steam Deck Gaming Mode). Windows ↔ Linux/Steam Deck cross-play works seamlessly — see [docs/LINUX.md](docs/LINUX.md) for full details.
 
 <details>
 <summary><b>CLI & PowerShell Usage (Advanced)</b></summary>

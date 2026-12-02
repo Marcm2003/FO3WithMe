@@ -29,8 +29,13 @@ constexpr uintptr_t kFindNodeByName = 0x00470700;        // cdecl NiAVObject* (N
 constexpr uintptr_t kStartMenu = 0x010770AC;             // StartMenu**
 constexpr uintptr_t kMenuVisArray = 0x011793DB;          // bool[0x3C], indexed by menuType - 0x3E9
 constexpr uintptr_t kGameHeap = 0x01090A78;              // GameHeap singleton
+constexpr uintptr_t kBarterMenu = 0x01075E6C;            // BarterMenu**
 constexpr uintptr_t kDialogMenu = 0x01076138;            // DialogMenu**
 constexpr uintptr_t kQueueUIMessage = 0x0061B850;        // bool (msg, emotion, dds, sound, seconds)
+constexpr uintptr_t kShowMessageBox = 0x00619700;        // cdecl bool (body, 0, title, cb, 0, 0x17, btns..., nullptr)
+constexpr uintptr_t kGetMsgBoxResult = 0x00619750;       // cdecl int8_t ()
+constexpr uintptr_t kOpenBarterMenu = 0x00619B10;        // cdecl void (Actor*, int barterDiscount)
+constexpr uintptr_t kGetFormFullName = 0x004526E0;       // cdecl const char* (TESForm*)
 constexpr uintptr_t kLookupFormByID = 0x00455190;        // TESForm* (UInt32)
 constexpr uintptr_t kFormHeapAllocate = 0x00401000;      // void* (size_t)
 constexpr uintptr_t kCreateFormInstance = 0x0043CDA0;    // TESForm* (uint8_t typeID)
@@ -61,6 +66,7 @@ constexpr uintptr_t kActorMoverGetFlagsSlot = 0x00E1E784;  // ActorMover vtbl[+0
 constexpr uintptr_t kActorMoverGetFlagsFn = 0x007DDAD0;
 constexpr uintptr_t kActorIsWeaponOut = 0x006F6C70;      // thiscall bool (Actor*)
 constexpr uintptr_t kActorSetAlert = 0x006F6F90;         // thiscall void (Actor*, bool)
+constexpr uintptr_t kActorRestoreAV = 0x006F6120;        // thiscall void (Actor*, uint32_t avIndex, float amount)
 constexpr uintptr_t kActorEquipItem = 0x007198E0;        // thiscall void (Actor*, TESForm*, u32, ExtraDataList*, u32, bool, u32)
 constexpr uintptr_t kActorUnequipItem = 0x007133E0;      // thiscall void (Actor*, TESForm*, u32, ExtraDataList*, u32, bool, u32)
 constexpr uintptr_t kActorGetAnimGroup = 0x006FCB20;     // thiscall uint16_t (Actor*, u32 group, u32, u32, u32)
@@ -86,12 +92,18 @@ constexpr uintptr_t kTD_Actor = 0x00F47AC4;
 
 // Form IDs from Fallout3.esm.
 constexpr uint32_t kPlayerFactionId = 0x0001B2A4;
+constexpr uint32_t kCapsFormId = 0x0000000F;
 
 // Form type IDs (FOSE GameForms.h).
 constexpr uint8_t kFormType_Armor = 0x18;
+constexpr uint8_t kFormType_Book = 0x19;
 constexpr uint8_t kFormType_Clothing = 0x1A;
+constexpr uint8_t kFormType_Ingredient = 0x1E;
+constexpr uint8_t kFormType_Misc = 0x1F;
 constexpr uint8_t kFormType_Weapon = 0x28;
+constexpr uint8_t kFormType_Ammo = 0x29;
 constexpr uint8_t kFormType_NPC = 0x2A;
+constexpr uint8_t kFormType_Alchemy = 0x2F;
 constexpr uint8_t kFormType_Quest = 0x47;
 
 // ExtraData types (FOSE GameExtraData.h).
@@ -112,11 +124,13 @@ constexpr uintptr_t kActorProcess = 0x60;
 constexpr uintptr_t kActorForceSneak = 0x119;
 constexpr uintptr_t kActorMover = 0x184;
 constexpr uintptr_t kActorMoverFlags = 0x3C;
+constexpr uintptr_t kPlayerDisabledControls = 0x5DC;  // uint8_t bitmask (GetPlayerControlsDisabled)
 constexpr uintptr_t kCellObjectList = 0xAC;
 constexpr uintptr_t kCellWorldSpace = 0xC0;
 
 // TESNPC offsets (FOSE GameForms.h + RE TESNPC::SaveForm).
 constexpr uintptr_t kNpcBaseFlags = 0x34;
+constexpr uintptr_t kNpcServicesFlags = 0x9C;  // TESAIForm (+0x90) + 0x0C (BarterMenu service categories)
 constexpr uintptr_t kNpcFullNameStr = 0xD4;
 constexpr uintptr_t kNpcRace = 0x110;
 constexpr uintptr_t kNpcFaceGenBase = 0x134;  // 3 structs of 0x18 bytes (FGGS, FGGA, FGTS)
@@ -158,13 +172,22 @@ constexpr uintptr_t kRendererD3D9Device = 0x288;
 constexpr uintptr_t kSceneGraphCamera = 0xAC;
 
 constexpr uint32_t kFlagDeleted = 0x20;
+constexpr uint32_t kFlagQuestItem = 0x400;
 constexpr uint32_t kFlagDisabled = 0x800;
 constexpr uint32_t kFlagDontSave = 0x4000;
+constexpr uint32_t kAvHealth = 0x10;
 
 constexpr float kRadToDeg = 57.2957795f;
 
 using QueueUIMessageFn = bool(__cdecl*)(const char* msg, uint32_t emotion, const char* ddsPath, const char* soundName, float seconds);
+using ShowMessageBoxFn = bool(__cdecl*)(const char* body, int unk1, const char* title, void(__cdecl* cb)(), int unk2, int flags, ...);
+using GetMsgBoxResultFn = int8_t(__cdecl*)();
+using OpenBarterMenuFn = void(__cdecl*)(void* vendorRef, int barterDiscount);
+using GetFormFullNameFn = const char*(__cdecl*)(void* form);
 using LookupFormByIDFn = void*(__cdecl*)(uint32_t id);
+using ActorRemoveItemFn = void*(__thiscall*)(void* actor, void* item, void* xData, uint32_t count, uint32_t keepOwner, uint32_t drop,
+                                             void* destCont, void* dropPos, void* dropRot, uint32_t unk1, uint32_t unk2);
+using ActorRestoreAVFn = void(__thiscall*)(void* actor, uint32_t avIndex, float amount);
 using FormHeapAllocFn = void*(__cdecl*)(size_t size);
 using CreateFormFn = void*(__cdecl*)(uint8_t typeId);
 using DataHandlerAddFormFn = uint32_t(__thiscall*)(void* dh, void* form);
@@ -381,6 +404,8 @@ uint32_t cloneNpcBaseUnsafe(uint32_t templateFormId) {
   reinterpret_cast<DataHandlerAddFormFn>(kDataHandlerAddForm)(dh, clone);
   // Temp clone only (not added to CreatedBaseObjectsList) + DontSave flag so it never touches saves.
   refAt<uint32_t>(reinterpret_cast<uintptr_t>(clone), kFormFlags) |= kFlagDontSave;
+  // Accept all tradable item categories when opened in Fallout 3's official BarterMenu.
+  refAt<uint32_t>(reinterpret_cast<uintptr_t>(clone), kNpcServicesFlags) = 0xFFFFFFFFu;
   return idOf(reinterpret_cast<uintptr_t>(clone));
 }
 
@@ -464,6 +489,7 @@ bool readRefUnsafe(void* ref, RefState& out) {
   const auto r = reinterpret_cast<uintptr_t>(ref);
   out.baseFormId = idOf(at<uintptr_t>(r, kRefBaseForm));
   for (int i = 0; i < 3; ++i) out.pos[i] = at<float>(r, kRefPos + 4 * i);
+  out.rotX = at<float>(r, kRefRot);
   out.rotZ = at<float>(r, kRefRot + 8);
   out.disabled = (at<uint32_t>(r, kFormFlags) & kFlagDisabled) != 0;
   placeOf(r, out.cellId, out.worldspaceId);
@@ -507,6 +533,7 @@ size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
           fo3coop::NpcPose& dst = out[n++];
           dst.refId = id;
           for (int i = 0; i < 3; ++i) dst.pos[i] = at<float>(r, kRefPos + 4 * i);
+          dst.rotX = at<float>(r, kRefRot);
           dst.rotZ = at<float>(r, kRefRot + 8);
           dst.moveFlags = static_cast<uint16_t>(reinterpret_cast<ActorU32Fn>(kActorGetMoveFlags)(actor) & 0xFFFFu);
           dst.weaponState = reinterpret_cast<ActorRetBoolFn>(kActorIsWeaponOut)(actor) ? 1u : 0u;
@@ -811,6 +838,7 @@ bool readDisplayMenuRectUnsafe(float& xFrac, float& yFrac, float& wFrac, float& 
 bool teleportPlayerToUnsafe(uint32_t worldspaceId, uint32_t cellId, const float* pos, float yaw) {
   void* player = *reinterpret_cast<void* const*>(kThePlayer);
   if (!player) return false;
+  if (at<uint8_t>(reinterpret_cast<uintptr_t>(player), kPlayerDisabledControls) != 0) return false;
 
   // Offset slightly behind the teammate so the two players do not overlap on arrival.
   float dstPos[3] = {
@@ -915,6 +943,203 @@ bool closeDialogMenuUnsafe() {
   return true;
 }
 
+bool isInCutsceneUnsafe() {
+  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (!player) return false;
+  return at<uint8_t>(player, kPlayerDisabledControls) != 0;
+}
+
+bool isAnyMenuOpenUnsafe() {
+  if (*reinterpret_cast<const uintptr_t*>(kBarterMenu) != 0) return true;
+  if (*reinterpret_cast<const uintptr_t*>(kDialogMenu) != 0) return true;
+  if (*reinterpret_cast<const uintptr_t*>(kStartMenu) != 0) return true;
+  const auto* vis = reinterpret_cast<const uint8_t*>(kMenuVisArray);
+  // Check modal menus (Message=0x3E9, Inventory=0x3EA, Stats=0x3EB, Loading=0x3EF, Container=0x3F0,
+  // SleepWait=0x3F4, Start=0x3F5, Map=0x3FF, Barter=0x41D). Skip HUD (0x3EC).
+  static constexpr uint32_t kModalMenus[] = {0x3E9, 0x3EA, 0x3EB, 0x3EF, 0x3F0, 0x3F4, 0x3F5, 0x3FF, 0x41D};
+  for (uint32_t m : kModalMenus) {
+    if (m >= kMenuMin && m < kMenuMin + 0x3C && vis[m - kMenuMin] != 0) return true;
+  }
+  return false;
+}
+
+bool isBarterMenuOpenUnsafe() { return *reinterpret_cast<const uintptr_t*>(kBarterMenu) != 0; }
+
+bool openBarterMenuUnsafe(void* vendorRef) {
+  if (!vendorRef) return false;
+  reinterpret_cast<OpenBarterMenuFn>(kOpenBarterMenu)(vendorRef, 0);
+  return true;
+}
+
+bool showMessageBoxUnsafe(const char* body, const char* title, void(__cdecl* cb)(), const char* b0, const char* b1, const char* b2,
+                          const char* b3, const char* b4) {
+  if (!body || !b0) return false;
+  const auto fn = reinterpret_cast<ShowMessageBoxFn>(kShowMessageBox);
+  const char* t = title ? title : "";
+  if (b4) return fn(body, 0, t, cb, 0, 0x17, b0, b1, b2, b3, b4, nullptr);
+  if (b3) return fn(body, 0, t, cb, 0, 0x17, b0, b1, b2, b3, nullptr);
+  if (b2) return fn(body, 0, t, cb, 0, 0x17, b0, b1, b2, nullptr);
+  if (b1) return fn(body, 0, t, cb, 0, 0x17, b0, b1, nullptr);
+  return fn(body, 0, t, cb, 0, 0x17, b0, nullptr);
+}
+
+int8_t getMessageBoxResultUnsafe() { return reinterpret_cast<GetMsgBoxResultFn>(kGetMsgBoxResult)(); }
+
+size_t formNameUnsafe(uint32_t formId, char* buf, size_t cap) {
+  if (!formId || !buf || cap == 0) return 0;
+  buf[0] = '\0';
+  void* form = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(formId);
+  if (!form) return 0;
+  const char* s = reinterpret_cast<GetFormFullNameFn>(kGetFormFullName)(form);
+  if (!s || !s[0]) return 0;
+  size_t n = std::strlen(s);
+  if (n >= cap) n = cap - 1;
+  std::memcpy(buf, s, n);
+  buf[n] = '\0';
+  return n;
+}
+
+bool isTradableFormType(uint8_t ft) {
+  return ft == kFormType_Armor || ft == kFormType_Book || ft == kFormType_Clothing || ft == kFormType_Ingredient ||
+         ft == kFormType_Misc || ft == kFormType_Weapon || ft == kFormType_Ammo || ft == kFormType_Alchemy;
+}
+
+struct RawInvItem {
+  uint32_t formId = 0;
+  uint32_t count = 0;
+};
+
+struct RawInventory {
+  RawInvItem items[256] = {};
+  size_t count = 0;
+  int32_t caps = 0;
+};
+
+bool readPlayerInventoryUnsafe(RawInventory& out, bool includeEquipped) {
+  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (!player) return false;
+  out.count = 0;
+  out.caps = 0;
+  void* contData = reinterpret_cast<GetExtraContFn>(kGetExtraContChanges)(reinterpret_cast<void*>(player + kRefExtraList));
+  if (!contData) return true;
+  const auto objList = at<uintptr_t>(reinterpret_cast<uintptr_t>(contData), 0x00);
+  size_t visited = 0;
+  for (uintptr_t node = objList; node && visited < 2048; node = at<uintptr_t>(node, 4), ++visited) {
+    const auto entry = at<uintptr_t>(node, 0);
+    if (!entry) continue;
+    const auto extendList = at<uintptr_t>(entry, 0x00);
+    const int32_t delta = at<int32_t>(entry, 0x04);
+    const auto form = at<uintptr_t>(entry, 0x08);
+    if (!form || delta <= 0) continue;
+    const uint32_t fid = idOf(form);
+    if (fid == kCapsFormId) {
+      out.caps += delta;
+      continue;
+    }
+    if (at<uint32_t>(form, kFormFlags) & kFlagQuestItem) continue;
+    const uint8_t ft = at<uint8_t>(form, kFormTypeID);
+    if (!isTradableFormType(ft)) continue;
+    // Skip worn items when exporting tradable inventory for another player (so armor/weapons stay on).
+    if (!includeEquipped && extendList) {
+      bool worn = false;
+      for (uintptr_t xn = extendList; xn; xn = at<uintptr_t>(xn, 4)) {
+        const auto xList = at<uintptr_t>(xn, 0);
+        if (extraListHasType(xList, kExtraWorn) || extraListHasType(xList, kExtraWornLeft)) {
+          worn = true;
+          break;
+        }
+      }
+      if (worn) continue;
+    }
+    if (out.count < 256) {
+      out.items[out.count++] = {fid, static_cast<uint32_t>(delta)};
+    }
+  }
+  return true;
+}
+
+uint32_t getPlayerItemCountUnsafe(uint32_t formId) {
+  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (!player || !formId) return 0;
+  void* contData = reinterpret_cast<GetExtraContFn>(kGetExtraContChanges)(reinterpret_cast<void*>(player + kRefExtraList));
+  if (!contData) return 0;
+  const auto objList = at<uintptr_t>(reinterpret_cast<uintptr_t>(contData), 0x00);
+  int32_t total = 0;
+  size_t visited = 0;
+  for (uintptr_t node = objList; node && visited < 2048; node = at<uintptr_t>(node, 4), ++visited) {
+    const auto entry = at<uintptr_t>(node, 0);
+    if (!entry) continue;
+    const auto form = at<uintptr_t>(entry, 0x08);
+    if (form && idOf(form) == formId) total += at<int32_t>(entry, 0x04);
+  }
+  return total > 0 ? static_cast<uint32_t>(total) : 0u;
+}
+
+bool addActorItemUnsafe(void* ref, uint32_t formId, uint32_t count) {
+  if (!ref || !formId || count == 0) return false;
+  void* item = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(formId);
+  if (!item) return false;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  reinterpret_cast<ActorAddItemFn>(vtbl[0x190 / 4])(ref, item, nullptr, count);
+  return true;
+}
+
+bool removeActorItemUnsafe(void* ref, uint32_t formId, uint32_t count) {
+  if (!ref || !formId || count == 0) return false;
+  void* item = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(formId);
+  if (!item) return false;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  reinterpret_cast<ActorRemoveItemFn>(vtbl[0x17C / 4])(ref, item, nullptr, count, 0, 0, nullptr, nullptr, nullptr, 1, 0);
+  return true;
+}
+
+bool addPlayerItemUnsafe(uint32_t formId, uint32_t count) {
+  void* player = *reinterpret_cast<void* const*>(kThePlayer);
+  return addActorItemUnsafe(player, formId, count);
+}
+
+bool removePlayerItemUnsafe(uint32_t formId, uint32_t count) {
+  void* player = *reinterpret_cast<void* const*>(kThePlayer);
+  return removeActorItemUnsafe(player, formId, count);
+}
+
+bool clearNonEquippedItemsUnsafe(void* ref) {
+  if (!ref) return false;
+  const auto r = reinterpret_cast<uintptr_t>(ref);
+  void* contData = reinterpret_cast<GetExtraContFn>(kGetExtraContChanges)(reinterpret_cast<void*>(r + kRefExtraList));
+  if (!contData) return true;
+  RawInvItem toRemove[256] = {};
+  size_t removeCount = 0;
+  const auto objList = at<uintptr_t>(reinterpret_cast<uintptr_t>(contData), 0x00);
+  size_t visited = 0;
+  for (uintptr_t node = objList; node && visited < 2048; node = at<uintptr_t>(node, 4), ++visited) {
+    const auto entry = at<uintptr_t>(node, 0);
+    if (!entry) continue;
+    const auto extendList = at<uintptr_t>(entry, 0x00);
+    const int32_t delta = at<int32_t>(entry, 0x04);
+    const auto form = at<uintptr_t>(entry, 0x08);
+    if (!form || delta <= 0) continue;
+    bool worn = false;
+    for (uintptr_t xn = extendList; xn; xn = at<uintptr_t>(xn, 4)) {
+      const auto xList = at<uintptr_t>(xn, 0);
+      if (extraListHasType(xList, kExtraWorn) || extraListHasType(xList, kExtraWornLeft)) {
+        worn = true;
+        break;
+      }
+    }
+    if (!worn && removeCount < 256) toRemove[removeCount++] = {idOf(form), static_cast<uint32_t>(delta)};
+  }
+  for (size_t i = 0; i < removeCount; ++i) removeActorItemUnsafe(ref, toRemove[i].formId, toRemove[i].count);
+  return true;
+}
+
+bool restorePlayerHealthUnsafe(float amount) {
+  void* player = *reinterpret_cast<void* const*>(kThePlayer);
+  if (!player || !(amount > 0.0f)) return false;
+  reinterpret_cast<ActorRestoreAVFn>(kActorRestoreAV)(player, kAvHealth, amount);
+  return true;
+}
+
 #define GUARDED(expr, fallback)            \
   __try {                                  \
     return expr;                           \
@@ -984,6 +1209,24 @@ bool setQuestCompletedGuarded(uint32_t q, bool c) { GUARDED(setQuestCompletedUns
 bool setQuestObjectiveGuarded(uint32_t q, uint32_t idx, uint8_t op, bool v) { GUARDED(setQuestObjectiveUnsafe(q, idx, op, v), false) }
 uint32_t activeDialogNpcGuarded() { GUARDED(activeDialogNpcUnsafe(), 0u) }
 bool closeDialogMenuGuarded() { GUARDED(closeDialogMenuUnsafe(), false) }
+bool isInCutsceneGuarded() { GUARDED(isInCutsceneUnsafe(), false) }
+bool isAnyMenuOpenGuarded() { GUARDED(isAnyMenuOpenUnsafe(), false) }
+bool isBarterMenuOpenGuarded() { GUARDED(isBarterMenuOpenUnsafe(), false) }
+bool openBarterMenuGuarded(void* ref) { GUARDED(openBarterMenuUnsafe(ref), false) }
+bool showMessageBoxGuarded(const char* body, const char* title, void(__cdecl* cb)(), const char* b0, const char* b1, const char* b2,
+                           const char* b3, const char* b4) {
+  GUARDED(showMessageBoxUnsafe(body, title, cb, b0, b1, b2, b3, b4), false)
+}
+int8_t getMessageBoxResultGuarded() { GUARDED(getMessageBoxResultUnsafe(), int8_t{-1}) }
+size_t formNameGuarded(uint32_t formId, char* buf, size_t cap) { GUARDED(formNameUnsafe(formId, buf, cap), size_t{0}) }
+bool readPlayerInventoryGuarded(RawInventory& out, bool incEq) { GUARDED(readPlayerInventoryUnsafe(out, incEq), false) }
+uint32_t getPlayerItemCountGuarded(uint32_t formId) { GUARDED(getPlayerItemCountUnsafe(formId), 0u) }
+bool addActorItemGuarded(void* ref, uint32_t formId, uint32_t count) { GUARDED(addActorItemUnsafe(ref, formId, count), false) }
+bool removeActorItemGuarded(void* ref, uint32_t formId, uint32_t count) { GUARDED(removeActorItemUnsafe(ref, formId, count), false) }
+bool addPlayerItemGuarded(uint32_t formId, uint32_t count) { GUARDED(addPlayerItemUnsafe(formId, count), false) }
+bool removePlayerItemGuarded(uint32_t formId, uint32_t count) { GUARDED(removePlayerItemUnsafe(formId, count), false) }
+bool clearNonEquippedItemsGuarded(void* ref) { GUARDED(clearNonEquippedItemsUnsafe(ref), false) }
+bool restorePlayerHealthGuarded(float amount) { GUARDED(restorePlayerHealthUnsafe(amount), false) }
 
 void notifyGuarded(const char* text, float seconds) {
   __try {
@@ -1049,6 +1292,12 @@ bool readRef(void* ref, RefState& out) { return ref && readRefGuarded(ref, out);
 std::string refName(void* ref) {
   char buf[128] = {};
   const size_t n = ref ? refNameGuarded(ref, buf, sizeof buf) : 0;
+  return std::string(buf, n);
+}
+
+std::string formName(uint32_t formId) {
+  char buf[128] = {};
+  const size_t n = formId ? formNameGuarded(formId, buf, sizeof buf) : 0;
   return std::string(buf, n);
 }
 
@@ -1152,6 +1401,42 @@ bool worldToScreen(const float worldPos[3], float& normX, float& normY) { return
 void* getD3D9Device() { return getD3D9DeviceGuarded(); }
 bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac) { return readHudCompassRectGuarded(xFrac, yFrac, wFrac, hFrac); }
 bool isPipBoyOpen() { return isPipBoyOpenGuarded(); }
+bool isInCutscene() { return isInCutsceneGuarded(); }
+bool isAnyMenuOpen() { return isAnyMenuOpenGuarded(); }
+bool isBarterMenuOpen() { return isBarterMenuOpenGuarded(); }
+bool openBarterMenu(void* vendorRef) { return vendorRef && openBarterMenuGuarded(vendorRef); }
+bool showMessageBox(const char* body, const char* title, void(__cdecl* callback)(), const char* b0, const char* b1, const char* b2,
+                    const char* b3, const char* b4) {
+  return showMessageBoxGuarded(body, title, callback, b0, b1, b2, b3, b4);
+}
+int8_t getMessageBoxResult() { return getMessageBoxResultGuarded(); }
+bool readPlayerInventory(std::vector<fo3coop::TradeItem>& outItems, int32_t& outCaps, bool includeEquipped) {
+  RawInventory raw;
+  if (!readPlayerInventoryGuarded(raw, includeEquipped)) return false;
+  outCaps = raw.caps;
+  outItems.clear();
+  outItems.reserve(raw.count);
+  for (size_t i = 0; i < raw.count; ++i) {
+    // Merge duplicate entries for the same formId.
+    bool merged = false;
+    for (auto& existing : outItems) {
+      if (existing.formId == raw.items[i].formId) {
+        existing.count += raw.items[i].count;
+        merged = true;
+        break;
+      }
+    }
+    if (!merged) outItems.push_back({raw.items[i].formId, raw.items[i].count});
+  }
+  return true;
+}
+uint32_t getPlayerItemCount(uint32_t formId) { return getPlayerItemCountGuarded(formId); }
+bool addActorItem(void* ref, uint32_t formId, uint32_t count) { return addActorItemGuarded(ref, formId, count); }
+bool removeActorItem(void* ref, uint32_t formId, uint32_t count) { return removeActorItemGuarded(ref, formId, count); }
+bool addPlayerItem(uint32_t formId, uint32_t count) { return addPlayerItemGuarded(formId, count); }
+bool removePlayerItem(uint32_t formId, uint32_t count) { return removePlayerItemGuarded(formId, count); }
+bool clearNonEquippedItems(void* ref) { return clearNonEquippedItemsGuarded(ref); }
+bool restorePlayerHealth(float amount) { return restorePlayerHealthGuarded(amount); }
 bool readDisplayMenuRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac) {
   return readDisplayMenuRectGuarded(xFrac, yFrac, wFrac, hFrac);
 }

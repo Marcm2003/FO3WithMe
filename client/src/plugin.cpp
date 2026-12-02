@@ -25,6 +25,7 @@
 #include "fo3coop/version.h"
 #include "fose_abi.h"
 #include "game.h"
+#include "interact.h"
 #include "native_ui.h"
 #include "npcs.h"
 #include "overlay.h"
@@ -106,12 +107,24 @@ public:
     quests_.install([this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
     dialogue_.install(
         [this](const Talk& t) { session_.sendTalk(t); },
-        [this](uint8_t slot) {
-          const auto it = session_.players().find(slot);
-          return it == session_.players().end() ? ("Player " + std::to_string(slot)) : it->second.name;
-        },
+        [this](uint8_t slot) { return playerNameOf(slot); },
         [this](uint8_t slot, uint32_t npcRefId, const std::string& npcName) { puppets_.setTalkingNpc(slot, npcRefId, npcName); },
-        [this](uint32_t refId) { return puppets_.isPuppetRef(refId); });
+        [this](uint32_t refId) { return puppets_.isPuppetRef(refId); },
+        [this](uint32_t refId) {
+          const uint8_t slot = puppets_.slotForPuppetRef(refId);
+          if (slot != kNoSlot) interact_.onActivatePlayer(slot, nowMs());
+        });
+    Interact::Callbacks icb;
+    icb.sendInteract = [this](const InteractMsg& m) { session_.sendInteract(m); };
+    icb.sendParty = [this](const PartyMsg& m) { session_.sendParty(m); };
+    icb.nameOf = [this](uint8_t slot) { return playerNameOf(slot); };
+    icb.puppetRefOf = [this](uint8_t slot) { return puppets_.refIdForSlot(slot); };
+    icb.onRemoteEmote = [this](uint8_t slot) { puppets_.triggerEmote(slot, nowMs()); };
+    icb.mySlot = [this]() { return session_.slot(); };
+    icb.partyOf = [this](uint8_t slot) { return partyOf(slot); };
+    icb.pendingPartyInviteFrom = [this]() { return pendingInviteFrom_; };
+    icb.clearPendingPartyInvite = [this]() { pendingInviteFrom_ = 0; };
+    interact_.init(std::move(icb));
   }
 
   // `frame`: called from the frame hook, at the start of a frame — the game may be touched.
@@ -183,9 +196,11 @@ public:
       }
     }
 
+    const bool inCutscene = inWorld && game::isInCutscene();
     dialogue_.frame();
+    interact_.frame(active, inCutscene, now);
     puppets_.frame(now, active && puppetsEnabled_, p);
-    npcs_.frame(now, active && puppetsEnabled_, session_.isHost(), p, game::activeDialogNpc(),
+    npcs_.frame(now, active && puppetsEnabled_, session_.isHost(), inCutscene, p, game::activeDialogNpc(),
                 [this](const NpcBatch& batch) { session_.sendNpcBatch(batch); });
     const auto tags = active ? puppets_.overlayTags(p) : std::vector<Puppets::TagInfo>{};
 
@@ -248,14 +263,18 @@ public:
       session_.sendParty(PartyMsg{PartyOp::Decline, 0, uiActions.partyDeclineFrom, {}});
     }
     if (active && uiActions.teleportSlot != 0) {
-      uint32_t ws = 0, cell = 0;
-      float pos[3] = {0, 0, 0}, yaw = 0;
-      std::string name;
-      if (puppets_.teleportTarget(uiActions.teleportSlot, ws, cell, pos, yaw, name)) {
-        const bool ok = game::teleportPlayerTo(ws, cell, pos, yaw);
-        LOG_INFO("teleport to slot %u (%s) ws=%08X cell=%08X (%.0f, %.0f, %.0f): %s", uiActions.teleportSlot, name.c_str(), ws, cell,
-                 pos[0], pos[1], pos[2], ok ? "ok" : "failed");
-        notify(ok ? ("Fast traveled to " + name + ".") : ("Could not fast travel to " + name + "."));
+      if (inCutscene) {
+        notify("Cannot fast travel during a cutscene.");
+      } else {
+        uint32_t ws = 0, cell = 0;
+        float pos[3] = {0, 0, 0}, yaw = 0;
+        std::string name;
+        if (puppets_.teleportTarget(uiActions.teleportSlot, ws, cell, pos, yaw, name)) {
+          const bool ok = game::teleportPlayerTo(ws, cell, pos, yaw);
+          LOG_INFO("teleport to slot %u (%s) ws=%08X cell=%08X (%.0f, %.0f, %.0f): %s", uiActions.teleportSlot, name.c_str(), ws, cell,
+                   pos[0], pos[1], pos[2], ok ? "ok" : "failed");
+          notify(ok ? ("Fast traveled to " + name + ".") : ("Could not fast travel to " + name + "."));
+        }
       }
     }
 
@@ -282,6 +301,7 @@ public:
   // Right before the game writes a save (save hook): puppets must never end up in it.
   void beforeSave() {
     LOG_INFO("saving: removing puppets and releasing synced NPCs first");
+    interact_.reset();
     npcs_.releaseAll();
     puppets_.despawnAll("saving");
   }
@@ -296,6 +316,7 @@ public:
         worldLoaded_ = true;
         lookSent_ = false;
         NativeUI::reset();
+        interact_.reset();
         npcs_.releaseAll();
         puppets_.worldChanged();
         dialogue_.reset();
@@ -306,6 +327,7 @@ public:
         worldLoaded_ = true;
         lookSent_ = false;
         NativeUI::reset();
+        interact_.reset();
         npcs_.releaseAll();
         puppets_.worldChanged();
         dialogue_.reset();
@@ -314,6 +336,7 @@ public:
         worldLoaded_ = false;
         lookSent_ = false;
         NativeUI::reset();
+        interact_.reset();
         npcs_.releaseAll();
         puppets_.worldChanged();
         dialogue_.reset();
@@ -372,6 +395,7 @@ public:
     remote_.erase(p.slot);
     parties_.erase(p.slot);
     if (pendingInviteFrom_ == p.slot) pendingInviteFrom_ = 0;
+    interact_.onPlayerLeft(p.slot);
     dialogue_.onPlayerLeft(p.slot);
     puppets_.onPlayerLeft(p.slot);
     event("left", p.slot, p.name);
@@ -384,6 +408,7 @@ public:
       lookSent_ = false;  // send our appearance immediately upon going Live
       if (!session_.isHost()) event("synced", session_.slot(), cfg_.playerName);
     } else {
+      interact_.reset();
       npcs_.releaseAll();
       puppets_.despawnAll("session not live");
       dialogue_.reset();
@@ -440,6 +465,8 @@ public:
         break;
     }
   }
+
+  void onInteract(const InteractMsg& m) override { interact_.onMessage(m, nowMs()); }
 
   void onEvent(const EventCommit& e) override {
     if (!questSyncEnabled_) return;
@@ -531,6 +558,7 @@ private:
   NpcSync npcs_;
   Quests quests_;
   Dialogue dialogue_;
+  Interact interact_;
   bool puppetsEnabled_ = false;
   bool lookSent_ = false;
   PlayerLook sentLook_;

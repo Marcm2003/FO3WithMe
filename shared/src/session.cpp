@@ -201,6 +201,12 @@ void ClientSession::onMessage(const std::vector<uint8_t>& data) {
       hooks_.onParty(m);
       break;
     }
+    case Msg::Interact: {
+      InteractMsg m;
+      if (!(ok = decode(data, m))) break;
+      hooks_.onInteract(m);
+      break;
+    }
     default:
       ok = false;
       break;
@@ -281,6 +287,10 @@ void ClientSession::sendNpcBatch(const NpcBatch& batch) {
 
 void ClientSession::sendParty(const PartyMsg& party) {
   if (phase_ == Phase::Live) send(party);
+}
+
+void ClientSession::sendInteract(const InteractMsg& msg) {
+  if (phase_ == Phase::Live) send(msg);
 }
 
 void ClientSession::proposeEvent(EventKind kind, std::vector<uint8_t> payload) {

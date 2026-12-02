@@ -19,7 +19,8 @@ public:
 
   void onBatch(const fo3coop::NpcBatch& batch, uint64_t nowMs);
 
-  void frame(uint64_t nowMs, bool active, bool isHost, const game::PlayerSnapshot& me, uint32_t localDialogNpc, const SendFn& sendFn);
+  void frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, const game::PlayerSnapshot& me, uint32_t localDialogNpc,
+             const SendFn& sendFn);
 
   // Restores AI control on all NPCs currently steered by Host updates (before save / world change).
   void releaseAll();
@@ -29,6 +30,7 @@ private:
     uint32_t cell = 0;
     uint32_t worldspace = 0;
     float targetPos[3] = {0, 0, 0};
+    float targetPitch = 0;
     float targetYaw = 0;
     uint16_t moveFlags = 0;
     uint8_t weaponState = 0;
