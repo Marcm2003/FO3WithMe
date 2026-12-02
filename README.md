@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/media/logo.png" alt="FO3WithMe Atomic Rocket Logo" width="210" />
+<img src="assets/media/logo.png" alt="FO3WithMe Logo" width="220" />
 
-# FO3WithMe
+# FO3WithMe - Fallout 3 Coop
 
 **Online Cooperative Multiplayer Mod for Fallout 3: Game of the Year Edition**
 
@@ -14,42 +14,20 @@
 
 <br />
 
-<img src="assets/media/banner.jpg" alt="FO3WithMe — Capital Wasteland Multiplayer Banner" width="100%" />
-
-<br /><br />
-
 <img src="assets/media/terminal_header.svg" alt="RobCo Industries Termlink Status" width="100%" />
 
 </div>
-
-<br />
 
 <div align="center">
   <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
 </div>
 
-## Vault-Tec Cooperative Survival Guide
+## Overview
 
 > [!NOTE]
 > **Alpha.** Everyone still plays their own save. You see each other in the Capital Wasteland, share party quests, watch each other's conversations and fast travel to each other. The world itself is not shared yet: items, doors, enemies and kills are still separate for each player. A shared host world is the next milestone (see the [Roadmap](docs/ROADMAP.md)).
 
-**FO3WithMe** integrates directly into Fallout 3's native UI engine — from a bespoke **Vault-Tec Cooperative Survival Guide** loading screen slide in the game's 3D projector, to a native **Pip-Boy 3000 `DATA → Online`** section, native compass pills, and an atomic Start Menu badge with quick Discord access.
-
-<div align="center">
-  <img src="assets/media/loading_slide_coop.jpg" alt="Vault-Tec Cooperative Survival Guide — In-Game Loading Screen Slide" width="88%" />
-  <br />
-  <sub><em>Custom Vault-Tec loading slide injected natively into Fallout 3's 3D slide projector alongside rotating co-op tips — zero .esp plugins required.</em></sub>
-</div>
-
-<br />
-
-<div align="center">
-  <img src="assets/media/compass_bar.svg" alt="Live Fallout 3 Co-op Compass Bar" width="92%" />
-  <br />
-  <sub><em>Native <code>compass_npc_icon</code> pills: <b>Green</b> for friendly NPCs, <b>Cyan</b> for Party members, and <b>Amber</b> for other players in your session.</em></sub>
-</div>
-
-<br />
+**FO3WithMe** integrates directly into Fallout 3's native UI engine — from a custom **Vault-Tec Cooperative Survival Guide** loading screen slide in the game's 3D projector, to a native **Pip-Boy 3000 `DATA → Online`** section, native compass pills, and an atomic Start Menu badge with quick Discord access.
 
 <div align="center">
   <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
