@@ -424,14 +424,17 @@ void refreshVisualsState() {
   std::error_code ec;
   const fs::path marker = gameDir / L"reshade-shaders" / L"installed-by-fo3coop.txt";
   const fs::path d3d9 = gameDir / L"d3d9.dll";
+  const fs::path d3d9Off = gameDir / L"d3d9.dll.fo3coop-disabled";
   const fs::path ini = gameDir / L"ReShade.ini";
 
-  g.visualsInstalled = !gameDir.empty() && fs::exists(d3d9, ec) && fs::exists(marker, ec) && fs::exists(ini, ec);
+  const bool hasActive = !gameDir.empty() && fs::exists(d3d9, ec);
+  const bool hasDisabled = !gameDir.empty() && fs::exists(d3d9Off, ec);
+  g.visualsInstalled = !gameDir.empty() && fs::exists(marker, ec) && fs::exists(ini, ec) && (hasActive || hasDisabled);
   g.visualsEnabled = false;
   if (g.visualsInstalled) {
     wchar_t val[32] = {};
     GetPrivateProfileStringW(L"GENERAL", L"NoEffects", L"0", val, 32, ini.c_str());
-    g.visualsEnabled = (std::wstring(val) == L"0");
+    g.visualsEnabled = hasActive && (std::wstring(val) == L"0");
     g.visualsStatus = g.visualsEnabled ? L"Remaster Shaders (SSGI + Reflections): ON" : L"Remaster Shaders (SSGI + Reflections): OFF";
     setText(kBtnVisOn, L"Remaster");
   } else {
@@ -577,10 +580,18 @@ void setVisualsMode(bool enableRemaster) {
     return;
   }
 
+  const fs::path d3d9 = gameDir / L"d3d9.dll";
+  const fs::path d3d9Off = gameDir / L"d3d9.dll.fo3coop-disabled";
+  std::error_code ec;
+
   if (!enableRemaster) {
     if (g.visualsInstalled) {
       const fs::path ini = gameDir / L"ReShade.ini";
       WritePrivateProfileStringW(L"GENERAL", L"NoEffects", L"1", ini.c_str());
+      if (fs::exists(d3d9, ec)) {
+        if (fs::exists(d3d9Off, ec)) fs::remove(d3d9Off, ec);
+        fs::rename(d3d9, d3d9Off, ec);
+      }
     }
     refreshVisualsState();
     saveGraphicsToIni();
@@ -588,6 +599,7 @@ void setVisualsMode(bool enableRemaster) {
   }
 
   if (g.visualsInstalled) {
+    if (!fs::exists(d3d9, ec) && fs::exists(d3d9Off, ec)) fs::rename(d3d9Off, d3d9, ec);
     const fs::path ini = gameDir / L"ReShade.ini";
     WritePrivateProfileStringW(L"GENERAL", L"NoEffects", L"0", ini.c_str());
     refreshVisualsState();
