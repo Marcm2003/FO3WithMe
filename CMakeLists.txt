@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(fo3coop VERSION 0.1.0 LANGUAGES C CXX)
+project(fo3coop VERSION 0.1.4 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
   message(FATAL_ERROR "FO3 Co-op builds for Win32 (x86) only: Fallout3.exe is a 32-bit Windows program. Use `cmake --preset win32`.")
