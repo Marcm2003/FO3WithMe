@@ -19,13 +19,18 @@
 namespace {
 
 // docs/RE-NOTES.md, "Appearance, equipment, animations & teammate" (Native UI).
+constexpr uintptr_t kInterfaceManager = 0x01075B24;        // InterfaceManager**
 constexpr uintptr_t kHudMainMenu = 0x010762B4;             // HUDMainMenu**
 constexpr uintptr_t kMapMenu = 0x01076BB8;                 // MapMenu**
 constexpr uintptr_t kStartMenu = 0x010770AC;               // StartMenu**
 constexpr uintptr_t kTraitCurrentTab = 0x01076BB0;         // uint32_t _CurrentTab trait id
 constexpr uintptr_t kTraitHeading = 0x01076838;            // uint32_t _Heading trait id
+constexpr uintptr_t kIsControllerMode = 0x00477B00;        // cdecl bool ()
+constexpr uintptr_t kIfaceSetActiveTile = 0x00623D70;      // thiscall void (InterfaceManager*, Tile*, u32 trait, bool playSound)
 constexpr uintptr_t kMapBuildTablineCall = 0x006622FC;     // call BuildTabline in MapMenu::Create
 constexpr uintptr_t kBuildTablineExpected = 0x0061D340;    // cdecl void (Tile*, u32 firstId, const char*...)
+constexpr uintptr_t kMapTabMaxCmpSite = 0x0065FF42;        // cmp eax, 0x20 in MapMenu::HandleSpecialInputCode
+constexpr uintptr_t kMapTabWrapMovSite = 0x0065FF54;       // mov eax, 0x20 in MapMenu::HandleSpecialInputCode
 constexpr uintptr_t kMapHandleClickSlot = 0x00E06F50;      // MapMenu::vtbl[3]
 constexpr uintptr_t kMapHandleClickExpected = 0x00667730;  // thiscall void (MapMenu*, u32 buttonId, Tile*)
 constexpr uintptr_t kStartHandleClickSlot = 0x00E081D0;    // StartMenu::vtbl[3]
@@ -41,6 +46,7 @@ constexpr uintptr_t kFindTileChild = 0x00BEB8C0;           // cdecl Tile* (Tile*
 constexpr uintptr_t kTraitNameToID = 0x00BECD70;           // cdecl uint32_t (const char* name, int unk)
 
 constexpr uintptr_t kMenuTileMenu = 0x04;
+constexpr uintptr_t kIfaceActiveTile = 0xBC;
 constexpr uintptr_t kMapTileTabline = 0x6C;
 constexpr uintptr_t kMapCurrentTabBtn = 0x70;
 constexpr uintptr_t kHudTileHitPoints = 0x118;
@@ -53,9 +59,12 @@ constexpr uint32_t kTileDepth = 0x0FAD;
 constexpr uint32_t kTileRed = 0x0FB2;
 constexpr uint32_t kTileGreen = 0x0FB3;
 constexpr uint32_t kTileBlue = 0x0FB4;
+constexpr uint32_t kTileMouseOver = 0x0FC3;
 constexpr uint32_t kTileString = 0x0FC4;
 constexpr uint32_t kTileSystemColor = 0x0FF4;
 
+constexpr uint32_t kVanillaFirstTabBtnId = 28;
+constexpr uint32_t kVanillaLastTabBtnId = 32;
 constexpr uint32_t kOnlineTabButtonId = 33;  // 28..32 are Local/World/Quests/Notes/Radio; 33 = Online (tab 5)
 constexpr uint32_t kOnlineRowBaseId = 500;   // 500..506 = selectable players
 constexpr uint32_t kBtnTravelId = 510;
@@ -81,6 +90,8 @@ using BuildTablineFn = void(__cdecl*)(void* tabline, uint32_t firstId, ...);
 using MapHandleClickFn = void(__thiscall*)(void* mapMenu, uint32_t buttonId, void* clickedTile);
 using BSStringFormatFn = void(__cdecl*)(void* dst, const char* fmt, ...);
 using GetTileMenuFn = void*(__cdecl*)(uint32_t menuType);
+using IsControllerModeFn = bool(__cdecl*)();
+using IfaceSetActiveTileFn = void(__thiscall*)(void* ifaceMgr, void* tile, uint32_t traitId, bool playSound);
 using TileSetFloatFn = void(__thiscall*)(void* tile, uint32_t traitId, float val, bool propagate);
 using TileSetStringFn = void(__thiscall*)(void* tile, uint32_t traitId, const char* str, bool propagate);
 using TileReadXMLFn = void*(__thiscall*)(void* parent, const char* xmlPath);
@@ -131,6 +142,8 @@ void* gTilePartyStatus = nullptr;
 void* gTileEmpty = nullptr;
 void* gTileInviteBar = nullptr;
 void* gTileInviteText = nullptr;
+void* gTileBtnAccept = nullptr;
+void* gTileBtnDecline = nullptr;
 void* gTileRows[kMaxRows] = {};
 void* gTileBtnTravel = nullptr;
 void* gTileBtnInvite = nullptr;
@@ -313,6 +326,8 @@ void injectOnlinePanelGuarded() {
     gTileEmpty = onlineRect ? findChild(onlineRect, "FO3Coop_OnlineEmpty") : nullptr;
     gTileInviteBar = onlineRect ? findChild(onlineRect, "FO3Coop_InviteBar") : nullptr;
     gTileInviteText = gTileInviteBar ? findChild(gTileInviteBar, "FO3Coop_InviteText") : nullptr;
+    gTileBtnAccept = gTileInviteBar ? findChild(gTileInviteBar, "FO3Coop_BtnAccept") : nullptr;
+    gTileBtnDecline = gTileInviteBar ? findChild(gTileInviteBar, "FO3Coop_BtnDecline") : nullptr;
     for (size_t i = 0; i < kMaxRows; ++i) {
       char nm[32];
       std::snprintf(nm, sizeof nm, "FO3Coop_OnlineRow_%zu", i);
@@ -338,6 +353,19 @@ void __cdecl onMapBuildTabline(void* tabline, uint32_t firstId, const char* s0, 
   LOG_INFO("native-ui: added Pip-Boy DATA -> Online tab (panel=%s)", gTileRows[0] ? "ok" : "missing");
 }
 
+void* pickDefaultOnlineTile(bool hasInvite, size_t rowCount) {
+  if (hasInvite && gTileBtnAccept) return gTileBtnAccept;
+  if (rowCount > 0 && gTileRows[0]) return gTileRows[0];
+  return gTileBtnParty;
+}
+
+void setControllerFocus(void* tile, bool playSound) {
+  if (!reinterpret_cast<IsControllerModeFn>(kIsControllerMode)()) return;
+  void* ifaceMgr = *reinterpret_cast<void* const*>(kInterfaceManager);
+  if (!ifaceMgr) return;
+  reinterpret_cast<IfaceSetActiveTileFn>(kIfaceSetActiveTile)(ifaceMgr, tile, kTileMouseOver, playSound);
+}
+
 void activateOnlineTabGuarded(void* mapMenu) {
   __try {
     const auto setF = reinterpret_cast<TileSetFloatFn>(kTileSetFloat);
@@ -352,6 +380,19 @@ void activateOnlineTabGuarded(void* mapMenu) {
     if (void* tileMenu = *reinterpret_cast<void* const*>(m + kMenuTileMenu)) {
       if (void* dataRect = findChild(tileMenu, "MM_DataRect")) setF(dataRect, kTileVisible, 0.0f, true);
     }
+    if (void* def = pickDefaultOnlineTile(gPendingInviteFrom != 0, gRowSlots[0] != 0 ? 1u : 0u)) {
+      setControllerFocus(def, false);
+    }
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
+void clearOnlineFocusIfLeavingGuarded(void* mapMenu) {
+  __try {
+    const auto m = reinterpret_cast<uintptr_t>(mapMenu);
+    if (*reinterpret_cast<const uint32_t*>(m + kMapCurrentTabBtn) == kOnlineTabButtonId) {
+      setControllerFocus(nullptr, false);
+    }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
 }
@@ -360,6 +401,9 @@ void __fastcall onMapHandleClick(void* mapMenu, void* /*edx*/, uint32_t buttonId
   if (buttonId == kOnlineTabButtonId) {
     activateOnlineTabGuarded(mapMenu);
     return;
+  }
+  if (buttonId >= kVanillaFirstTabBtnId && buttonId <= kVanillaLastTabBtnId) {
+    clearOnlineFocusIfLeavingGuarded(mapMenu);
   }
   if (buttonId >= kOnlineRowBaseId && buttonId < kOnlineRowBaseId + kMaxRows) {
     const uint32_t idx = buttonId - kOnlineRowBaseId;
@@ -536,6 +580,28 @@ void updateOnlineUiGuarded(const OnlineUiSnapshot& s) {
     setTileTextCached(gTileBtnQuestSync, gCacheBtnQuest, sizeof gCacheBtnQuest, s.btnQuest);
     setTileTextCached(gTileBtnNametags, gCacheBtnTags, sizeof gCacheBtnTags, s.btnTags);
     setTileTextCached(gTileBtnDialogue, gCacheBtnDlg, sizeof gCacheBtnDlg, s.btnDlg);
+
+    // Keep controller focus on a visible, enabled tile while the Online tab is open.
+    const uint32_t curTab = *reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(mapMenu) + kMapCurrentTabBtn);
+    if (curTab == kOnlineTabButtonId && reinterpret_cast<IsControllerModeFn>(kIsControllerMode)()) {
+      void* ifaceMgr = *reinterpret_cast<void* const*>(kInterfaceManager);
+      void* activeTile = ifaceMgr ? *reinterpret_cast<void* const*>(reinterpret_cast<uintptr_t>(ifaceMgr) + kIfaceActiveTile) : nullptr;
+      bool needRefocus = (activeTile == nullptr);
+      if (!needRefocus && !s.hasInvite && (activeTile == gTileBtnAccept || activeTile == gTileBtnDecline)) needRefocus = true;
+      if (!needRefocus && !s.canTravel && activeTile == gTileBtnTravel) needRefocus = true;
+      if (!needRefocus && !s.canInviteOrKick && activeTile == gTileBtnInvite) needRefocus = true;
+      if (!needRefocus) {
+        for (size_t i = s.rowCount; i < kMaxRows; ++i) {
+          if (activeTile == gTileRows[i]) {
+            needRefocus = true;
+            break;
+          }
+        }
+      }
+      if (needRefocus) {
+        if (void* def = pickDefaultOnlineTile(s.hasInvite, s.rowCount)) setControllerFocus(def, false);
+      }
+    }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
 }
@@ -555,6 +621,15 @@ bool NativeUI::install() {
     gMapHandleClickNext = reinterpret_cast<MapHandleClickFn>(
         patch::hookVtable(kMapHandleClickSlot, reinterpret_cast<void*>(&onMapHandleClick), kMapHandleClickExpected, "map-click"));
     ok = ok && (gMapHandleClickNext != nullptr);
+  }
+  {
+    // Allow gamepad / keyboard tab cycling in MapMenu::HandleSpecialInputCode to reach tab 5 (id 33 = Online).
+    static constexpr uint8_t kCmpOld[3] = {0x83, 0xF8, 0x20};
+    static constexpr uint8_t kCmpNew[3] = {0x83, 0xF8, 0x21};
+    static constexpr uint8_t kMovOld[5] = {0xB8, 0x20, 0x00, 0x00, 0x00};
+    static constexpr uint8_t kMovNew[5] = {0xB8, 0x21, 0x00, 0x00, 0x00};
+    patch::patchBytes(kMapTabMaxCmpSite, kCmpOld, kCmpNew, sizeof kCmpOld, "map-tab-max");
+    patch::patchBytes(kMapTabWrapMovSite, kMovOld, kMovNew, sizeof kMovOld, "map-tab-wrap");
   }
   if (!gStartHandleClickNext) {
     gStartHandleClickNext = reinterpret_cast<MapHandleClickFn>(
@@ -576,6 +651,8 @@ void NativeUI::reset() {
   gTileEmpty = nullptr;
   gTileInviteBar = nullptr;
   gTileInviteText = nullptr;
+  gTileBtnAccept = nullptr;
+  gTileBtnDecline = nullptr;
   for (auto& t : gTileRows) t = nullptr;
   gTileBtnTravel = gTileBtnInvite = gTileBtnParty = nullptr;
   gTileBtnQuestSync = gTileBtnNametags = gTileBtnDialogue = nullptr;

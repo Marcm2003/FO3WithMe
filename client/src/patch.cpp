@@ -63,4 +63,24 @@ void* hookVtable(uintptr_t slot, void* hook, uintptr_t expected, const char* wha
   return reinterpret_cast<void*>(previous);
 }
 
+bool patchBytes(uintptr_t site, const uint8_t* expected, const uint8_t* replacement, size_t len, const char* what) {
+  auto* code = reinterpret_cast<uint8_t*>(site);
+  if (std::memcmp(code, replacement, len) == 0) return true;
+  if (std::memcmp(code, expected, len) != 0) {
+    LOG_ERROR("patch %s: unexpected bytes at %08X (first byte %02X, expected %02X); not applied", what,
+              static_cast<unsigned>(site), code[0], expected[0]);
+    return false;
+  }
+  DWORD old = 0;
+  if (!VirtualProtect(code, len, PAGE_EXECUTE_READWRITE, &old)) {
+    LOG_ERROR("patch %s: VirtualProtect failed (%lu)", what, GetLastError());
+    return false;
+  }
+  std::memcpy(code, replacement, len);
+  VirtualProtect(code, len, old, &old);
+  FlushInstructionCache(GetCurrentProcess(), code, len);
+  LOG_INFO("patch %s applied at %08X (%zu bytes)", what, static_cast<unsigned>(site), len);
+  return true;
+}
+
 }  // namespace patch

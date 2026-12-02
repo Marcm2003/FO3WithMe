@@ -66,6 +66,10 @@
 			<_fixedwidth> 215 </_fixedwidth>
 			<_horbuf> 16 </_horbuf>
 			<_verbuf> 10 </_verbuf>
+			<visible> <copy src="parent()" trait="visible"/> </visible>
+			<xdefault> 15 </xdefault>
+			<xup> <ref src="FO3Coop_BtnDialogue" trait="mouseover"/> </xup>
+			<xdown> <ref src="FO3Coop_BtnDecline" trait="mouseover"/> </xdown>
 			<clicksound> UIMenuOK </clicksound>
 			<string> Accept Invite </string>
 		</hotrect>
@@ -78,6 +82,10 @@
 			<_fixedwidth> 215 </_fixedwidth>
 			<_horbuf> 16 </_horbuf>
 			<_verbuf> 10 </_verbuf>
+			<visible> <copy src="parent()" trait="visible"/> </visible>
+			<xdefault> 14 </xdefault>
+			<xup> <ref src="FO3Coop_BtnAccept" trait="mouseover"/> </xup>
+			<xdown> <ref src="FO3Coop_OnlineRow_0" trait="mouseover"/> </xdown>
 			<clicksound> UIMenuCancel </clicksound>
 			<string> Decline </string>
 		</hotrect>
@@ -100,6 +108,9 @@
 		<_fixedwidth> 480 </_fixedwidth>
 		<_horbuf> 18 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 13 </xdefault>
+		<xup> <ref src="FO3Coop_BtnDecline" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_OnlineRow_1" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuPrevNext </clicksound>
 		<visible> &false; </visible>
 		<string> </string>
@@ -113,6 +124,9 @@
 		<_fixedwidth> 480 </_fixedwidth>
 		<_horbuf> 18 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 12 </xdefault>
+		<xup> <ref src="FO3Coop_OnlineRow_0" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_OnlineRow_2" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuPrevNext </clicksound>
 		<visible> &false; </visible>
 		<string> </string>
@@ -126,6 +140,9 @@
 		<_fixedwidth> 480 </_fixedwidth>
 		<_horbuf> 18 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 11 </xdefault>
+		<xup> <ref src="FO3Coop_OnlineRow_1" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_OnlineRow_3" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuPrevNext </clicksound>
 		<visible> &false; </visible>
 		<string> </string>
@@ -139,6 +156,9 @@
 		<_fixedwidth> 480 </_fixedwidth>
 		<_horbuf> 18 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 10 </xdefault>
+		<xup> <ref src="FO3Coop_OnlineRow_2" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_OnlineRow_4" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuPrevNext </clicksound>
 		<visible> &false; </visible>
 		<string> </string>
@@ -152,6 +172,9 @@
 		<_fixedwidth> 480 </_fixedwidth>
 		<_horbuf> 18 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 9 </xdefault>
+		<xup> <ref src="FO3Coop_OnlineRow_3" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_OnlineRow_5" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuPrevNext </clicksound>
 		<visible> &false; </visible>
 		<string> </string>
@@ -165,6 +188,9 @@
 		<_fixedwidth> 480 </_fixedwidth>
 		<_horbuf> 18 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 8 </xdefault>
+		<xup> <ref src="FO3Coop_OnlineRow_4" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_OnlineRow_6" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuPrevNext </clicksound>
 		<visible> &false; </visible>
 		<string> </string>
@@ -178,6 +204,9 @@
 		<_fixedwidth> 480 </_fixedwidth>
 		<_horbuf> 18 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 7 </xdefault>
+		<xup> <ref src="FO3Coop_OnlineRow_5" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_BtnTravel" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuPrevNext </clicksound>
 		<visible> &false; </visible>
 		<string> </string>
@@ -192,6 +221,9 @@
 		<_fixedwidth> 305 </_fixedwidth>
 		<_horbuf> 16 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 6 </xdefault>
+		<xup> <ref src="FO3Coop_OnlineRow_6" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_BtnInvite" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuOK </clicksound>
 		<string> Fast Travel to Player </string>
 	</hotrect>
@@ -204,6 +236,9 @@
 		<_fixedwidth> 305 </_fixedwidth>
 		<_horbuf> 16 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 5 </xdefault>
+		<xup> <ref src="FO3Coop_BtnTravel" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_BtnParty" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuOK </clicksound>
 		<string> Invite to Party </string>
 	</hotrect>
@@ -216,6 +251,9 @@
 		<_fixedwidth> 305 </_fixedwidth>
 		<_horbuf> 16 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 4 </xdefault>
+		<xup> <ref src="FO3Coop_BtnInvite" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_BtnQuestSync" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuOK </clicksound>
 		<string> Create Party </string>
 	</hotrect>
@@ -235,6 +273,9 @@
 		<_fixedwidth> 305 </_fixedwidth>
 		<_horbuf> 16 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 3 </xdefault>
+		<xup> <ref src="FO3Coop_BtnParty" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_BtnNametags" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuOK </clicksound>
 		<string> Quest Sync: Party </string>
 	</hotrect>
@@ -247,6 +288,9 @@
 		<_fixedwidth> 305 </_fixedwidth>
 		<_horbuf> 16 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 2 </xdefault>
+		<xup> <ref src="FO3Coop_BtnQuestSync" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_BtnDialogue" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuOK </clicksound>
 		<string> Nametags: On </string>
 	</hotrect>
@@ -259,6 +303,9 @@
 		<_fixedwidth> 305 </_fixedwidth>
 		<_horbuf> 16 </_horbuf>
 		<_verbuf> 12 </_verbuf>
+		<xdefault> 1 </xdefault>
+		<xup> <ref src="FO3Coop_BtnNametags" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_BtnAccept" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuOK </clicksound>
 		<string> Dialogue Box: On </string>
 	</hotrect>
