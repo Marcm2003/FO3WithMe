@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  linux-server:
+    name: Linux (Dedicated Server, Bot & Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Linux shell scripts
+        run: |
+          bash -n scripts/setup-linux.sh
+          bash -n scripts/play-linux.sh
+
+      - name: Configure (linux-release)
+        run: cmake --preset linux-release
+
+      - name: Build (linux-release)
+        run: cmake --build --preset linux-release --parallel
+
+      - name: Test (linux-release)
+        run: ctest --preset linux-release --output-on-failure

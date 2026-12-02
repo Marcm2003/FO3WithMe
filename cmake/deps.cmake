@@ -15,6 +15,11 @@ FetchContent_Declare(doctest
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(enet doctest)
 
+set(ENET_PLATFORM_SRC ${enet_SOURCE_DIR}/unix.c)
+if(WIN32)
+  set(ENET_PLATFORM_SRC ${enet_SOURCE_DIR}/win32.c)
+endif()
+
 add_library(enet STATIC
   ${enet_SOURCE_DIR}/callbacks.c
   ${enet_SOURCE_DIR}/compress.c
@@ -23,11 +28,29 @@ add_library(enet STATIC
   ${enet_SOURCE_DIR}/packet.c
   ${enet_SOURCE_DIR}/peer.c
   ${enet_SOURCE_DIR}/protocol.c
-  ${enet_SOURCE_DIR}/win32.c)
+  ${ENET_PLATFORM_SRC})
 target_include_directories(enet SYSTEM PUBLIC ${enet_SOURCE_DIR}/include)
-target_compile_definitions(enet PRIVATE _WINSOCK_DEPRECATED_NO_WARNINGS)
-target_compile_options(enet PRIVATE /W0)
-target_link_libraries(enet PUBLIC ws2_32 winmm)
+if(WIN32)
+  target_compile_definitions(enet PRIVATE _WINSOCK_DEPRECATED_NO_WARNINGS)
+  target_link_libraries(enet PUBLIC ws2_32 winmm)
+else()
+  target_compile_definitions(enet PRIVATE
+    HAS_FCNTL=1
+    HAS_POLL=1
+    HAS_GETADDRINFO=1
+    HAS_GETNAMEINFO=1
+    HAS_GETHOSTBYNAME_R=1
+    HAS_GETHOSTBYADDR_R=1
+    HAS_INET_PTON=1
+    HAS_INET_NTOP=1
+    HAS_MSGHDR_FLAGS=1
+    HAS_SOCKLEN_T=1)
+endif()
+if(MSVC)
+  target_compile_options(enet PRIVATE /W0)
+else()
+  target_compile_options(enet PRIVATE -w)
+endif()
 
 add_library(doctest INTERFACE)
 target_include_directories(doctest SYSTEM INTERFACE ${doctest_SOURCE_DIR})

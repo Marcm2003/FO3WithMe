@@ -7,14 +7,34 @@
       "generator": "Visual Studio 18 2026",
       "architecture": "Win32",
       "binaryDir": "${sourceDir}/build/win32"
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux — Release (Dedicated Server, Bot & Tests)",
+      "binaryDir": "${sourceDir}/build/linux-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "linux-debug",
+      "displayName": "Linux — Debug (Dedicated Server, Bot & Tests)",
+      "binaryDir": "${sourceDir}/build/linux-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
     }
   ],
   "buildPresets": [
     { "name": "win32-debug", "configurePreset": "win32", "configuration": "Debug" },
-    { "name": "win32-release", "configurePreset": "win32", "configuration": "Release" }
+    { "name": "win32-release", "configurePreset": "win32", "configuration": "Release" },
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "linux-debug", "configurePreset": "linux-debug" }
   ],
   "testPresets": [
     { "name": "win32-debug", "configurePreset": "win32", "configuration": "Debug", "output": { "outputOnFailure": true } },
-    { "name": "win32-release", "configurePreset": "win32", "configuration": "Release", "output": { "outputOnFailure": true } }
+    { "name": "win32-release", "configurePreset": "win32", "configuration": "Release", "output": { "outputOnFailure": true } },
+    { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } },
+    { "name": "linux-debug", "configurePreset": "linux-debug", "output": { "outputOnFailure": true } }
   ]
 }

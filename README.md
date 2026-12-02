@@ -7,6 +7,7 @@
 **Online Cooperative Multiplayer Mod for Fallout 3: Game of the Year Edition**
 
 [![Download](https://img.shields.io/badge/DOWNLOAD-v0.1.4%20WIN32-24ff88?style=for-the-badge&labelColor=07140c)](https://github.com/Marcm2003/FO3WithMe/releases/latest)
+[![Platform](https://img.shields.io/badge/WINDOWS%20%7C%20LINUX%20%7C%20STEAM%20DECK-PROTON-24ff88?style=for-the-badge&labelColor=07140c)](docs/LINUX.md)
 [![Fallout 3](https://img.shields.io/badge/FALLOUT%203%20GOTY-1.7.0.3-24ff88?style=for-the-badge&labelColor=07140c)](docs/SETUP.md)
 [![FOSE](https://img.shields.io/badge/FOSE-1.3%20beta%202-24ff88?style=for-the-badge&labelColor=07140c)](https://fose.silverlock.org/)
 [![Players](https://img.shields.io/badge/CO--OP-2%E2%80%938%20PLAYERS-41dcff?style=for-the-badge&labelColor=07140c)](#features)
@@ -54,7 +55,7 @@
 
 ## Requirements
 
-- **OS:** Windows 10 / 11
+- **OS:** Windows 10 / 11, or **Linux / Steam Deck** via Steam Proton ([Linux & Steam Deck Guide](docs/LINUX.md))
 - **Game:** **Fallout 3: Game of the Year Edition (Steam)** with all 5 DLCs active (`Anchorage`, `ThePitt`, `BrokenSteel`, `PointLookout`, `Zeta`)
 - **Executable:** **1.7.0.3** (downgraded from Steam's 1.7.0.4 via Fallout Anniversary Patcher)
 - **Script Extender:** **FOSE 1.3 beta 2** (`fose_1_7.dll`)
@@ -71,6 +72,16 @@
 2. Start Fallout 3 once from Steam (verify all 5 DLCs are checked in *Data Files*), then double-click **`FO3WithMe-Launcher.exe`**.
 3. Pick your Fallout 3 folder (auto-detected for Steam) and click **`Auto Setup / Fix`** once — it downgrades `Fallout3.exe` `1.7.0.4 → 1.7.0.3` (backing up the original), installs FOSE 1.3 beta 2, installs the plugin & native UI menus/textures, and fixes the DLC load order.
 4. Enter your player name, choose **Host Session** (copy your IP to share with friends over LAN, port-forwarded UDP `7850`, or Tailscale/WireGuard) or **Join Session**, and click **`LAUNCH FALLOUT 3`**.
+
+### Linux & Steam Deck (Steam Proton)
+
+1. Extract **`FO3WithMe-0.1.4-win32.zip`** anywhere and launch Fallout 3 once from Steam so Proton creates its prefix.
+2. Run the automated Linux installer (handles 1.7.0.3 downgrade, FOSE 1.3 beta 2, plugin, UI, DLC order, and optional `--remaster` ReShade):
+   ```bash
+   chmod +x scripts/setup-linux.sh scripts/play-linux.sh
+   ./scripts/setup-linux.sh
+   ```
+3. Launch with `./scripts/play-linux.sh` (or add `WINEDLLOVERRIDES="d3d9=n,b" /path/to/FO3WithMe/scripts/play-linux.sh # %command%` to Fallout 3's Steam Launch Options for Steam Deck Gaming Mode). Windows ↔ Linux/Steam Deck cross-play works seamlessly — see [docs/LINUX.md](docs/LINUX.md) for full details.
 
 <details>
 <summary><b>CLI & PowerShell Usage (Advanced)</b></summary>
@@ -197,6 +208,18 @@ Install your fresh build into Fallout 3:
 ```powershell
 .\build\win32\bin\Debug\fo3coop.exe doctor --fix
 ```
+
+### Linux Native Build (Dedicated Server, Bot & Tests)
+
+Requires GCC 11+ or Clang 15+ and CMake 3.24+:
+
+```bash
+cmake --preset linux-release
+cmake --build --preset linux-release --parallel
+ctest --preset linux-release --output-on-failure
+```
+
+Outputs `fo3coop-server`, `fo3coop-bot`, and `fo3coop_tests` in `build/linux-release/bin/`. See [docs/LINUX.md](docs/LINUX.md) for Proton client setup and dedicated server usage.
 
 <div align="center">
   <img src="assets/media/divider_pulse.svg" alt="" width="100%" />

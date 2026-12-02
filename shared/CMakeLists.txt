@@ -8,4 +8,9 @@ add_library(fo3coop_shared STATIC
   src/protocol.cpp
   src/session.cpp)
 target_include_directories(fo3coop_shared PUBLIC include)
-target_link_libraries(fo3coop_shared PUBLIC enet PRIVATE bcrypt shell32 ole32 advapi32)
+if(WIN32)
+  target_link_libraries(fo3coop_shared PUBLIC enet PRIVATE bcrypt shell32 ole32 advapi32)
+else()
+  find_package(Threads REQUIRED)
+  target_link_libraries(fo3coop_shared PUBLIC enet PRIVATE Threads::Threads)
+endif()
