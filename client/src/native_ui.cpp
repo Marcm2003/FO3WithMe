@@ -14,6 +14,7 @@
 #include "fo3coop/game_files.h"
 #include "fo3coop/log.h"
 #include "fo3coop/version.h"
+#include "game.h"
 #include "patch.h"
 
 namespace {
@@ -114,6 +115,7 @@ constexpr const char* kDefaultDiscordUrl = "https://discord.gg/5G4QwWjXgS";
 // The menus are assets/menus/FO3Coop, copied into Data by `fo3coop doctor --fix`; the plugin
 // only reads them (the launcher refuses to start a session while they are missing).
 constexpr const char* kStartBadgeXmlRelPath = "Data\\Menus\\FO3Coop\\start_menu_badge.xml";
+constexpr const char* kHudDialogueXmlRelPath = "Data\\Menus\\FO3Coop\\hud_dialogue.xml";
 
 // Custom FO3 Co-op loading screen slide state.
 constexpr uint32_t kMenuLoading = 0x03EF;
@@ -136,6 +138,10 @@ size_t gAppliedTipIndex = static_cast<size_t>(-1);
 void* gLastHud = nullptr;
 void* gCompassTiles[kMaxCompass] = {};
 bool gCompassIsParty[kMaxCompass] = {};
+void* gTileDlgPanel = nullptr;
+void* gTileDlgHeader = nullptr;
+void* gTileDlgBody = nullptr;
+bool gDlgXmlTriedForHud = false;
 
 void* gLastMap = nullptr;
 void* gTilePartyStatus = nullptr;
@@ -169,6 +175,8 @@ char gCacheBtnParty[64] = {};
 char gCacheBtnQuest[64] = {};
 char gCacheBtnTags[64] = {};
 char gCacheBtnDlg[64] = {};
+char gCacheDlgHeader[128] = {};
+char gCacheDlgBody[1024] = {};
 
 NativeUI::Actions gPendingActions;
 
@@ -184,6 +192,8 @@ void clearStringCaches() {
   gCacheBtnQuest[0] = '\0';
   gCacheBtnTags[0] = '\0';
   gCacheBtnDlg[0] = '\0';
+  gCacheDlgHeader[0] = '\0';
+  gCacheDlgBody[0] = '\0';
 }
 
 void setTileTextCached(void* tile, char* cache, size_t cacheCap, const char* text) {
@@ -201,7 +211,7 @@ void checkNativeAssets() {
   const auto data = *gameDir / "Data";
   std::error_code ec;
   for (const char* rel : {"Menus\\FO3Coop\\pipboy_online.xml", "Menus\\FO3Coop\\start_menu_badge.xml",
-                          "Textures\\Interface\\Main\\fo3coop_logo.dds"}) {
+                          "Menus\\FO3Coop\\hud_dialogue.xml", "Textures\\Interface\\Main\\fo3coop_logo.dds"}) {
     if (!std::filesystem::exists(data / rel, ec)) LOG_WARN("native-ui: Data\\%s is missing (run fo3coop doctor --fix)", rel);
   }
   gHasCoopSlide = std::filesystem::exists(data / "Textures" / "Interface" / "Loading" / "fo3coop_slide.dds", ec);
@@ -457,27 +467,66 @@ struct CompassItem {
   bool sameParty = true;
 };
 
-void updateCompassGuarded(bool active, const CompassItem* items, size_t count) {
+struct HudDialogueSnapshot {
+  bool visible = false;
+  char header[128] = {};
+  char body[1024] = {};
+};
+
+void updateCompassAndDialogueGuarded(bool active, const CompassItem* items, size_t count, const HudDialogueSnapshot& dlg) {
   __try {
     void* hud = *reinterpret_cast<void* const*>(kHudMainMenu);
     if (!hud) {
       gLastHud = nullptr;
       for (auto& t : gCompassTiles) t = nullptr;
+      gTileDlgPanel = gTileDlgHeader = gTileDlgBody = nullptr;
+      gDlgXmlTriedForHud = false;
       return;
     }
     if (hud != gLastHud) {
       gLastHud = hud;
       for (auto& t : gCompassTiles) t = nullptr;
+      gTileDlgPanel = gTileDlgHeader = gTileDlgBody = nullptr;
+      gDlgXmlTriedForHud = false;
+      gCacheDlgHeader[0] = '\0';
+      gCacheDlgBody[0] = '\0';
     }
 
     const auto h = reinterpret_cast<uintptr_t>(hud);
+    const auto findChild = reinterpret_cast<FindTileChildFn>(kFindTileChild);
+    const auto setF = reinterpret_cast<TileSetFloatFn>(kTileSetFloat);
+
+    // Native HUDMainMenu spectated dialogue panel (immune to D3D9/ReShade/HDR states).
+    if (!gTileDlgPanel && !gDlgXmlTriedForHud) {
+      gDlgXmlTriedForHud = true;
+      if (void* tileMenu = *reinterpret_cast<void* const*>(h + kMenuTileMenu)) {
+        gTileDlgPanel = findChild(tileMenu, "FO3Coop_DialoguePanel");
+        if (!gTileDlgPanel) {
+          gTileDlgPanel = reinterpret_cast<TileReadXMLFn>(kTileReadXML)(tileMenu, kHudDialogueXmlRelPath);
+        }
+        if (gTileDlgPanel) {
+          gTileDlgHeader = findChild(gTileDlgPanel, "FO3Coop_DlgHeader");
+          gTileDlgBody = findChild(gTileDlgPanel, "FO3Coop_DlgBody");
+          LOG_INFO("native-ui: attached HUDMainMenu dialogue panel (header=%s body=%s)", gTileDlgHeader ? "ok" : "no",
+                   gTileDlgBody ? "ok" : "no");
+        } else {
+          LOG_WARN("native-ui: could not load %s into HUDMainMenu", kHudDialogueXmlRelPath);
+        }
+      }
+    }
+    if (gTileDlgPanel) {
+      setF(gTileDlgPanel, kTileVisible, dlg.visible ? 1.0f : 0.0f, true);
+      if (dlg.visible) {
+        setTileTextCached(gTileDlgHeader, gCacheDlgHeader, sizeof gCacheDlgHeader, dlg.header);
+        setTileTextCached(gTileDlgBody, gCacheDlgBody, sizeof gCacheDlgBody, dlg.body);
+      }
+    }
+
     void* hitPoints = *reinterpret_cast<void* const*>(h + kHudTileHitPoints);
     if (!hitPoints) return;
-    const auto findChild = reinterpret_cast<FindTileChildFn>(kFindTileChild);
     void* compassWin = findChild(hitPoints, "compass_window");
     if (!compassWin) return;
 
-    const auto setF = reinterpret_cast<TileSetFloatFn>(kTileSetFloat);
     const auto addTmpl = reinterpret_cast<AddTileFromTemplateFn>(kAddTileFromTemplate);
     const int compHalfW = *reinterpret_cast<const int*>(h + kHudCompHalfW);
     const int compHalfDeg = *reinterpret_cast<const int*>(h + kHudCompHalfDeg);
@@ -646,6 +695,8 @@ void NativeUI::reset() {
   gLastHud = nullptr;
   gLastStartMenu = nullptr;
   for (auto& t : gCompassTiles) t = nullptr;
+  gTileDlgPanel = gTileDlgHeader = gTileDlgBody = nullptr;
+  gDlgXmlTriedForHud = false;
   gLastMap = nullptr;
   gTilePartyStatus = nullptr;
   gTileEmpty = nullptr;
@@ -662,7 +713,10 @@ void NativeUI::reset() {
   clearStringCaches();
 }
 
-void NativeUI::frame(bool active, const std::vector<Puppets::TagInfo>& tags, const PartyView& party, const Options& opts) {
+bool NativeUI::hasNativeDialogue() { return gTileDlgPanel != nullptr; }
+
+void NativeUI::frame(bool active, const std::vector<Puppets::TagInfo>& tags, const PartyView& party, const Options& opts,
+                     const Overlay::DialogueBanner& dialogue) {
   gMySlot = party.mySlot;
   gMyPartyId = party.myPartyId;
   gPendingInviteFrom = party.pendingInviteFrom;
@@ -751,11 +805,34 @@ void NativeUI::frame(bool active, const std::vector<Puppets::TagInfo>& tags, con
   std::snprintf(ui.btnTags, sizeof ui.btnTags, "Nametags: %s", opts.showNametags ? "On" : "Off");
   std::snprintf(ui.btnDlg, sizeof ui.btnDlg, "Dialogue Box: %s", opts.showDialogueBox ? "On" : "Off");
 
+  HudDialogueSnapshot dlgSnap;
+  dlgSnap.visible = active && opts.showDialogueBox && dialogue.active && !game::isPipBoyOpen() && game::activeDialogNpc() == 0;
+  if (dlgSnap.visible) {
+    const std::string npc = dialogue.npcName.empty() ? "NPC" : dialogue.npcName;
+    std::snprintf(dlgSnap.header, sizeof dlgSnap.header, "%s  -  %s", dialogue.playerName.c_str(), npc.c_str());
+    if (dialogue.lines.empty()) {
+      std::snprintf(dlgSnap.body, sizeof dlgSnap.body, "In conversation...");
+    } else {
+      std::string combined;
+      const size_t start = dialogue.lines.size() > 3 ? dialogue.lines.size() - 3 : 0;
+      for (size_t i = start; i < dialogue.lines.size(); ++i) {
+        const auto& ln = dialogue.lines[i];
+        if (!combined.empty()) combined += "\n";
+        if (ln.isPlayer)
+          combined += "> " + ln.speaker + ": " + ln.text;
+        else
+          combined += ln.speaker + ": " + ln.text;
+      }
+      std::strncpy(dlgSnap.body, combined.c_str(), sizeof(dlgSnap.body) - 1);
+      dlgSnap.body[sizeof(dlgSnap.body) - 1] = '\0';
+    }
+  }
+
   char verStr[32];
   std::snprintf(verStr, sizeof verStr, "v%s", fo3coop::kModVersion);
   updateStartMenuBadgeGuarded(verStr);
   updateLoadingTipGuarded();
-  updateCompassGuarded(active, compItems, nComp);
+  updateCompassAndDialogueGuarded(active, compItems, nComp, dlgSnap);
   updateOnlineUiGuarded(ui);
 }
 

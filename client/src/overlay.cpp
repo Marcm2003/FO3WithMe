@@ -13,6 +13,7 @@
 
 #include "fo3coop/log.h"
 #include "game.h"
+#include "native_ui.h"
 #include "patch.h"
 #include "visuals.h"
 
@@ -78,7 +79,8 @@ std::string toUpperHud(const std::string& s) {
   return out;
 }
 
-// Decodes UTF-8 into Latin-1 bytes (supports Catalan accents à, è, é, í, ò, ó, ú, ç, ·).
+// Decodes UTF-8 into Latin-1 bytes while preserving raw Windows-1252/Latin-1 bytes from
+// non-English Fallout 3 localizations (Spanish, French, German, Catalan, etc.).
 std::string utf8ToLatin1(const std::string& s) {
   std::string out;
   out.reserve(s.size());
@@ -86,16 +88,20 @@ std::string utf8ToLatin1(const std::string& s) {
     const unsigned char c = static_cast<unsigned char>(s[i]);
     if (c < 0x80) {
       out.push_back(static_cast<char>(c));
-    } else if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
+    } else if ((c & 0xE0) == 0xC0 && i + 1 < s.size() && (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80) {
       const unsigned char c2 = static_cast<unsigned char>(s[++i]);
       const uint32_t cp = ((c & 0x1Fu) << 6) | (c2 & 0x3Fu);
       out.push_back(cp < 256 ? static_cast<char>(cp) : '?');
-    } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
+    } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size() && (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80 &&
+               (static_cast<unsigned char>(s[i + 2]) & 0xC0) == 0x80) {
       i += 2;
       out.push_back('-');
-    } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
+    } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size() && (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80 &&
+               (static_cast<unsigned char>(s[i + 2]) & 0xC0) == 0x80 && (static_cast<unsigned char>(s[i + 3]) & 0xC0) == 0x80) {
       i += 3;
       out.push_back('?');
+    } else {
+      out.push_back(static_cast<char>(c));
     }
   }
   return out;
@@ -504,9 +510,15 @@ void renderOverlay(IDirect3DDevice9* dev) {
   dev->SetRenderState(D3DRS_LIGHTING, FALSE);
   dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
   dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+  dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+  dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
   dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
   dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
   dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+  dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+  dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0x0Fu);
+  dev->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+  dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
   dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
   dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
   dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
@@ -568,8 +580,8 @@ void renderOverlay(IDirect3DDevice9* dev) {
 
   // 2. Teammate compass pill is rendered natively via HUDMainMenu's `compass_npc_icon` (NativeUI).
 
-  // 3. Official Fallout 3-style spectated NPC dialogue subtitle box.
-  if (inWorldLive && showDialogueBox && dialogue.active && !pipBoyOpen && !displayMenuOpen) {
+  // 3. Fallback D3D9 dialogue subtitle box (only used if NativeUI hud_dialogue.xml is absent).
+  if (!NativeUI::hasNativeDialogue() && inWorldLive && showDialogueBox && dialogue.active && !pipBoyOpen && !displayMenuOpen) {
     const float panelW = (std::min)(600.0f, W - 96.0f);
     const float maxTextW = panelW - 28.0f;
 

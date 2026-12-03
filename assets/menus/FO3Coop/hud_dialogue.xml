@@ -1,0 +1,76 @@
+<!-- FO3WithMe: Native Fallout 3 HUD spectated teammate dialogue box (injected into HUDMainMenu) -->
+<rect name="FO3Coop_DialoguePanel">
+	<id> &noglow_branch; </id>
+	<systemcolor> &hudmain; </systemcolor>
+	<visible> &false; </visible>
+	<locus> &true; </locus>
+	<depth> 15 </depth>
+	<width> 760 </width>
+	<height> 172 </height>
+	<x>
+		<copy src="screen()" trait="width"/>
+		<sub src="me()" trait="width"/>
+		<div> 2 </div>
+	</x>
+	<y>
+		<copy src="screen()" trait="height"/>
+		<sub src="me()" trait="height"/>
+		<sub> 105 </sub>
+	</y>
+
+	<!-- Authentic Fallout 3 DialogMenu translucent dark backdrop -->
+	<image name="FO3Coop_DlgBg">
+		<filename> Interface\Shared\Background\solid_black.dds </filename>
+		<x> 0 </x>
+		<y> 0 </y>
+		<width> <copy src="parent()" trait="width"/> </width>
+		<height> <copy src="parent()" trait="height"/> </height>
+		<alpha> 185 </alpha>
+		<depth> 1 </depth>
+		<zoom> &scale; </zoom>
+	</image>
+
+	<!-- Top & bottom official Pip-Boy/HUD hairline borders -->
+	<image name="FO3Coop_DlgTopLine">
+		<include src="line.xml"/>
+		<x> 0 </x>
+		<y> 0 </y>
+		<_length> <copy src="parent()" trait="width"/> </_length>
+		<depth> 3 </depth>
+	</image>
+
+	<image name="FO3Coop_DlgBotLine">
+		<include src="line.xml"/>
+		<x> 0 </x>
+		<y> <copy src="parent()" trait="height"/> <sub> 2 </sub> </y>
+		<_length> <copy src="parent()" trait="width"/> </_length>
+		<depth> 3 </depth>
+	</image>
+
+	<!-- Header: TEAMMATE  -  NPC NAME -->
+	<text name="FO3Coop_DlgHeader">
+		<font> 2 </font>
+		<x> 16 </x>
+		<y> 8 </y>
+		<depth> 4 </depth>
+		<string> IN CONVERSATION </string>
+	</text>
+
+	<image name="FO3Coop_DlgHeaderDiv">
+		<include src="line.xml"/>
+		<x> 14 </x>
+		<y> 34 </y>
+		<_length> 732 </_length>
+		<depth> 3 </depth>
+	</image>
+
+	<!-- Live spectated dialogue lines (official Monofonto font, full Latin-1/Spanish support) -->
+	<text name="FO3Coop_DlgBody">
+		<font> 3 </font>
+		<x> 16 </x>
+		<y> 42 </y>
+		<wrapwidth> 728 </wrapwidth>
+		<depth> 4 </depth>
+		<string> </string>
+	</text>
+</rect>

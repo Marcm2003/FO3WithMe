@@ -161,6 +161,7 @@ Report doctor(bool fix, std::optional<fs::path> gameDirOverride) {
   static const char* kAssets[] = {
       "menus/FO3Coop/pipboy_online.xml",
       "menus/FO3Coop/start_menu_badge.xml",
+      "menus/FO3Coop/hud_dialogue.xml",
       "textures/Interface/Main/fo3coop_logo.dds",
       "textures/Interface/Loading/fo3coop_slide.dds",
   };

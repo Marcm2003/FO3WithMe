@@ -216,8 +216,9 @@ public:
     uiOpts.showNametags = showNametags_;
     uiOpts.showDialogueBox = showDialogueBox_;
 
-    NativeUI::frame(active, tags, partyView, uiOpts);
-    Overlay::update(active, showNametags_, showDialogueBox_, tags, active ? dialogue_.overlayBanner() : Overlay::DialogueBanner{});
+    const Overlay::DialogueBanner dlgBanner = active ? dialogue_.overlayBanner() : Overlay::DialogueBanner{};
+    NativeUI::frame(active, tags, partyView, uiOpts, dlgBanner);
+    Overlay::update(active, showNametags_, showDialogueBox_, tags, dlgBanner);
 
     // Handle user actions from the native Pip-Boy DATA -> Online tab and Display Settings menu.
     const Overlay::PendingActions overlayActions = Overlay::consumeActions();

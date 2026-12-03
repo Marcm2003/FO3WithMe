@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "fo3coop/protocol.h"
+#include "overlay.h"
 #include "puppets.h"
 
 // Native Fallout 3 UI integrations:
@@ -12,6 +13,7 @@
 //     via Tile::ReadXML + MapMenu::HandleClick — rendered by Fallout 3 itself on the 3D Pip-Boy CRT).
 //  2. Teammate compass pills (instantiated natively from HUDMainMenu's own `compass_npc_icon`
 //     template `glow_hud_tick_mark.dds` inside `compass_window`, color-coded by party).
+//  3. Spectated teammate dialogue panel (injected natively into HUDMainMenu via hud_dialogue.xml).
 class NativeUI {
 public:
   struct Options {
@@ -44,7 +46,11 @@ public:
   static bool install();
 
   // Called once per frame on the game's main thread.
-  static void frame(bool active, const std::vector<Puppets::TagInfo>& tags, const PartyView& party, const Options& opts);
+  static void frame(bool active, const std::vector<Puppets::TagInfo>& tags, const PartyView& party, const Options& opts,
+                    const Overlay::DialogueBanner& dialogue);
+
+  // True once hud_dialogue.xml has been attached to HUDMainMenu (so Overlay skips its D3D9 fallback).
+  static bool hasNativeDialogue();
 
   // Resets cached native tile pointers when leaving/loading a world.
   static void reset();
