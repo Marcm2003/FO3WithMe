@@ -4,7 +4,7 @@
 namespace fo3coop {
 
 // Bump on ANY change to what goes on the wire. Mismatched versions are refused at the handshake.
-inline constexpr uint16_t kProtocolVersion = 7;  // 7: NPC look pitch + in-world player interaction & Barter trade
+inline constexpr uint16_t kProtocolVersion = 8;  // 8: configurable player compass/tag pill color in PlayerLook
 inline constexpr const char* kModVersion = FO3COOP_VERSION;
 
 inline constexpr uint16_t kDefaultPort = 7850;

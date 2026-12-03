@@ -103,9 +103,11 @@ TEST_CASE("every message survives a round trip") {
   look.faceAsymmetry = {0.05f};
   look.faceTexture = {0.5f, 0.25f};
   look.equipped = {0x0001CBDC, 0x0000434F};
+  look.pillColor = 0x0041DCFF;
   PlayerLook look2;
   REQUIRE(decode(encode(look), look2));
   CHECK(look2 == look);
+  CHECK(look2.pillColor == 0x0041DCFF);
 
   Talk t;
   t.slot = 1;

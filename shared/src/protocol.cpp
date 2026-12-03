@@ -194,6 +194,7 @@ void PlayerLook::write(ByteWriter& w) const {
   writeList(w, faceAsymmetry, [&](float x) { w.f32(x); });
   writeList(w, faceTexture, [&](float x) { w.f32(x); });
   writeList(w, equipped, [&](uint32_t x) { w.u32(x); });
+  w.u32(pillColor);
 }
 bool PlayerLook::read(ByteReader& r) {
   return r.u8(slot) && r.boolean(female) && r.u32(race) && r.u32(hair) && r.u32(eyes) && r.u32(hairColor) && r.f32(hairLength) &&
@@ -201,7 +202,7 @@ bool PlayerLook::read(ByteReader& r) {
          readList(r, faceGeometry, kMaxFaceValues, [&](float& x) { return r.f32(x); }) &&
          readList(r, faceAsymmetry, kMaxFaceValues, [&](float& x) { return r.f32(x); }) &&
          readList(r, faceTexture, kMaxFaceValues, [&](float& x) { return r.f32(x); }) &&
-         readList(r, equipped, kMaxLookForms, [&](uint32_t& x) { return r.u32(x); });
+         readList(r, equipped, kMaxLookForms, [&](uint32_t& x) { return r.u32(x); }) && r.u32(pillColor);
 }
 
 void Talk::write(ByteWriter& w) const {

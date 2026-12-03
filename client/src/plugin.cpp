@@ -45,7 +45,19 @@ struct Config {
   std::string playerId;
   std::string playerName;
   std::string eventsFile;
+  uint32_t pillColor = 0;  // 0 = auto, else 0x00RRGGBB
 };
+
+uint32_t parseHexColor(const std::string& raw) {
+  if (raw.empty() || raw == "auto" || raw == "AUTO" || raw == "0") return 0u;
+  const char* p = raw.c_str();
+  if (*p == '#') ++p;
+  if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) p += 2;
+  char* end = nullptr;
+  const unsigned long val = std::strtoul(p, &end, 16);
+  if (end == p || *end != '\0') return 0u;
+  return static_cast<uint32_t>(val & 0x00FFFFFFu);
+}
 
 std::optional<Config> readConfig() {
   const std::string role = files::env("FO3COOP_ROLE");
@@ -57,6 +69,7 @@ std::optional<Config> readConfig() {
   c.playerName = files::env("FO3COOP_PLAYER_NAME");
   c.playerId = files::env("FO3COOP_PLAYER_ID");
   c.eventsFile = files::env("FO3COOP_EVENTS");
+  c.pillColor = parseHexColor(files::env("FO3COOP_PLAYER_COLOR"));
   if (c.playerName.empty()) c.playerName = "Player";
   if (c.playerName.size() > kMaxNameLen) c.playerName.resize(kMaxNameLen);
   if (c.playerId.empty()) c.playerId = "local-" + c.playerName;
@@ -186,6 +199,7 @@ public:
       PlayerLook cur;
       if (game::readPlayerLook(cur)) {
         cur.slot = 0;
+        cur.pillColor = cfg_.pillColor;
         if (!lookSent_ || !(cur == sentLook_)) {
           sentLook_ = cur;
           lookSent_ = true;

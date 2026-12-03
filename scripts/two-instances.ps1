@@ -16,7 +16,9 @@ param(
   [string]$Build,
   [int]$Port = 7850,
   [string]$HostName = 'Host',
-  [string]$GuestName = 'Guest'
+  [string]$GuestName = 'Guest',
+  [string]$HostColor = '',
+  [string]$GuestColor = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -32,9 +34,14 @@ if (-not (Test-Path $launcher)) { throw 'Build FO3 Co-op first (cmake --build --
 & $launcher doctor
 if ($LASTEXITCODE -ne 0) { throw 'The install is not ready; see doctor above (scripts\setup-game.ps1 fixes it).' }
 
-Start-Process -FilePath $launcher -ArgumentList @('host', '--local-only', '--dev-multi', '--port', $Port, '--name', $HostName) -WorkingDirectory $Build
+$hostArgs = @('host', '--local-only', '--dev-multi', '--port', $Port, '--name', $HostName)
+if ($HostColor) { $hostArgs += @('--color', $HostColor) }
+$guestArgs = @('join', '--dev-multi', '--server', "127.0.0.1:$Port", '--name', $GuestName)
+if ($GuestColor) { $guestArgs += @('--color', $GuestColor) }
+
+Start-Process -FilePath $launcher -ArgumentList $hostArgs -WorkingDirectory $Build
 Start-Sleep -Seconds 3   # the server is up 300 ms after the host launcher starts; the game takes longer
-Start-Process -FilePath $launcher -ArgumentList @('join', '--dev-multi', '--server', "127.0.0.1:$Port", '--name', $GuestName) -WorkingDirectory $Build
+Start-Process -FilePath $launcher -ArgumentList $guestArgs -WorkingDirectory $Build
 
 $logs = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Fallout3\FO3Coop\logs'
 Write-Host "Two launchers started. Logs: $logs"

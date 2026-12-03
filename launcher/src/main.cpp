@@ -278,6 +278,7 @@ struct SessionOptions {
   std::string server;  // guest: host[:port]
   std::string name;
   std::string id;
+  std::string color;  // optional 6-hex RRGGBB player compass/tag pill color
   bool localOnly = false;
   bool devMulti = false;  // let a second Fallout 3 run on this PC (testing host + guest on one machine)
   std::optional<fs::path> gameDir;
@@ -341,6 +342,7 @@ int runSession(const SessionOptions& o) {
 
   const std::string name = !o.name.empty() ? o.name : !files::env("FO3COOP_PLAYER_NAME").empty() ? files::env("FO3COOP_PLAYER_NAME") : files::env("USERNAME");
   const std::string id = !o.id.empty() ? o.id : !files::env("FO3COOP_PLAYER_ID").empty() ? files::env("FO3COOP_PLAYER_ID") : "local-" + name;
+  const std::string color = !o.color.empty() ? o.color : files::env("FO3COOP_PLAYER_COLOR");
 
   std::vector<std::pair<std::wstring, std::wstring>> vars = {
       {L"FO3COOP_ROLE", o.role == Role::Host ? L"host" : L"guest"},
@@ -348,6 +350,7 @@ int runSession(const SessionOptions& o) {
       {L"FO3COOP_PLAYER_ID", files::widen(id)},
       {L"FO3COOP_EVENTS", events.wstring()},
   };
+  if (!color.empty()) vars.push_back({L"FO3COOP_PLAYER_COLOR", files::widen(color)});
   if (o.devMulti) vars.push_back({L"FO3COOP_DEV_MULTI", L"1"});
 
   // The server lives in a job that closes with this process: no orphan servers, ever.
@@ -406,8 +409,8 @@ int runSession(const SessionOptions& o) {
 void usage() {
   std::puts(
       "fo3coop doctor [--fix] [--json] [--game-dir DIR]\n"
-      "fo3coop host [--port 7850] [--name NAME] [--id ID] [--local-only] [--game-dir DIR]\n"
-      "fo3coop join --server HOST[:PORT] [--name NAME] [--id ID] [--game-dir DIR]\n"
+      "fo3coop host [--port 7850] [--name NAME] [--id ID] [--color RRGGBB] [--local-only] [--game-dir DIR]\n"
+      "fo3coop join --server HOST[:PORT] [--name NAME] [--id ID] [--color RRGGBB] [--game-dir DIR]\n"
       "With FO3COOP_NET=host|client and FO3COOP_NET_PORT set, no command is needed.\n"
       "--dev-multi (host/join): allow a second Fallout 3 on this PC, for testing.");
 }
@@ -446,6 +449,7 @@ int wmain(int argc, wchar_t** argv) {
     else if (a == L"--server" && v) o.server = files::narrow(args[++i]);
     else if (a == L"--name" && v) o.name = files::narrow(args[++i]);
     else if (a == L"--id" && v) o.id = files::narrow(args[++i]);
+    else if (a == L"--color" && v) o.color = files::narrow(args[++i]);
     else if (a == L"--game-dir" && v) o.gameDir = fs::path(args[++i]);
     else {
       usage();

@@ -397,6 +397,7 @@ struct PlayerLook {
   std::vector<float> faceAsymmetry;  // FGGA
   std::vector<float> faceTexture;    // FGTS
   std::vector<uint32_t> equipped;    // armor, clothing and the weapon in hand
+  uint32_t pillColor = 0;            // 0 = auto (cyan party / amber other), else 0x00RRGGBB
   void write(ByteWriter& w) const;
   bool read(ByteReader& r);
   bool operator==(const PlayerLook&) const = default;

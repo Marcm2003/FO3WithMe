@@ -358,6 +358,7 @@ std::vector<Puppets::TagInfo> Puppets::overlayTags(const game::PlayerSnapshot& m
     t.hasHeadPos = p.hasHeadPos;
     for (int i = 0; i < 3; ++i) t.headPos[i] = p.headPos[i];
     t.scale = p.hasLook ? p.look.scale : 1.0f;
+    t.pillColor = p.hasLook ? p.look.pillColor : 0u;
     t.samePlace = sameSpace(p.shown, me);
     const float dx = p.shown.pos[0] - me.pos[0];
     const float dy = p.shown.pos[1] - me.pos[1];

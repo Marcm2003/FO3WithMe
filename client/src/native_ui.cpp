@@ -51,6 +51,7 @@ constexpr uintptr_t kMenuTileMenu = 0x04;
 constexpr uintptr_t kIfaceActiveTile = 0xBC;
 constexpr uintptr_t kMapTileTabline = 0x6C;
 constexpr uintptr_t kMapCurrentTabBtn = 0x70;
+constexpr uintptr_t kHudCompassNpcGroup = 0x3C;  // compass_npc_icon_group (Y=10, depth=2; RE 0x0064F66F)
 constexpr uintptr_t kHudTileHitPoints = 0x118;
 constexpr uintptr_t kHudCompHalfW = 0x1E4;
 constexpr uintptr_t kHudCompHalfDeg = 0x1E8;
@@ -87,9 +88,10 @@ constexpr size_t kMaxCompass = 8;
 constexpr float kUnitsPerMeter = 64.0f;
 constexpr float kRadToDeg = 57.2957795f;
 
-// Teammate compass pill RGB: cyan-blue for party members, warm amber-gold for other players.
-constexpr float kPartyR = 65.0f, kPartyG = 220.0f, kPartyB = 255.0f;
-constexpr float kOtherR = 255.0f, kOtherG = 195.0f, kOtherB = 75.0f;
+// Default teammate compass pill RGB when a player leaves color on Auto (0):
+// cyan-blue for party members, warm amber-gold for other players.
+constexpr uint32_t kDefaultPartyRgb = 0x0041DCFFu;
+constexpr uint32_t kDefaultOtherRgb = 0x00FFC34Bu;
 
 using BuildTablineFn = void(__cdecl*)(void* tabline, uint32_t firstId, ...);
 using MapHandleClickFn = void(__thiscall*)(void* mapMenu, uint32_t buttonId, void* clickedTile);
@@ -142,7 +144,7 @@ size_t gAppliedTipIndex = static_cast<size_t>(-1);
 // Cached native tile pointers (reset whenever HUDMainMenu or MapMenu recreates).
 void* gLastHud = nullptr;
 void* gCompassTiles[kMaxCompass] = {};
-bool gCompassIsParty[kMaxCompass] = {};
+uint32_t gCompassRgb[kMaxCompass] = {};
 void* gTileDlgPanel = nullptr;
 void* gTileDlgHeader = nullptr;
 void* gTileDlgBody = nullptr;
@@ -470,7 +472,7 @@ void __fastcall onMapHandleClick(void* mapMenu, void* /*edx*/, uint32_t buttonId
 struct CompassItem {
   float relativeBearing = 0;
   bool valid = false;
-  bool sameParty = true;
+  uint32_t rgb = kDefaultPartyRgb;  // 0x00RRGGBB
 };
 
 struct HudDialogueSnapshot {
@@ -485,6 +487,7 @@ void updateCompassAndDialogueGuarded(bool active, const CompassItem* items, size
     if (!hud) {
       gLastHud = nullptr;
       for (auto& t : gCompassTiles) t = nullptr;
+      for (auto& c : gCompassRgb) c = 0u;
       gTileDlgPanel = gTileDlgHeader = gTileDlgBody = nullptr;
       gDlgXmlTriedForHud = false;
       gDlgShownLogged = false;
@@ -493,6 +496,7 @@ void updateCompassAndDialogueGuarded(bool active, const CompassItem* items, size
     if (hud != gLastHud) {
       gLastHud = hud;
       for (auto& t : gCompassTiles) t = nullptr;
+      for (auto& c : gCompassRgb) c = 0u;
       gTileDlgPanel = gTileDlgHeader = gTileDlgBody = nullptr;
       gDlgXmlTriedForHud = false;
       gDlgShownLogged = false;
@@ -543,6 +547,11 @@ void updateCompassAndDialogueGuarded(bool active, const CompassItem* items, size
     if (!hitPoints) return;
     void* compassWin = findChild(hitPoints, "compass_window");
     if (!compassWin) return;
+    // Attach directly to vanilla compass_npc_icon_group (hud+0x3C, Y=10, depth=2) so our pill
+    // inherits the exact vanilla vertical alignment (Y=-10 -> 0) and sits behind compass lines.
+    void* npcGroup = *reinterpret_cast<void* const*>(h + kHudCompassNpcGroup);
+    if (!npcGroup) npcGroup = findChild(compassWin, "compass_npc_icon_group");
+    void* pillParent = npcGroup ? npcGroup : compassWin;
 
     const auto addTmpl = reinterpret_cast<AddTileFromTemplateFn>(kAddTileFromTemplate);
     const int compHalfW = *reinterpret_cast<const int*>(h + kHudCompHalfW);
@@ -558,20 +567,26 @@ void updateCompassAndDialogueGuarded(bool active, const CompassItem* items, size
       }
 
       if (!gCompassTiles[i]) {
-        void* tile = addTmpl(hud, compassWin, "compass_npc_icon", 0);
+        void* tile = addTmpl(hud, pillParent, "compass_npc_icon", 0);
         if (!tile) continue;
-        setF(tile, kTileY, -5.0f, true);
-        setF(tile, kTileDepth, 20.0f, true);
+        // Template depth is -10 inside compass_npc_icon_group (depth 2 -> effective -8), cleanly
+        // behind the compass tick/frame lines. -9.5 stays behind every compass line while keeping
+        // teammate pills crisp over overlapping vanilla NPC ticks.
+        setF(tile, kTileDepth, npcGroup ? -9.5f : -8.0f, true);
+        if (!npcGroup) setF(tile, kTileY, 0.0f, true);
         setF(tile, kTileSystemColor, 0.0f, true);
         gCompassTiles[i] = tile;
-        gCompassIsParty[i] = !items[i].sameParty;  // force initial color write
+        gCompassRgb[i] = 0xFFFFFFFFu;  // force initial color write
       }
 
-      if (gCompassIsParty[i] != items[i].sameParty) {
-        gCompassIsParty[i] = items[i].sameParty;
-        setF(gCompassTiles[i], kTileRed, items[i].sameParty ? kPartyR : kOtherR, true);
-        setF(gCompassTiles[i], kTileGreen, items[i].sameParty ? kPartyG : kOtherG, true);
-        setF(gCompassTiles[i], kTileBlue, items[i].sameParty ? kPartyB : kOtherB, true);
+      if (gCompassRgb[i] != items[i].rgb) {
+        gCompassRgb[i] = items[i].rgb;
+        const float r = static_cast<float>((items[i].rgb >> 16) & 0xFFu);
+        const float g = static_cast<float>((items[i].rgb >> 8) & 0xFFu);
+        const float b = static_cast<float>(items[i].rgb & 0xFFu);
+        setF(gCompassTiles[i], kTileRed, r, true);
+        setF(gCompassTiles[i], kTileGreen, g, true);
+        setF(gCompassTiles[i], kTileBlue, b, true);
       }
 
       float deg = items[i].relativeBearing * kRadToDeg;
@@ -712,6 +727,7 @@ void NativeUI::reset() {
   gLastHud = nullptr;
   gLastStartMenu = nullptr;
   for (auto& t : gCompassTiles) t = nullptr;
+  for (auto& c : gCompassRgb) c = 0u;
   gTileDlgPanel = gTileDlgHeader = gTileDlgBody = nullptr;
   gDlgXmlTriedForHud = false;
   gDlgShownLogged = false;
@@ -782,7 +798,7 @@ void NativeUI::frame(bool active, const std::vector<Puppets::TagInfo>& tags, con
 
     compItems[i].relativeBearing = tag.relativeBearing;
     compItems[i].valid = tag.samePlace;
-    compItems[i].sameParty = sameParty;
+    compItems[i].rgb = tag.pillColor != 0 ? (tag.pillColor & 0x00FFFFFFu) : (sameParty ? kDefaultPartyRgb : kDefaultOtherRgb);
 
     if (i < nRows) {
       ui.rowSlots[i] = tag.slot;

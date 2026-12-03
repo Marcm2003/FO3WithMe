@@ -22,6 +22,7 @@
 #include <iphlpapi.h>
 #include <windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -84,6 +85,30 @@ enum CtrlId : int {
   kBtnLogs = 1025,
   kBtnGithub = 1026,
   kBtnDiscord = 1027,
+  kBtnColAuto = 1030,
+  kBtnColCyan = 1031,
+  kBtnColGreen = 1032,
+  kBtnColAmber = 1033,
+  kBtnColRed = 1034,
+  kBtnColPurple = 1035,
+  kBtnColBlue = 1036,
+  kBtnColCustom = 1037,
+};
+
+struct PillPreset {
+  int id;
+  uint32_t rgb;  // 0x00RRGGBB (0 = auto)
+  const wchar_t* label;
+};
+
+constexpr PillPreset kPillPresets[] = {
+    {kBtnColAuto, 0x000000u, L"Auto"},
+    {kBtnColCyan, 0x41DCFFu, L""},
+    {kBtnColGreen, 0x24FF88u, L""},
+    {kBtnColAmber, 0xFFC34Bu, L""},
+    {kBtnColRed, 0xFF4D5Au, L""},
+    {kBtnColPurple, 0xE066FFu, L""},
+    {kBtnColBlue, 0x4D8BFFu, L""},
 };
 
 // Pip-Boy 3000 dark phosphor palette
@@ -142,6 +167,8 @@ struct AppState {
   int resW = 1920;
   int resH = 1080;
   int shadowRes = 1024;  // 512, 1024, 2048
+  uint32_t pillColor = 0;  // 0 = auto (cyan party / amber solo), else 0x00RRGGBB
+  COLORREF customColors[16] = {};
   std::vector<std::pair<int, int>> resChoices;
 
   int hoverCtrl = 0;
@@ -270,6 +297,23 @@ std::wstring readConfig(const wchar_t* key, const std::wstring& fallback) {
   return buf;
 }
 
+std::wstring formatRgbHex(uint32_t rgb) {
+  if (rgb == 0) return L"auto";
+  wchar_t buf[16] = {};
+  std::swprintf(buf, std::size(buf), L"%06X", rgb & 0x00FFFFFFu);
+  return buf;
+}
+
+uint32_t parseRgbHex(const std::wstring& s) {
+  if (s.empty() || s == L"auto" || s == L"AUTO" || s == L"0") return 0u;
+  const wchar_t* p = s.c_str();
+  if (*p == L'#') ++p;
+  wchar_t* end = nullptr;
+  const unsigned long v = std::wcstoul(p, &end, 16);
+  if (end == p || *end != L'\0') return 0u;
+  return static_cast<uint32_t>(v & 0x00FFFFFFu);
+}
+
 void saveConfig() {
   std::error_code ec;
   fs::create_directories(configFile().parent_path(), ec);
@@ -280,6 +324,7 @@ void saveConfig() {
   WritePrivateProfileStringW(L"Launcher", L"Port", getText(kEdPort).c_str(), cfg.c_str());
   WritePrivateProfileStringW(L"Launcher", L"Server", getText(kEdServer).c_str(), cfg.c_str());
   WritePrivateProfileStringW(L"Launcher", L"LocalOnly", g.localOnly ? L"1" : L"0", cfg.c_str());
+  WritePrivateProfileStringW(L"Launcher", L"PillColor", formatRgbHex(g.pillColor).c_str(), cfg.c_str());
 }
 
 // Run a console executable silently and capture stdout.
@@ -665,6 +710,7 @@ void launchGame() {
     }
     args = L"join --server " + quoteArg(srv) + L" --name " + quoteArg(name) + L" --game-dir " + quoteArg(dir);
   }
+  if (g.pillColor != 0) args += L" --color " + formatRgbHex(g.pillColor);
 
   const fs::path exe = selfDir() / L"fo3coop.exe";
   std::error_code ec;
@@ -720,6 +766,32 @@ void copyHostAddress() {
   SetTimer(g.hwnd, 1, 1400, nullptr);
 }
 
+void pickCustomPillColor() {
+  CHOOSECOLORW cc{};
+  cc.lStructSize = sizeof cc;
+  cc.hwndOwner = g.hwnd;
+  cc.lpCustColors = g.customColors;
+  const uint32_t cur = g.pillColor != 0 ? g.pillColor : 0x41DCFFu;
+  cc.rgbResult = RGB((cur >> 16) & 0xFFu, (cur >> 8) & 0xFFu, cur & 0xFFu);
+  cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+  if (ChooseColorW(&cc)) {
+    const uint32_t r = GetRValue(cc.rgbResult);
+    const uint32_t gr = GetGValue(cc.rgbResult);
+    const uint32_t b = GetBValue(cc.rgbResult);
+    uint32_t rgb = (r << 16) | (gr << 8) | b;
+    if (rgb == 0) rgb = 0x010101u;  // keep distinct from Auto (0)
+    g.pillColor = rgb;
+    saveConfig();
+    InvalidateRect(g.hwnd, nullptr, FALSE);
+  }
+}
+
+bool isPresetColor(uint32_t rgb) {
+  for (const auto& p : kPillPresets)
+    if (p.rgb == rgb) return true;
+  return false;
+}
+
 void drawOwnerButton(const DRAWITEMSTRUCT* dis) {
   HDC hdc = dis->hDC;
   RECT rc = dis->rcItem;
@@ -727,7 +799,12 @@ void drawOwnerButton(const DRAWITEMSTRUCT* dis) {
   const bool disabled = (dis->itemState & ODS_DISABLED) != 0;
   const bool pressed = (dis->itemState & ODS_SELECTED) != 0;
   const bool primary = (id == kBtnLaunch);
-  const bool modeActive = (id == kBtnModeHost && g.hostMode) || (id == kBtnModeJoin && !g.hostMode) ||
+  const bool isColorSwatch = (id >= kBtnColCyan && id <= kBtnColBlue);
+  const bool isColorCustom = (id == kBtnColCustom);
+  const bool colorActive = (id == kBtnColAuto && g.pillColor == 0) ||
+                           (isColorCustom && g.pillColor != 0 && !isPresetColor(g.pillColor)) ||
+                           (isColorSwatch && g.pillColor == kPillPresets[id - kBtnColAuto].rgb);
+  const bool modeActive = colorActive || (id == kBtnModeHost && g.hostMode) || (id == kBtnModeJoin && !g.hostMode) ||
                           (id == kBtnDispFull && g.fullscreen) || (id == kBtnDispWin && !g.fullscreen) ||
                           (id == kBtnShadLow && g.shadowRes == 512) || (id == kBtnShadHigh && g.shadowRes == 1024) ||
                           (id == kBtnShadUltra && g.shadowRes == 2048) || (id == kBtnVisOff && !g.visualsEnabled) ||
@@ -767,6 +844,41 @@ void drawOwnerButton(const DRAWITEMSTRUCT* dis) {
   SelectObject(hdc, oldPen);
   DeleteObject(br);
   DeleteObject(pen);
+
+  if (isColorSwatch) {
+    const uint32_t rgb = kPillPresets[id - kBtnColAuto].rgb;
+    const COLORREF sw = RGB((rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu);
+    HBRUSH sbr = CreateSolidBrush(sw);
+    HPEN spen = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
+    HGDIOBJ ob = SelectObject(hdc, sbr);
+    HGDIOBJ op = SelectObject(hdc, modeActive ? spen : GetStockObject(NULL_PEN));
+    RoundRect(hdc, rc.left + 7, rc.top + 6, rc.right - 7, rc.bottom - 6, 5, 5);
+    SelectObject(hdc, ob);
+    SelectObject(hdc, op);
+    DeleteObject(sbr);
+    DeleteObject(spen);
+    return;
+  }
+
+  if (isColorCustom) {
+    const uint32_t preview = g.pillColor != 0 ? g.pillColor : 0x41DCFFu;
+    const COLORREF sw = RGB((preview >> 16) & 0xFFu, (preview >> 8) & 0xFFu, preview & 0xFFu);
+    HBRUSH sbr = CreateSolidBrush(sw);
+    HGDIOBJ ob = SelectObject(hdc, sbr);
+    HGDIOBJ op = SelectObject(hdc, GetStockObject(NULL_PEN));
+    RoundRect(hdc, rc.left + 8, rc.top + 6, rc.left + 24, rc.bottom - 6, 4, 4);
+    SelectObject(hdc, ob);
+    SelectObject(hdc, op);
+    DeleteObject(sbr);
+
+    RECT tr{rc.left + 26, rc.top, rc.right - 4, rc.bottom};
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, textCol);
+    HGDIOBJ oldFont = SelectObject(hdc, g.fBody);
+    DrawTextW(hdc, L"Custom...", -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, oldFont);
+    return;
+  }
 
   wchar_t label[128] = {};
   GetWindowTextW(dis->hwndItem, label, 128);
@@ -826,6 +938,7 @@ void createControls(HWND hwnd) {
   const std::wstring savedName = readConfig(L"PlayerName", userBuf[0] ? std::wstring(userBuf) : L"LoneWanderer");
   g.hostMode = (readConfig(L"Mode", L"host") != L"join");
   g.localOnly = (readConfig(L"LocalOnly", L"0") == L"1");
+  g.pillColor = parseRgbHex(readConfig(L"PillColor", L"auto"));
   const std::wstring savedPort = readConfig(L"Port", std::to_wstring(fo3coop::kDefaultPort));
   const std::wstring savedServer = readConfig(L"Server", L"127.0.0.1:7850");
 
@@ -856,14 +969,23 @@ void createControls(HWND hwnd) {
 
   makeEdit(kEdServer, savedServer, 36, 334, 528, 28, g.fMono);
 
-  // Card 3: Display & Graphics (y = 400..558)
-  loadGraphicsFromIni();
-  makeLbl(0, L"Window Mode", 36, 432, 160, 18, g.fBody);
-  makeBtn(kBtnDispFull, L"Fullscreen", 36, 452, 118, 28);
-  makeBtn(kBtnDispWin, L"Windowed", 160, 452, 118, 28);
+  makeLbl(0, L"Player Marker Color (Compass & Nametag)", 36, 372, 320, 18, g.fBody);
+  makeBtn(kBtnColAuto, L"Auto", 36, 392, 64, 28);
+  int cx = 108;
+  for (int i = 1; i < static_cast<int>(std::size(kPillPresets)); ++i) {
+    makeBtn(kPillPresets[i].id, L"", cx, 392, 48, 28);
+    cx += 54;
+  }
+  makeBtn(kBtnColCustom, L"Custom...", 436, 392, 128, 28);
 
-  makeLbl(0, L"Resolution", 296, 432, 160, 18, g.fBody);
-  HWND cmb = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 296, 452, 268, 220,
+  // Card 3: Display & Graphics (y = 448..604)
+  loadGraphicsFromIni();
+  makeLbl(0, L"Window Mode", 36, 480, 160, 18, g.fBody);
+  makeBtn(kBtnDispFull, L"Fullscreen", 36, 500, 118, 28);
+  makeBtn(kBtnDispWin, L"Windowed", 160, 500, 118, 28);
+
+  makeLbl(0, L"Resolution", 296, 480, 160, 18, g.fBody);
+  HWND cmb = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 296, 500, 268, 220,
                              hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(kCmbRes)), g.hInst, nullptr);
   SendMessageW(cmb, WM_SETFONT, reinterpret_cast<WPARAM>(g.fMono), TRUE);
   const int natW = GetSystemMetrics(SM_CXSCREEN);
@@ -883,20 +1005,20 @@ void createControls(HWND hwnd) {
   for (const auto& [rw, rh] : presets) addRes(rw, rh);
   SendMessageW(cmb, CB_SETCURSEL, 0, 0);
 
-  makeLbl(0, L"Shadows", 36, 492, 160, 18, g.fBody);
-  makeBtn(kBtnShadLow, L"Low", 36, 512, 76, 28);
-  makeBtn(kBtnShadHigh, L"High", 118, 512, 76, 28);
-  makeBtn(kBtnShadUltra, L"Ultra 2K", 200, 512, 78, 28);
+  makeLbl(0, L"Shadows", 36, 540, 160, 18, g.fBody);
+  makeBtn(kBtnShadLow, L"Low", 36, 560, 76, 28);
+  makeBtn(kBtnShadHigh, L"High", 118, 560, 76, 28);
+  makeBtn(kBtnShadUltra, L"Ultra 2K", 200, 560, 78, 28);
 
-  makeLbl(kLblVisuals, g.visualsStatus.c_str(), 296, 492, 272, 18, g.fBody);
-  makeBtn(kBtnVisOff, L"Original", 296, 512, 130, 28);
-  makeBtn(kBtnVisOn, L"Install & On", 434, 512, 130, 28);
+  makeLbl(kLblVisuals, g.visualsStatus.c_str(), 296, 540, 272, 18, g.fBody);
+  makeBtn(kBtnVisOff, L"Original", 296, 560, 130, 28);
+  makeBtn(kBtnVisOn, L"Install & On", 434, 560, 130, 28);
 
-  // Bottom bar (y = 572..616)
-  makeBtn(kBtnLogs, L"Logs", 22, 576, 68, 34);
-  makeBtn(kBtnDiscord, L"Discord", 96, 576, 80, 34);
-  makeBtn(kBtnGithub, L"GitHub", 182, 576, 76, 34);
-  makeBtn(kBtnLaunch, L"LAUNCH FALLOUT 3", 318, 572, 260, 42);
+  // Bottom bar (y = 620..664)
+  makeBtn(kBtnLogs, L"Logs", 22, 624, 68, 34);
+  makeBtn(kBtnDiscord, L"Discord", 96, 624, 80, 34);
+  makeBtn(kBtnGithub, L"GitHub", 182, 624, 76, 34);
+  makeBtn(kBtnLaunch, L"LAUNCH FALLOUT 3", 318, 620, 260, 42);
 }
 
 LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -958,8 +1080,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
       // Section cards
       drawCard(hdc, 22, 84, 556, 124, L"01 // FALLOUT 3 INSTALLATION");
-      drawCard(hdc, 22, 220, 556, 168, L"02 // CO-OP SESSION");
-      drawCard(hdc, 22, 400, 556, 156, L"03 // DISPLAY & GRAPHICS (LOCAL ONLY)");
+      drawCard(hdc, 22, 220, 556, 216, L"02 // CO-OP SESSION");
+      drawCard(hdc, 22, 448, 556, 156, L"03 // DISPLAY & GRAPHICS (LOCAL ONLY)");
 
       EndPaint(hwnd, &ps);
       return 0;
@@ -1004,7 +1126,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       const bool isBtn = (id == kBtnBrowse || id == kBtnCheck || id == kBtnSetup || id == kBtnModeHost || id == kBtnModeJoin ||
                           id == kBtnCopyIp || id == kBtnDispFull || id == kBtnDispWin || id == kBtnShadLow || id == kBtnShadHigh ||
                           id == kBtnShadUltra || id == kBtnVisOff || id == kBtnVisOn || id == kBtnLaunch || id == kBtnLogs ||
-                          id == kBtnDiscord || id == kBtnGithub);
+                          id == kBtnDiscord || id == kBtnGithub || (id >= kBtnColAuto && id <= kBtnColCustom));
       const int nextHover = isBtn ? id : 0;
       if (nextHover != g.hoverCtrl) {
         const int prev = g.hoverCtrl;
@@ -1065,6 +1187,20 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           saveConfig();
           return 0;
         case kBtnCopyIp: copyHostAddress(); return 0;
+        case kBtnColAuto:
+        case kBtnColCyan:
+        case kBtnColGreen:
+        case kBtnColAmber:
+        case kBtnColRed:
+        case kBtnColPurple:
+        case kBtnColBlue:
+          g.pillColor = kPillPresets[id - kBtnColAuto].rgb;
+          saveConfig();
+          InvalidateRect(hwnd, nullptr, FALSE);
+          return 0;
+        case kBtnColCustom:
+          pickCustomPillColor();
+          return 0;
         case kBtnDispFull:
           g.fullscreen = true;
           saveGraphicsToIni();
@@ -1189,7 +1325,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nCmdShow) {
   if (!RegisterClassExW(&wc)) return 1;
 
   const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-  RECT rc{0, 0, 600, 632};
+  RECT rc{0, 0, 600, 680};
   AdjustWindowRectEx(&rc, style, FALSE, 0);
   const int w = rc.right - rc.left;
   const int h = rc.bottom - rc.top;

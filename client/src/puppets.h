@@ -32,6 +32,7 @@ public:
     float distance = 0;
     float relativeBearing = 0;  // radians relative to local player's heading (-pi..pi; 0 = straight ahead)
     bool samePlace = false;
+    uint32_t pillColor = 0;  // 0 = auto (cyan party / amber other), else 0x00RRGGBB
   };
 
   void onState(const fo3coop::PlayerState& s, uint64_t nowMs);

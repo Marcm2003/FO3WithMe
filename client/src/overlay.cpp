@@ -583,13 +583,19 @@ void renderOverlay(IDirect3DDevice9* dev) {
       const float bx = sx - boxW * 0.5f;
       const float by = sy - boxH - 7.0f;
 
-      drawSideBrackets(dev, bx, by, boxW, boxH, hud.softFill, hud.dim);
+      const D3DCOLOR pipCol = tag.pillColor != 0
+                                  ? D3DCOLOR_ARGB(255, (tag.pillColor >> 16) & 0xFFu, (tag.pillColor >> 8) & 0xFFu, tag.pillColor & 0xFFu)
+                                  : hud.main;
+      const D3DCOLOR brkCol = tag.pillColor != 0
+                                  ? D3DCOLOR_ARGB(185, (tag.pillColor >> 16) & 0xFFu, (tag.pillColor >> 8) & 0xFFu, tag.pillColor & 0xFFu)
+                                  : hud.dim;
+      drawSideBrackets(dev, bx, by, boxW, boxH, hud.softFill, brkCol);
       drawText(dev, sx - w1 * 0.5f, by + 2.0f, line1, hud.main);
       if (!line2.empty()) drawText(dev, sx - w2 * 0.5f, by + 19.0f, line2, hud.bright);
 
-      // Tiny official-style anchor pip pointing cleanly down at the head.
+      // Tiny official-style anchor pip pointing cleanly down at the head (in player's pill color).
       drawDiamond(dev, sx, by + boxH + 4.0f, 3.0f, kColShadow);
-      drawDiamond(dev, sx, by + boxH + 4.0f, 2.2f, hud.main);
+      drawDiamond(dev, sx, by + boxH + 4.0f, 2.2f, pipCol);
     }
   }
 
