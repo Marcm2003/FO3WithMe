@@ -54,8 +54,7 @@ constexpr uintptr_t kFindTileChild = 0x00BEB8C0;         // cdecl Tile* (Tile* p
 constexpr uintptr_t kGameHeapAlloc = 0x0086B930;         // thiscall void* (GameHeap*, size_t)
 constexpr uintptr_t kTeleportReqCtor = 0x00432E50;       // thiscall void* (TeleportRequest*)
 constexpr uintptr_t kPlayerQueueTeleport = 0x007882F0;   // thiscall void (PlayerCharacter*, TeleportRequest*)
-constexpr uintptr_t kCloseMenusTeleport = 0x00619660;    // cdecl void ()
-constexpr uintptr_t kCloseAllMenus = 0x006194F0;         // cdecl void ()
+constexpr uintptr_t kIfaceClosePipboy = 0x0061E080;      // thiscall void (InterfaceManager*, void(__cdecl* onClosed)())
 constexpr uintptr_t kRTDynamicCast = 0x00C0050A;         // void* (in, vfDelta, srcType, dstType, isRef)
 constexpr uintptr_t kActorSetRestrained = 0x007010B0;    // thiscall void (Actor*, bool)
 constexpr uintptr_t kActorStopMoving = 0x006F4D30;       // thiscall void (Actor*)
@@ -145,8 +144,9 @@ constexpr uintptr_t kNpcHeight = 0x1D4;
 constexpr uintptr_t kNpcWeight = 0x1D8;
 
 // TESQuest / BGSQuestObjective offsets.
-constexpr uintptr_t kQuestFlags = 0x3C;      // bit 0 = running, bit 1 = completed
-constexpr uintptr_t kObjectiveStatus = 0x20;  // bit 0 = displayed, bit 1 = completed
+constexpr uintptr_t kQuestFlags = 0x3C;         // bit 0 = running, bit 1 = completed
+constexpr uintptr_t kQuestCurrentStage = 0x60;  // uint8_t currentStage (RE: TESQuest::SetStage 0x0055CA09)
+constexpr uintptr_t kObjectiveStatus = 0x20;    // bit 0 = displayed, bit 1 = completed
 
 // Menu type IDs (FOSE GameMenus.h).
 constexpr uint32_t kMenuMin = 0x03E9;
@@ -160,11 +160,14 @@ constexpr uintptr_t kStartMenuFlags = 0x1A0;  // bit 0x01: 0 = Main Menu, 1 = In
 // DialogMenu / HUD / Renderer / SceneGraph offsets.
 constexpr uintptr_t kDialogStage = 0x28;
 constexpr uintptr_t kDialogSpeaker = 0x80;
+constexpr uintptr_t kIfaceMenuMode = 0x0C;
 constexpr uintptr_t kIfaceCursorPixelX = 0x38;
 constexpr uintptr_t kIfaceCursorPixelY = 0x40;
 constexpr uintptr_t kIfaceMenuRoot = 0x9C;
 constexpr uintptr_t kIfacePipboyMgr = 0x174;
+constexpr uintptr_t kIfacePipboyState = 0x4BC;   // uint32_t: 0=closed, 3=open, 4=closing (RE: 0x0061E080)
 constexpr uintptr_t kPipboyIsOpen = 0x28;
+constexpr uintptr_t kPipboyResetFlag = 0x16C;    // uint8_t: set to 1 by Cmd_ResetPipboyManager (0x0052FB00)
 constexpr uintptr_t kNiWorldTranslate = 0x8C;
 constexpr uintptr_t kHudTileHitPoints = 0x118;
 constexpr uint32_t kTileX = 0x0FA1;
@@ -214,7 +217,7 @@ using FindTileChildFn = void*(__cdecl*)(void* parent, const char* name);
 using GameHeapAllocFn = void*(__thiscall*)(void* heap, size_t size);
 using TeleportReqCtorFn = void*(__thiscall*)(void* req);
 using QueueTeleportFn = void(__thiscall*)(void* player, void* req);
-using VoidCdeclFn = void(__cdecl*)();
+using ClosePipboyFn = void(__thiscall*)(void* ifaceMgr, void(__cdecl* onClosed)());
 using RTDynamicCastFn = void*(__cdecl*)(void* in, long vfDelta, void* srcType, void* dstType, int isReference);
 using ActorBoolFn = void(__thiscall*)(void* actor, bool value);
 using ActorFn = void(__thiscall*)(void* actor);
@@ -851,6 +854,40 @@ bool isPipBoyOpenUnsafe() {
   return menuVisibleUnsafe(kMenuStats) || menuVisibleUnsafe(kMenuInventory) || menuVisibleUnsafe(kMenuMap);
 }
 
+bool closePipBoyUnsafe() {
+  const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
+  if (!iface) return false;
+  reinterpret_cast<ClosePipboyFn>(kIfaceClosePipboy)(reinterpret_cast<void*>(iface), nullptr);
+  return true;
+}
+
+bool resetPipboyManagerUnsafe() {
+  const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
+  if (!iface) return false;
+  const auto pip = at<uintptr_t>(iface, kIfacePipboyMgr);
+  if (!pip) return false;
+  refAt<uint8_t>(pip, kPipboyResetFlag) = 1;
+  return true;
+}
+
+bool isAnyMenuOpenUnsafe();
+
+UiDiagState readUiDiagUnsafe() {
+  UiDiagState d;
+  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (player) d.disabledControls = at<uint8_t>(player, kPlayerDisabledControls);
+  const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
+  if (iface) {
+    d.menuMode = at<uint32_t>(iface, kIfaceMenuMode);
+    d.pipboyState = at<uint32_t>(iface, kIfacePipboyState);
+    const auto pip = at<uintptr_t>(iface, kIfacePipboyMgr);
+    if (pip) d.pipboyIsOpen = at<uint8_t>(pip, kPipboyIsOpen);
+  }
+  d.pipboyMenuVis = menuVisibleUnsafe(kMenuStats) || menuVisibleUnsafe(kMenuInventory) || menuVisibleUnsafe(kMenuMap);
+  d.anyMenuOpen = isAnyMenuOpenUnsafe();
+  return d;
+}
+
 bool isAtMainMenuUnsafe() {
   const auto sm = *reinterpret_cast<const uintptr_t*>(kStartMenu);
   return sm != 0 && (at<uint32_t>(sm, kStartMenuFlags) & 1u) == 0;
@@ -895,22 +932,8 @@ bool teleportPlayerToUnsafe(uint32_t worldspaceId, uint32_t cellId, const float*
       pos[2] + 4.0f,
   };
 
-  uint32_t curCell = 0, curWs = 0;
-  placeOf(reinterpret_cast<uintptr_t>(player), curCell, curWs);
-  const bool sameInterior = (worldspaceId == 0 && curWs == 0 && cellId != 0 && cellId == curCell);
-  bool sameExteriorNear = false;
-  if (worldspaceId != 0 && worldspaceId == curWs) {
-    const float dx = dstPos[0] - at<float>(reinterpret_cast<uintptr_t>(player), kRefPos);
-    const float dy = dstPos[1] - at<float>(reinterpret_cast<uintptr_t>(player), kRefPos + 4);
-    sameExteriorNear = (dx * dx + dy * dy) < (4096.0f * 4096.0f);
-  }
-
-  if (sameInterior || sameExteriorNear) {
-    moveRefUnsafe(player, dstPos, yaw, 0.0f);
-    reinterpret_cast<VoidCdeclFn>(kCloseAllMenus)();
-    return true;
-  }
-
+  // Always route through PlayerCharacter::QueueTeleport (same path as vanilla MoveTo / MapMenu
+  // fast travel) once the Pip-Boy has already closed cleanly — never call CloseAllMenus here.
   const auto lookup = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID);
   void* wsPtr = worldspaceId ? lookup(worldspaceId) : nullptr;
   void* cellPtr = (!wsPtr && cellId) ? lookup(cellId) : nullptr;
@@ -931,9 +954,13 @@ bool teleportPlayerToUnsafe(uint32_t worldspaceId, uint32_t cellId, const float*
   refAt<void*>(r, 0x2C) = nullptr;
 
   reinterpret_cast<QueueTeleportFn>(kPlayerQueueTeleport)(player, req);
-  reinterpret_cast<VoidCdeclFn>(kCloseMenusTeleport)();
-  reinterpret_cast<VoidCdeclFn>(kCloseAllMenus)();
   return true;
+}
+
+uint16_t getQuestStageUnsafe(uint32_t questId) {
+  void* q = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(questId);
+  if (!q || at<uint8_t>(reinterpret_cast<uintptr_t>(q), kFormTypeID) != kFormType_Quest) return 0;
+  return at<uint8_t>(reinterpret_cast<uintptr_t>(q), kQuestCurrentStage);
 }
 
 bool setQuestRunningUnsafe(uint32_t questId, bool running) {
@@ -948,6 +975,8 @@ bool setQuestRunningUnsafe(uint32_t questId, bool running) {
 bool setQuestStageUnsafe(uint32_t questId, uint16_t stage) {
   void* q = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(questId);
   if (!q || at<uint8_t>(reinterpret_cast<uintptr_t>(q), kFormTypeID) != kFormType_Quest) return false;
+  // Never re-apply a stage at or below currentStage: SetStage re-runs result scripts every call.
+  if (stage <= at<uint8_t>(reinterpret_cast<uintptr_t>(q), kQuestCurrentStage)) return false;
   return reinterpret_cast<QuestSetStageFn>(kQuestSetStage)(q, stage);
 }
 
@@ -1247,12 +1276,16 @@ bool worldToScreenGuarded(const float* pt, float& x, float& y) { GUARDED(worldTo
 void* getD3D9DeviceGuarded() { GUARDED(getD3D9DeviceUnsafe(), nullptr) }
 bool readHudCompassRectGuarded(float& x, float& y, float& w, float& h) { GUARDED(readHudCompassRectUnsafe(x, y, w, h), false) }
 bool isPipBoyOpenGuarded() { GUARDED(isPipBoyOpenUnsafe(), false) }
+bool closePipBoyGuarded() { GUARDED(closePipBoyUnsafe(), false) }
+bool resetPipboyManagerGuarded() { GUARDED(resetPipboyManagerUnsafe(), false) }
+UiDiagState readUiDiagGuarded() { GUARDED(readUiDiagUnsafe(), UiDiagState{}) }
 bool isAtMainMenuGuarded() { GUARDED(isAtMainMenuUnsafe(), false) }
 bool isLoadingMenuOpenGuarded() { GUARDED(isLoadingMenuOpenUnsafe(), false) }
 bool readDisplayMenuRectGuarded(float& x, float& y, float& w, float& h) { GUARDED(readDisplayMenuRectUnsafe(x, y, w, h), false) }
 bool teleportPlayerToGuarded(uint32_t ws, uint32_t cell, const float* pos, float yaw) {
   GUARDED(teleportPlayerToUnsafe(ws, cell, pos, yaw), false)
 }
+uint16_t getQuestStageGuarded(uint32_t q) { GUARDED(getQuestStageUnsafe(q), uint16_t{0}) }
 bool setQuestRunningGuarded(uint32_t q, bool r) { GUARDED(setQuestRunningUnsafe(q, r), false) }
 bool setQuestStageGuarded(uint32_t q, uint16_t s) { GUARDED(setQuestStageUnsafe(q, s), false) }
 bool setQuestCompletedGuarded(uint32_t q, bool c) { GUARDED(setQuestCompletedUnsafe(q, c), false) }
@@ -1451,6 +1484,9 @@ bool worldToScreen(const float worldPos[3], float& normX, float& normY) { return
 void* getD3D9Device() { return getD3D9DeviceGuarded(); }
 bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac) { return readHudCompassRectGuarded(xFrac, yFrac, wFrac, hFrac); }
 bool isPipBoyOpen() { return isPipBoyOpenGuarded(); }
+bool closePipBoy() { return closePipBoyGuarded(); }
+bool resetPipboyManager() { return resetPipboyManagerGuarded(); }
+UiDiagState readUiDiag() { return readUiDiagGuarded(); }
 bool isAtMainMenu() { return isAtMainMenuGuarded(); }
 bool isLoadingMenuOpen() { return isLoadingMenuOpenGuarded(); }
 bool isInCutscene() { return isInCutsceneGuarded(); }
@@ -1495,6 +1531,7 @@ bool readDisplayMenuRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac)
 bool teleportPlayerTo(uint32_t worldspaceId, uint32_t cellId, const float pos[3], float yaw) {
   return teleportPlayerToGuarded(worldspaceId, cellId, pos, yaw);
 }
+uint16_t getQuestStage(uint32_t questId) { return questId ? getQuestStageGuarded(questId) : 0u; }
 bool setQuestRunning(uint32_t questId, bool running) { return questId && setQuestRunningGuarded(questId, running); }
 bool setQuestStage(uint32_t questId, uint16_t stage) { return questId && setQuestStageGuarded(questId, stage); }
 bool setQuestCompleted(uint32_t questId, bool completed) { return questId && setQuestCompletedGuarded(questId, completed); }

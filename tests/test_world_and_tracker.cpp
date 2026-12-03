@@ -1,6 +1,7 @@
 #include <cstdint>
 
 #include <doctest/doctest.h>
+#include "fo3coop/quest_sync.h"
 #include "fo3coop/remote_tracker.h"
 #include "fo3coop/world_presence.h"
 
@@ -113,4 +114,34 @@ TEST_CASE("remote_tracker: keeps latest location across different cells and drop
   CHECK(loc.hasLatest());
   CHECK_FALSE(loc.update(12001));  // > 10000 ms -> dropped
   CHECK_FALSE(loc.hasLatest());
+}
+
+TEST_CASE("quest_sync: stages are strictly monotonic and never ping-pong") {
+  QuestStageTracker q;
+  constexpr uint32_t kCG02 = 0x00014E84u;
+
+  // Local advance 10 -> 15 publishes once.
+  CHECK(q.shouldPublishLocal(kCG02, 10, 15));
+  // Repeated script calls setting stage 15 again (even if prevStage were 10 or 15) do not re-publish.
+  CHECK_FALSE(q.shouldPublishLocal(kCG02, 15, 15));
+  CHECK_FALSE(q.shouldPublishLocal(kCG02, 10, 15));
+
+  // Remote echo of stage 15 (or lower) is ignored.
+  CHECK_FALSE(q.shouldApplyRemote(kCG02, 15, 15));
+  CHECK_FALSE(q.shouldApplyRemote(kCG02, 15, 10));
+
+  // Local advance 15 -> 35 publishes once.
+  CHECK(q.shouldPublishLocal(kCG02, 15, 35));
+  // A stale remote stage 15 arriving after stage 35 is never re-applied.
+  CHECK_FALSE(q.shouldApplyRemote(kCG02, 35, 15));
+  CHECK_FALSE(q.shouldApplyRemote(kCG02, 0, 15));
+
+  // Remote advance 35 -> 40 applies once, and a second copy does not re-apply or echo locally.
+  CHECK(q.shouldApplyRemote(kCG02, 35, 40));
+  CHECK_FALSE(q.shouldApplyRemote(kCG02, 35, 40));
+  CHECK_FALSE(q.shouldPublishLocal(kCG02, 35, 40));
+
+  // Reset (e.g. loading an earlier save) allows syncing from scratch again.
+  q.reset();
+  CHECK(q.shouldPublishLocal(kCG02, 10, 15));
 }

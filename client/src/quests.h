@@ -17,10 +17,10 @@ public:
 
   void install(ProposeFn propose);
   void setActive(bool active);
+  void reset();
   void onEvent(const fo3coop::EventCommit& e, uint8_t mySlot);
 
 private:
   bool active_ = false;
-  bool applyingRemote_ = false;
   ProposeFn propose_;
 };

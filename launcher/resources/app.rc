@@ -3,8 +3,8 @@
 101 ICON "fo3withme.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,1,8,0
-PRODUCTVERSION 0,1,8,0
+FILEVERSION 0,1,9,0
+PRODUCTVERSION 0,1,9,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -13,11 +13,11 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "FileDescription", "FO3WithMe Launcher - Fallout 3 Cooperative Multiplayer"
-      VALUE "FileVersion", "0.1.8.0"
+      VALUE "FileVersion", "0.1.9.0"
       VALUE "InternalName", "FO3WithMe-Launcher"
       VALUE "OriginalFilename", "FO3WithMe-Launcher.exe"
       VALUE "ProductName", "FO3WithMe"
-      VALUE "ProductVersion", "0.1.8"
+      VALUE "ProductVersion", "0.1.9"
     END
   END
   BLOCK "VarFileInfo"

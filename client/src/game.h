@@ -148,6 +148,21 @@ bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac);
 
 // True while any Pip-Boy tab (Stats, Inventory, Data/Map) is open.
 bool isPipBoyOpen();
+// Closes the Pip-Boy through Fallout 3's own InterfaceManager::ClosePipboy (0x0061E080),
+// lowering the arm and clearing PipBoyManager state cleanly (never via CloseAllMenus).
+bool closePipBoy();
+// Sets PipBoyManager's deferred reset flag (same as the ResetPipboyManager script command).
+bool resetPipboyManager();
+
+struct UiDiagState {
+  uint8_t disabledControls = 0;  // PlayerCharacter+0x5DC
+  uint32_t pipboyState = 0;      // InterfaceManager+0x4BC (0=closed, 3=open, 4=closing)
+  uint8_t pipboyIsOpen = 0;      // PipBoyManager+0x28
+  uint32_t menuMode = 0;         // InterfaceManager+0x0C
+  bool pipboyMenuVis = false;
+  bool anyMenuOpen = false;
+};
+UiDiagState readUiDiag();
 // True while StartMenu is open as the Main Menu (flags bit 0 == 0; false on the in-game pause menu).
 bool isAtMainMenu();
 // True while Fallout 3's LoadingMenu (0x03EF) is visible.
@@ -188,6 +203,7 @@ bool teleportPlayerTo(uint32_t worldspaceId, uint32_t cellId, const float pos[3]
 
 // ——— Quests ———
 
+uint16_t getQuestStage(uint32_t questId);
 bool setQuestRunning(uint32_t questId, bool running);
 bool setQuestStage(uint32_t questId, uint16_t stage);
 bool setQuestCompleted(uint32_t questId, bool completed);

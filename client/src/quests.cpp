@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "fo3coop/log.h"
+#include "fo3coop/quest_sync.h"
 #include "game.h"
 #include "patch.h"
 
@@ -30,6 +31,7 @@ constexpr uintptr_t kObjDispCall1 = 0x0052DC74;        // Cmd_SetObjectiveDispla
 constexpr uintptr_t kObjDispCall2 = 0x0052DC81;        // Cmd_SetObjectiveDisplayed (clear)
 
 constexpr uintptr_t kFormRefId = 0x0C;
+constexpr uintptr_t kQuestCurrentStage = 0x60;  // uint8_t currentStage (RE: TESQuest::SetStage 0x0055CA09)
 constexpr uintptr_t kObjIndex = 0x04;
 constexpr uintptr_t kObjQuest = 0x10;
 
@@ -47,7 +49,8 @@ SetStatusFn gObjStatusNext[4] = {};
 
 struct HookState {
   bool active = false;
-  bool applyingRemote = false;
+  int applyingRemoteDepth = 0;
+  QuestStageTracker stageTracker;
   Quests::ProposeFn propose;
 } gQ;
 
@@ -60,6 +63,18 @@ uint32_t readFormId(void* form) {
     return readFormIdUnsafe(form);
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     return 0;
+  }
+}
+
+uint16_t readQuestStageUnsafe(void* quest) {
+  return quest ? *reinterpret_cast<const uint8_t*>(reinterpret_cast<uintptr_t>(quest) + kQuestCurrentStage) : 0u;
+}
+
+uint16_t readQuestStage(void* quest) {
+  __try {
+    return readQuestStageUnsafe(quest);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return 0u;
   }
 }
 
@@ -80,16 +95,17 @@ bool readObjInfo(void* obj, uint32_t& questId, uint32_t& index) {
   }
 }
 
-void publishStage(void* quest, uint16_t stage) {
-  if (!gQ.active || gQ.applyingRemote || !gQ.propose) return;
+void publishStage(void* quest, uint16_t prevStage, uint16_t stage) {
+  if (!gQ.active || gQ.applyingRemoteDepth > 0 || !gQ.propose) return;
   const uint32_t qid = readFormId(quest);
   if (!qid) return;
-  LOG_INFO("quest: local SetStage %08X -> %u", qid, stage);
+  if (!gQ.stageTracker.shouldPublishLocal(qid, prevStage, stage)) return;
+  LOG_INFO("quest: local SetStage %08X -> %u (was %u)", qid, stage, prevStage);
   gQ.propose(EventKind::QuestStage, QuestStageEvent{qid, stage}.encode());
 }
 
 void publishStart(void* quest) {
-  if (!gQ.active || gQ.applyingRemote || !gQ.propose) return;
+  if (!gQ.active || gQ.applyingRemoteDepth > 0 || !gQ.propose) return;
   const uint32_t qid = readFormId(quest);
   if (!qid) return;
   LOG_INFO("quest: local StartQuest %08X", qid);
@@ -97,7 +113,7 @@ void publishStart(void* quest) {
 }
 
 void publishComplete(void* quest) {
-  if (!gQ.active || gQ.applyingRemote || !gQ.propose) return;
+  if (!gQ.active || gQ.applyingRemoteDepth > 0 || !gQ.propose) return;
   const uint32_t qid = readFormId(quest);
   if (!qid) return;
   LOG_INFO("quest: local CompleteQuest %08X", qid);
@@ -105,7 +121,7 @@ void publishComplete(void* quest) {
 }
 
 void publishObjective(void* obj, QuestObjectiveOp op, bool value) {
-  if (!gQ.active || gQ.applyingRemote || !gQ.propose) return;
+  if (!gQ.active || gQ.applyingRemoteDepth > 0 || !gQ.propose) return;
   uint32_t qid = 0, idx = 0;
   if (!readObjInfo(obj, qid, idx)) return;
   LOG_INFO("quest: local objective %08X #%u %s=%d", qid, idx, op == QuestObjectiveOp::Displayed ? "displayed" : "completed", value ? 1 : 0);
@@ -113,14 +129,16 @@ void publishObjective(void* obj, QuestObjectiveOp op, bool value) {
 }
 
 bool __fastcall onSetStage1(void* quest, void* /*edx*/, uint16_t stage) {
+  const uint16_t prevStage = readQuestStage(quest);
   const bool ok = gSetStageNext1(quest, stage);
-  if (ok) publishStage(quest, stage);
+  if (ok) publishStage(quest, prevStage, stage);
   return ok;
 }
 
 bool __fastcall onSetStage2(void* quest, void* /*edx*/, uint16_t stage) {
+  const uint16_t prevStage = readQuestStage(quest);
   const bool ok = gSetStageNext2(quest, stage);
-  if (ok) publishStage(quest, stage);
+  if (ok) publishStage(quest, prevStage, stage);
   return ok;
 }
 
@@ -165,9 +183,9 @@ void __fastcall onObjDispClear(void* obj, void* /*edx*/, uint32_t status) {
 }
 
 struct RemoteGuard {
-  bool& flag;
-  explicit RemoteGuard(bool& f) : flag(f) { flag = true; }
-  ~RemoteGuard() { flag = false; }
+  int& depth;
+  explicit RemoteGuard(int& d) : depth(d) { ++depth; }
+  ~RemoteGuard() { --depth; }
 };
 
 }  // namespace
@@ -193,11 +211,12 @@ void Quests::setActive(bool active) {
   gQ.active = active;
 }
 
+void Quests::reset() { gQ.stageTracker.reset(); }
+
 void Quests::onEvent(const EventCommit& e, uint8_t mySlot) {
   if (e.origin == mySlot) return;  // already ran locally
   const auto kind = static_cast<EventKind>(e.kind);
-  RemoteGuard guard(gQ.applyingRemote);
-  applyingRemote_ = true;
+  RemoteGuard guard(gQ.applyingRemoteDepth);
 
   switch (kind) {
     case EventKind::QuestStart: {
@@ -211,8 +230,13 @@ void Quests::onEvent(const EventCommit& e, uint8_t mySlot) {
     case EventKind::QuestStage: {
       QuestStageEvent q;
       if (QuestStageEvent::decode(e.payload, q)) {
+        const uint16_t curStage = game::getQuestStage(q.questId);
+        if (!gQ.stageTracker.shouldApplyRemote(q.questId, curStage, q.stage)) {
+          LOG_INFO("quest: skipped remote SetStage %08X -> %u from slot %u (current=%u)", q.questId, q.stage, e.origin, curStage);
+          break;
+        }
         const bool ok = game::setQuestStage(q.questId, q.stage);
-        LOG_INFO("quest: remote SetStage %08X -> %u from slot %u (%s)", q.questId, q.stage, e.origin, ok ? "ok" : "failed");
+        LOG_INFO("quest: remote SetStage %08X -> %u from slot %u (was %u, %s)", q.questId, q.stage, e.origin, curStage, ok ? "ok" : "failed");
       }
       break;
     }
@@ -236,5 +260,4 @@ void Quests::onEvent(const EventCommit& e, uint8_t mySlot) {
     default:
       break;
   }
-  applyingRemote_ = false;
 }
