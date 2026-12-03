@@ -847,15 +847,16 @@ void NativeUI::frame(bool active, const std::vector<Puppets::TagInfo>& tags, con
     if (dialogue.lines.empty()) {
       std::snprintf(dlgSnap.body, sizeof dlgSnap.body, "In conversation...");
     } else {
-      std::string combined;
-      const size_t start = dialogue.lines.size() > 3 ? dialogue.lines.size() - 3 : 0;
-      for (size_t i = start; i < dialogue.lines.size(); ++i) {
-        const auto& ln = dialogue.lines[i];
-        if (!combined.empty()) combined += "\n";
-        if (ln.isPlayer)
-          combined += "> " + ln.speaker + ": " + ln.text;
-        else
-          combined += ln.speaker + ": " + ln.text;
+      auto fmtLine = [](const Overlay::DialogueLine& ln) {
+        return ln.isPlayer ? ("> " + ln.speaker + ": " + ln.text) : (ln.speaker + ": " + ln.text);
+      };
+      // Show the last 2 lines (e.g. teammate's choice + NPC's reply), falling back to the latest
+      // line alone when two long paragraphs would make the HUD panel too tall.
+      const size_t n = dialogue.lines.size();
+      std::string combined = fmtLine(dialogue.lines[n - 1]);
+      if (n >= 2) {
+        const std::string prev = fmtLine(dialogue.lines[n - 2]);
+        if (prev.size() + combined.size() <= 240) combined = prev + "\n" + combined;
       }
       std::strncpy(dlgSnap.body, combined.c_str(), sizeof(dlgSnap.body) - 1);
       dlgSnap.body[sizeof(dlgSnap.body) - 1] = '\0';
