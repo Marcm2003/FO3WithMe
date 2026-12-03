@@ -351,6 +351,7 @@ std::vector<Puppets::TagInfo> Puppets::overlayTags(const game::PlayerSnapshot& m
     if (!p.shown.valid) continue;
     TagInfo t;
     t.slot = slot;
+    t.refId = p.refId;
     t.name = p.name.empty() ? ("Player " + std::to_string(slot)) : p.name;
     t.talkingTo = p.talkingNpcName;
     for (int i = 0; i < 3; ++i) t.worldPos[i] = p.shown.pos[i];

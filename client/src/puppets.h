@@ -22,6 +22,7 @@ public:
 
   struct TagInfo {
     uint8_t slot = 0;
+    uint32_t refId = 0;  // live puppet TESObjectREFR id for 0-lag Bip01 Head lookup at render time
     std::string name;
     std::string talkingTo;  // non-empty when talking to an NPC
     float worldPos[3] = {0, 0, 0};

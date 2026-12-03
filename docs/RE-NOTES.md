@@ -162,8 +162,9 @@ RE, 2026-12-02:
 | `g_niRenderer` (`NiDX9Renderer**`) | `0x0108F048` | data | RE: `NiRenderer::ctor` (`0x00828522`) |
 | `NiDX9Renderer::m_pkD3DDevice9` (`IDirect3DDevice9*`) | `renderer + 0x288` | field | RE: `NiDX9Renderer::Do_EndFrame` (`0x0086E76C`) |
 | `NiDX9Renderer::Do_EndFrame` vtable slot | `0x00E29184` (`vtbl+0x180`, target `0x0086E760`) | vtable | RE: calls `IDirect3DDevice9::EndScene` (`+0xA8`); hooking this runs right before `EndScene` |
-| `g_worldSceneGraph` (`SceneGraph**`) | `0x0107A224` | data | RE: `0x0077B958`; `NiCamera*` at `sceneGraph + 0xAC` |
-| `NiCamera::WorldPtToScreenPt(pt, &x, &y, zeroTol)` | `0x0083A030` | thiscall | RE: `0x0077B970`, `0x00689475`; returns `bool`, `x,y` in `[0,1]` (`y=0` bottom, `y=1` top) |
+| `g_worldSceneGraph` (`SceneGraph**`) | `0x0107A224` | data | RE: `0x0077B958`; `NiCamera*` at `sceneGraph + 0xAC`, `fCurrentFOV` at `+0xBC` |
+| `NiCamera::WorldPtToScreenPt(pt, &x, &y, zeroTol)` | `0x0083A030` | thiscall | RE: `0x0077B970`, `0x00689475`; uses `m_aafWorldToCam` (`cam + 0x9C`, 4x4 row-major) & `m_kViewFrustum.top` (`+0xE4`, `= 0.75 * tan(fov/2)` via `SceneGraph::SetCameraFOV` `0x00AAEAF0`) |
+| `PlayerCharacter::fWorldFOV` / `f1stPersonFOV` & `g_vatsCameraMode` | `player + 0x5D0` / `+0x5D4` (`float`), `0x0108D0A0` (`u32`, `4`=VATS) | field/data | RE: `0x0077B100` (`fDefaultWorldFOV` `0x0116DA00` → `+0x5D0`, `fDefault1stPersonFOV` `0x0116DA0C` → `+0x5D4`); `Main::DrawFirstPersonGeometry` (`0x006E6A40` → `0x006E71BD`) leaves `g_worldSceneGraph->camera` at 1st-person FOV (`55°`) before `Do_EndFrame`, so world projection rescales NDC by `cam->frustum.top / (0.75 * tan(fWorldFOV/2))` |
 
 ### Shared Quests (`client/src/quests.cpp`)
 

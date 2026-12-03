@@ -28,8 +28,8 @@ EndFrameFn gNextEndFrame = nullptr;
 
 // Fallout 3 units: ~64 units ≈ 1 meter.
 constexpr float kUnitsPerMeter = 64.0f;
-constexpr float kHeadBoneLiftZ = 14.0f;       // ~22 cm above Bip01 Head center
-constexpr float kFallbackHeadOffsetZ = 92.0f; // fallback if 3D head bone not ready yet
+constexpr float kHeadBoneLiftZ = 18.0f;        // above Bip01 Head origin (scaled by actor scale)
+constexpr float kFallbackHeadOffsetZ = 120.0f; // fallback if 3D head bone not ready yet (scaled)
 
 constexpr D3DCOLOR kColShadow = D3DCOLOR_ARGB(220, 0, 0, 0);
 constexpr D3DCOLOR kColSubWhite = D3DCOLOR_ARGB(250, 245, 245, 238);
@@ -534,15 +534,24 @@ void renderOverlay(IDirect3DDevice9* dev) {
 
   // 1. Official-style 3D nametag anchored directly above each teammate's live Bip01 Head bone.
   if (hudVisible && showNametags) {
+    static bool loggedFirstTag = false;
     for (const auto& tag : tags) {
       if (!tag.samePlace) continue;
+      // Read Bip01 Head right here in Do_EndFrame (after the engine updated all bone transforms
+      // for the frame being presented) so there is zero 1-frame motion lag.
+      float liveHead[3] = {0.0f, 0.0f, 0.0f};
+      const bool hasLiveHead = (tag.refId != 0) && game::readRefHeadPos(game::findRef(tag.refId), liveHead);
+      const float sc = tag.scale > 0.2f ? tag.scale : 1.0f;
       float anchor[3];
-      if (tag.hasHeadPos) {
+      if (hasLiveHead) {
+        anchor[0] = liveHead[0];
+        anchor[1] = liveHead[1];
+        anchor[2] = liveHead[2] + kHeadBoneLiftZ * sc;
+      } else if (tag.hasHeadPos) {
         anchor[0] = tag.headPos[0];
         anchor[1] = tag.headPos[1];
-        anchor[2] = tag.headPos[2] + kHeadBoneLiftZ;
+        anchor[2] = tag.headPos[2] + kHeadBoneLiftZ * sc;
       } else {
-        const float sc = tag.scale > 0.2f ? tag.scale : 1.0f;
         anchor[0] = tag.worldPos[0];
         anchor[1] = tag.worldPos[1];
         anchor[2] = tag.worldPos[2] + kFallbackHeadOffsetZ * sc;
@@ -550,6 +559,12 @@ void renderOverlay(IDirect3DDevice9* dev) {
 
       float nx = 0, ny = 0;
       if (!game::worldToScreen(anchor, nx, ny)) continue;
+      if (!loggedFirstTag) {
+        loggedFirstTag = true;
+        LOG_INFO("nametag anchor: %s liveHead=%d cachedHead=%d scale=%.2f anchor=(%.1f,%.1f,%.1f) feetZ=%.1f screen=(%.3f,%.3f)",
+                 tag.name.c_str(), hasLiveHead ? 1 : 0, tag.hasHeadPos ? 1 : 0, sc, anchor[0], anchor[1], anchor[2], tag.worldPos[2], nx,
+                 ny);
+      }
 
       const float sx = nx * W;
       const float sy = (1.0f - ny) * H;

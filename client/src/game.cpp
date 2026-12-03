@@ -18,6 +18,7 @@ constexpr uintptr_t kThePlayer = 0x0107A104;             // PlayerCharacter**
 constexpr uintptr_t kDataHandler = 0x0106CDCC;           // DataHandler**
 constexpr uintptr_t kNiRenderer = 0x0108F048;            // NiDX9Renderer**
 constexpr uintptr_t kWorldSceneGraph = 0x0107A224;       // SceneGraph**
+constexpr uintptr_t kVatsCameraMode = 0x0108D0A0;        // uint32_t (4 = VATS camera active)
 constexpr uintptr_t kInterfaceManager = 0x01075B24;      // InterfaceManager**
 constexpr uintptr_t kHudMainMenu = 0x010762B4;           // HUDMainMenu**
 constexpr uintptr_t kHudColorData = 0x01075B78;          // Setting uHUDColor:Interface .data.u (RGBA)
@@ -77,7 +78,6 @@ constexpr uintptr_t kExtraSetLookTarget = 0x00410250;    // thiscall void (Extra
 constexpr uintptr_t kActorClearLook = 0x006F8E10;        // thiscall void (Actor*)
 constexpr uintptr_t kDisableRef = 0x00518F70;            // void (ref, bool fadeOut)
 constexpr uintptr_t kCmdMarkForDelete = 0x00539E80;      // Cmd_MarkForDelete_Execute: uses only thisObj
-constexpr uintptr_t kWorldPtToScreenPt = 0x0083A030;     // thiscall bool (NiCamera*, const float[3], float*, float*, float)
 constexpr uintptr_t kQuestSetRunning = 0x0055C690;       // thiscall void (TESQuest*, bool)
 constexpr uintptr_t kQuestSetStage = 0x0055C9C0;         // thiscall bool (TESQuest*, uint16_t)
 constexpr uintptr_t kQuestSetCompleted = 0x0055C6B0;     // thiscall void (TESQuest*, bool)
@@ -124,7 +124,8 @@ constexpr uintptr_t kActorProcess = 0x60;
 constexpr uintptr_t kActorForceSneak = 0x119;
 constexpr uintptr_t kActorMover = 0x184;
 constexpr uintptr_t kActorMoverFlags = 0x3C;
-constexpr uintptr_t kPlayerDisabledControls = 0x5DC;  // uint8_t bitmask (GetPlayerControlsDisabled)
+constexpr uintptr_t kPlayerWorldFov = 0x5D0;            // float world FOV in degrees (fDefaultWorldFOV / zoom)
+constexpr uintptr_t kPlayerDisabledControls = 0x5DC;    // uint8_t bitmask (GetPlayerControlsDisabled)
 constexpr uintptr_t kCellObjectList = 0xAC;
 constexpr uintptr_t kCellWorldSpace = 0xC0;
 
@@ -170,6 +171,8 @@ constexpr uint32_t kTileHeight = 0x0FB0;
 constexpr uint32_t kTileWidth = 0x0FB1;
 constexpr uintptr_t kRendererD3D9Device = 0x288;
 constexpr uintptr_t kSceneGraphCamera = 0xAC;
+constexpr uintptr_t kNiCamWorldToCam = 0x9C;   // float[4][4] row-major view*proj matrix
+constexpr uintptr_t kNiCamFrustumTop = 0xE4;   // float frustum top = 0.75 * tan(curFov / 2)
 
 constexpr uint32_t kFlagDeleted = 0x20;
 constexpr uint32_t kFlagQuestItem = 0x400;
@@ -178,6 +181,7 @@ constexpr uint32_t kFlagDontSave = 0x4000;
 constexpr uint32_t kAvHealth = 0x10;
 
 constexpr float kRadToDeg = 57.2957795f;
+constexpr float kDegToRad = 0.0174532925f;
 
 using QueueUIMessageFn = bool(__cdecl*)(const char* msg, uint32_t emotion, const char* ddsPath, const char* soundName, float seconds);
 using ShowMessageBoxFn = bool(__cdecl*)(const char* body, int unk1, const char* title, void(__cdecl* cb)(), int unk2, int flags, ...);
@@ -229,7 +233,6 @@ using ExtraSetLookFn = void(__thiscall*)(void* extraList, void* target);
 using DisableRefFn = void(__cdecl*)(void* ref, bool fadeOut);
 using CmdExecuteFn = bool(__cdecl*)(void* paramInfo, void* scriptData, void* thisObj, void* containingObj, void* scriptObj, void* eventList,
                                     double* result, uint32_t* opcodeOffsetPtr);
-using WorldToScreenFn = bool(__thiscall*)(void* camera, const float* pt, float* outX, float* outY, float zeroTol);
 using QuestBoolFn = void(__thiscall*)(void* quest, bool value);
 using QuestSetStageFn = bool(__thiscall*)(void* quest, uint16_t stage);
 using QuestGetObjFn = void*(__thiscall*)(void* quest, uint32_t index);
@@ -761,9 +764,46 @@ size_t refsInPlayerCellUnsafe(uint32_t baseFormId, uint32_t* refIds, size_t capa
 bool worldToScreenUnsafe(const float* worldPos, float& normX, float& normY) {
   const auto sg = *reinterpret_cast<const uintptr_t*>(kWorldSceneGraph);
   if (!sg) return false;
-  void* cam = at<void*>(sg, kSceneGraphCamera);
+  const auto cam = at<uintptr_t>(sg, kSceneGraphCamera);
   if (!cam) return false;
-  return reinterpret_cast<WorldToScreenFn>(kWorldPtToScreenPt)(cam, worldPos, &normX, &normY, 1e-5f);
+
+  const auto* m = reinterpret_cast<const float*>(cam + kNiCamWorldToCam);
+  const float x = worldPos[0];
+  const float y = worldPos[1];
+  const float z = worldPos[2];
+
+  const float w = m[12] * x + m[13] * y + m[14] * z + m[15];
+  if (!(w > 1e-4f)) return false;
+
+  float ndcX = (m[0] * x + m[1] * y + m[2] * z + m[3]) / w;
+  float ndcY = (m[4] * x + m[5] * y + m[6] * z + m[7]) / w;
+
+  // Main::DrawFirstPersonGeometry (0x006E6A40 -> 0x006E71BD) leaves g_worldSceneGraph->camera
+  // set to PlayerCharacter::f1stPersonFOV (+0x5D4, default 55 deg) right before Do_EndFrame.
+  // SceneGraph::SetCameraFOV (0x00AAEAF0) sets frustum.top = 0.75 * tan(fov / 2) and scales both
+  // X and Y frustum bounds linearly with tan(fov / 2), so rescaling NDC by curTop / worldTop
+  // recovers the exact 3D world projection without touching game camera state.
+  if (*reinterpret_cast<const uint32_t*>(kVatsCameraMode) != 4u) {
+    const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+    if (player) {
+      const float worldFov = at<float>(player, kPlayerWorldFov);
+      const float curTop = at<float>(cam, kNiCamFrustumTop);
+      if (worldFov >= 15.0f && worldFov <= 150.0f && curTop > 0.05f && curTop < 10.0f) {
+        const float worldTop = 0.75f * std::tan(worldFov * 0.5f * kDegToRad);
+        if (worldTop > 0.05f) {
+          const float fovScale = curTop / worldTop;
+          ndcX *= fovScale;
+          ndcY *= fovScale;
+        }
+      }
+    }
+  }
+
+  if (!std::isfinite(ndcX) || !std::isfinite(ndcY)) return false;
+  if (ndcX < -1.0f || ndcX > 1.0f || ndcY < -1.0f || ndcY > 1.0f) return false;
+  normX = 0.5f + 0.5f * ndcX;
+  normY = 0.5f + 0.5f * ndcY;
+  return true;
 }
 
 void* getD3D9DeviceUnsafe() {
