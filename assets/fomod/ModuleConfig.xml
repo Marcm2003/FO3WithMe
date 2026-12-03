@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+  <moduleName>FO3WithMe - Fallout 3 Online Co-op</moduleName>
+  <moduleImage path="fomod\banner.jpg" />
+
+  <installSteps order="Explicit">
+    <installStep name="Installation">
+      <optionalFileGroups order="Explicit">
+        <group name="Core Co-op Mod (Required)" type="SelectAll">
+          <plugins order="Explicit">
+            <plugin name="FO3WithMe Core + Launcher">
+              <description>Installs:
+- FOSE\Plugins\fo3coop_fose.dll (FOSE 1.3 beta 2 co-op plugin)
+- Menus\FO3Coop\ &amp; Textures\Interface\ (native Pip-Boy DATA -> Online tab, Start Menu badge &amp; loading slide)
+- FO3WithMe\ (FO3WithMe-Launcher.exe, fo3coop.exe, fo3coop-server.exe, setup scripts &amp; docs)
+
+After deploying in Vortex / MO2, launch co-op sessions from:
+  Fallout 3 goty\Data\FO3WithMe\FO3WithMe-Launcher.exe
+(Tip: add it as a Tool on your Vortex Dashboard for 1-click launching!)</description>
+              <image path="fomod\banner.jpg" />
+              <files>
+                <file source="fo3coop_fose.dll" destination="FOSE\Plugins\fo3coop_fose.dll" priority="0" />
+                <folder source="assets\menus\FO3Coop" destination="Menus\FO3Coop" priority="0" />
+                <folder source="assets\textures\Interface" destination="Textures\Interface" priority="0" />
+                <file source="FO3WithMe-Launcher.exe" destination="FO3WithMe\FO3WithMe-Launcher.exe" priority="0" />
+                <file source="fo3coop.exe" destination="FO3WithMe\fo3coop.exe" priority="0" />
+                <file source="fo3coop-server.exe" destination="FO3WithMe\fo3coop-server.exe" priority="0" />
+                <file source="README.md" destination="FO3WithMe\README.md" priority="0" />
+                <file source="LICENSE" destination="FO3WithMe\LICENSE" priority="0" />
+                <folder source="scripts" destination="FO3WithMe\scripts" priority="0" />
+                <folder source="docs" destination="FO3WithMe\docs" priority="0" />
+              </files>
+              <typeDescriptor>
+                <type name="Required" />
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+
+        <group name="Optional Visuals Preset" type="SelectAny">
+          <plugins order="Explicit">
+            <plugin name="Remaster ReShade Preset Files (Recommended)">
+              <description>Includes the FO3Coop-Remaster.ini and ReShade.ini preset files inside Data\FO3WithMe\visuals\ so you can enable optional ReShade 6.8 SSGI + Reflections directly from FO3WithMe-Launcher.exe at any time. Purely local; does not alter Fallout 3's original color palette.</description>
+              <image path="fomod\banner.jpg" />
+              <files>
+                <folder source="visuals" destination="FO3WithMe\visuals" priority="0" />
+              </files>
+              <typeDescriptor>
+                <type name="Recommended" />
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+</config>

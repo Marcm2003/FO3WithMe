@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Prepares a Fallout 3 GOTY (Steam) install for FO3 Co-op. Safe to run again: every step checks
   first and skips what is already done.
@@ -117,8 +117,7 @@ Ok "installed ($fose)"
 Step 'FO3 Co-op plugin and load order'
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Build) {
-  foreach ($c in 'Release', 'Debug') {
-    $d = Join-Path $repo "build\win32\bin\$c"
+  foreach ($d in $repo, (Join-Path $repo 'build\win32\bin\Release'), (Join-Path $repo 'build\win32\bin\Debug')) {
     if (Test-Path (Join-Path $d 'fo3coop.exe')) { $Build = $d; break }
   }
 }

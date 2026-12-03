@@ -351,10 +351,14 @@ std::optional<fs::path> findGameDir() {
 #ifdef _WIN32
   if (auto p = regString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Bethesda Softworks\\Fallout3", L"Installed Path"); p && hasExe(*p))
     return fs::path(*p);
-  // Proton / portable fallback: check next to the launcher or current working directory.
-  if (const fs::path exeDir = executableDir(); !exeDir.empty()) {
-    if (hasExe(exeDir)) return exeDir;
-    if (hasExe(exeDir.parent_path())) return exeDir.parent_path();
+  // Proton / Vortex / portable fallback: walk up from the launcher directory (e.g. Data\FO3WithMe\)
+  // and check the current working directory.
+  if (fs::path probe = executableDir(); !probe.empty()) {
+    for (int i = 0; i < 4; ++i) {
+      if (hasExe(probe)) return probe;
+      if (!probe.has_parent_path() || probe == probe.parent_path()) break;
+      probe = probe.parent_path();
+    }
   }
   std::error_code ec;
   if (const fs::path cwd = fs::current_path(ec); !ec && hasExe(cwd)) return cwd;

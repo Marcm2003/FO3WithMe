@@ -67,12 +67,18 @@
   <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
 </div>
 
-## Quick Start (Recommended — Launcher)
+## Quick Start (Windows — Manual or Vortex / MO2)
 
-1. Download **`FO3WithMe-0.1.6-win32.zip`** from [**Releases**](https://github.com/Marcm2003/FO3WithMe/releases/latest) and extract it anywhere.
+### Option A — Manual Extract (Recommended)
+1. Download **`FO3WithMe-0.1.6-win32.zip`** from [**Releases**](https://github.com/Marcm2003/FO3WithMe/releases/latest) (or Nexus Mods) and extract it anywhere.
 2. Start Fallout 3 once from Steam (verify all 5 DLCs are checked in *Data Files*), then double-click **`FO3WithMe-Launcher.exe`**.
 3. Pick your Fallout 3 folder (auto-detected for Steam) and click **`Auto Setup / Fix`** once — it downgrades `Fallout3.exe` `1.7.0.4 → 1.7.0.3` (backing up the original), installs FOSE 1.3 beta 2, installs the plugin & native UI menus/textures, and fixes the DLC load order.
 4. Enter your player name, choose **Host Session** (copy your IP to share with friends over LAN, port-forwarded UDP `7850`, or Tailscale/WireGuard) or **Join Session**, and click **`LAUNCH FALLOUT 3`**.
+
+### Option B — Vortex / Mod Organizer 2 (FOMOD Installer)
+1. Click **Mod Manager Download** on Nexus Mods (or drag **`FO3WithMe-0.1.6-win32.zip`** into Vortex / MO2) — the built-in FOMOD wizard automatically installs `Data\FOSE\Plugins\fo3coop_fose.dll`, the Pip-Boy UI menus/textures, and the launcher into `Data\FO3WithMe\`.
+2. Deploy mods, then run **`Fallout 3 goty\Data\FO3WithMe\FO3WithMe-Launcher.exe`** (tip: add it as a Tool on your Vortex Dashboard for 1-click launching!).
+3. Click **`Auto Setup / Fix`** once if you haven't downgraded to `1.7.0.3` / installed FOSE `1.3 beta 2` yet, then **`LAUNCH FALLOUT 3`**.
 
 ### Linux & Steam Deck (Steam Proton)
 
