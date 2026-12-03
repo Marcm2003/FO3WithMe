@@ -40,6 +40,7 @@ constexpr uintptr_t kLoadingSlideFmtCall = 0x00658A01;     // call BSStringT::Fo
 constexpr uintptr_t kBSStringFormatExpected = 0x00403A00;  // cdecl void (BSStringT*, const char* fmt, ...)
 constexpr uintptr_t kGetTileMenu = 0x00BEAF00;             // cdecl TileMenu* (uint32_t menuType)
 constexpr uintptr_t kTileSetFloat = 0x00BEE190;            // thiscall void (Tile*, u32 trait, float, bool)
+constexpr uintptr_t kTileGetFloat = 0x00BECF40;            // thiscall float (Tile*, u32 trait)
 constexpr uintptr_t kTileSetString = 0x00BF11A0;           // thiscall void (Tile*, u32 trait, const char*, bool)
 constexpr uintptr_t kTileReadXML = 0x00BF37B0;             // thiscall Tile* (Tile* parent, const char* xmlPath)
 constexpr uintptr_t kAddTileFromTemplate = 0x00BFD250;     // thiscall Tile* (Menu*, Tile* parent, const char* tmpl, u32)
@@ -54,9 +55,12 @@ constexpr uintptr_t kHudTileHitPoints = 0x118;
 constexpr uintptr_t kHudCompHalfW = 0x1E4;
 constexpr uintptr_t kHudCompHalfDeg = 0x1E8;
 
+constexpr uint32_t kTileX = 0x0FA1;
 constexpr uint32_t kTileY = 0x0FA2;
 constexpr uint32_t kTileVisible = 0x0FA3;
 constexpr uint32_t kTileDepth = 0x0FAD;
+constexpr uint32_t kTileHeight = 0x0FB0;
+constexpr uint32_t kTileWidth = 0x0FB1;
 constexpr uint32_t kTileRed = 0x0FB2;
 constexpr uint32_t kTileGreen = 0x0FB3;
 constexpr uint32_t kTileBlue = 0x0FB4;
@@ -94,6 +98,7 @@ using GetTileMenuFn = void*(__cdecl*)(uint32_t menuType);
 using IsControllerModeFn = bool(__cdecl*)();
 using IfaceSetActiveTileFn = void(__thiscall*)(void* ifaceMgr, void* tile, uint32_t traitId, bool playSound);
 using TileSetFloatFn = void(__thiscall*)(void* tile, uint32_t traitId, float val, bool propagate);
+using TileGetFloatFn = float(__thiscall*)(void* tile, uint32_t traitId);
 using TileSetStringFn = void(__thiscall*)(void* tile, uint32_t traitId, const char* str, bool propagate);
 using TileReadXMLFn = void*(__thiscall*)(void* parent, const char* xmlPath);
 using AddTileFromTemplateFn = void*(__thiscall*)(void* menu, void* parent, const char* tmpl, uint32_t unk);
@@ -142,6 +147,7 @@ void* gTileDlgPanel = nullptr;
 void* gTileDlgHeader = nullptr;
 void* gTileDlgBody = nullptr;
 bool gDlgXmlTriedForHud = false;
+bool gDlgShownLogged = false;
 
 void* gLastMap = nullptr;
 void* gTilePartyStatus = nullptr;
@@ -481,6 +487,7 @@ void updateCompassAndDialogueGuarded(bool active, const CompassItem* items, size
       for (auto& t : gCompassTiles) t = nullptr;
       gTileDlgPanel = gTileDlgHeader = gTileDlgBody = nullptr;
       gDlgXmlTriedForHud = false;
+      gDlgShownLogged = false;
       return;
     }
     if (hud != gLastHud) {
@@ -488,6 +495,7 @@ void updateCompassAndDialogueGuarded(bool active, const CompassItem* items, size
       for (auto& t : gCompassTiles) t = nullptr;
       gTileDlgPanel = gTileDlgHeader = gTileDlgBody = nullptr;
       gDlgXmlTriedForHud = false;
+      gDlgShownLogged = false;
       gCacheDlgHeader[0] = '\0';
       gCacheDlgBody[0] = '\0';
     }
@@ -519,6 +527,15 @@ void updateCompassAndDialogueGuarded(bool active, const CompassItem* items, size
       if (dlg.visible) {
         setTileTextCached(gTileDlgHeader, gCacheDlgHeader, sizeof gCacheDlgHeader, dlg.header);
         setTileTextCached(gTileDlgBody, gCacheDlgBody, sizeof gCacheDlgBody, dlg.body);
+        if (!gDlgShownLogged) {
+          gDlgShownLogged = true;
+          const auto getF = reinterpret_cast<TileGetFloatFn>(kTileGetFloat);
+          LOG_INFO("native-ui: showing HUD dialogue panel (%s) x=%.0f y=%.0f w=%.0f h=%.0f vis=%.0f", dlg.header,
+                   getF(gTileDlgPanel, kTileX), getF(gTileDlgPanel, kTileY), getF(gTileDlgPanel, kTileWidth),
+                   getF(gTileDlgPanel, kTileHeight), getF(gTileDlgPanel, kTileVisible));
+        }
+      } else {
+        gDlgShownLogged = false;
       }
     }
 
@@ -697,6 +714,7 @@ void NativeUI::reset() {
   for (auto& t : gCompassTiles) t = nullptr;
   gTileDlgPanel = gTileDlgHeader = gTileDlgBody = nullptr;
   gDlgXmlTriedForHud = false;
+  gDlgShownLogged = false;
   gLastMap = nullptr;
   gTilePartyStatus = nullptr;
   gTileEmpty = nullptr;

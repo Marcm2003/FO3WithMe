@@ -28,7 +28,7 @@ constexpr uintptr_t kScreenHeight = 0x00F4CC50;          // int viewport height 
 constexpr uintptr_t kBip01HeadStr = 0x0106E7CC;          // NiFixedString* "Bip01 Head"
 constexpr uintptr_t kFindNodeByName = 0x00470700;        // cdecl NiAVObject* (NiNode*, NiFixedString*)
 constexpr uintptr_t kStartMenu = 0x010770AC;             // StartMenu**
-constexpr uintptr_t kMenuVisArray = 0x011793DB;          // bool[0x3C], indexed by menuType - 0x3E9
+constexpr uintptr_t kMenuVisArray = 0x011797C4;          // bool[0x3C], indexed by menuType - 0x3E9 (0x011793DB + 0x3E9)
 constexpr uintptr_t kGameHeap = 0x01090A78;              // GameHeap singleton
 constexpr uintptr_t kBarterMenu = 0x01075E6C;            // BarterMenu**
 constexpr uintptr_t kDialogMenu = 0x01076138;            // DialogMenu**
@@ -125,7 +125,8 @@ constexpr uintptr_t kActorForceSneak = 0x119;
 constexpr uintptr_t kActorMover = 0x184;
 constexpr uintptr_t kActorMoverFlags = 0x3C;
 constexpr uintptr_t kPlayerWorldFov = 0x5D0;            // float world FOV in degrees (fDefaultWorldFOV / zoom)
-constexpr uintptr_t kPlayerDisabledControls = 0x5DC;    // uint8_t bitmask (GetPlayerControlsDisabled)
+constexpr uintptr_t kPlayerDisabledControls = 0x5DC;    // uint8_t bitmask: 0x01=Move, 0x02=Look, 0x04=Pipboy, 0x08=Fight, 0x10=POV, 0x20=Rollover, 0x40=Sneak
+constexpr uint8_t kDisableMovementBit = 0x01u;
 constexpr uintptr_t kCellObjectList = 0xAC;
 constexpr uintptr_t kCellWorldSpace = 0xC0;
 
@@ -841,13 +842,11 @@ bool menuVisibleUnsafe(uint32_t menuType) {
 }
 
 bool isPipBoyOpenUnsafe() {
-  const bool menuOpen = menuVisibleUnsafe(kMenuStats) || menuVisibleUnsafe(kMenuInventory) || menuVisibleUnsafe(kMenuMap);
-  if (!menuOpen) return false;
   const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
   if (!iface) return false;
   const auto pip = at<uintptr_t>(iface, kIfacePipboyMgr);
-  if (pip && at<uint8_t>(pip, kPipboyIsOpen) == 0) return false;
-  return true;
+  if (!pip || at<uint8_t>(pip, kPipboyIsOpen) == 0) return false;
+  return menuVisibleUnsafe(kMenuStats) || menuVisibleUnsafe(kMenuInventory) || menuVisibleUnsafe(kMenuMap);
 }
 
 bool readDisplayMenuRectUnsafe(float& xFrac, float& yFrac, float& wFrac, float& hFrac) {
@@ -878,7 +877,7 @@ bool readDisplayMenuRectUnsafe(float& xFrac, float& yFrac, float& wFrac, float& 
 bool teleportPlayerToUnsafe(uint32_t worldspaceId, uint32_t cellId, const float* pos, float yaw) {
   void* player = *reinterpret_cast<void* const*>(kThePlayer);
   if (!player) return false;
-  if (at<uint8_t>(reinterpret_cast<uintptr_t>(player), kPlayerDisabledControls) != 0) return false;
+  if ((at<uint8_t>(reinterpret_cast<uintptr_t>(player), kPlayerDisabledControls) & kDisableMovementBit) != 0) return false;
 
   // Offset slightly behind the teammate so the two players do not overlap on arrival.
   float dstPos[3] = {
@@ -986,7 +985,7 @@ bool closeDialogMenuUnsafe() {
 bool isInCutsceneUnsafe() {
   const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
   if (!player) return false;
-  return at<uint8_t>(player, kPlayerDisabledControls) != 0;
+  return (at<uint8_t>(player, kPlayerDisabledControls) & kDisableMovementBit) != 0;
 }
 
 bool isAnyMenuOpenUnsafe() {

@@ -128,7 +128,7 @@ not added to `TESSaveLoadGame::AddCreatedForm`, plus `kFormFlags_DontSaveForm` `
 | `GetFormFullName(TESForm*)` | `0x004526E0` | cdecl | RE: `Cmd_RemoveItem_Execute` (`0x0053A72F`); RTTI cast to `TESFullName`, returns display name or `""` |
 | `ShowMessageBox` & `GetMessageBoxResult` | `0x00619700` / `0x00619750` | cdecl | RE: `Cmd_ShowMessage_Execute` (`0x0053DF47`) & callback `0x0051E270`; varargs buttons null-terminated, result at `ifaceMgr+0xE4` |
 | `OpenBarterMenu(Actor*, int)` & `g_barterMenu` | `0x00619B10` (`0x00634870`), `0x01075E6C` | cdecl/data | RE: `Cmd_ShowBarterMenu_Execute` (`0x0052A2D7`); `TESNPC::aiForm.servicesFlags` at `+0x9C` (`0xFFFFFFFF` enables all item categories) |
-| `PlayerCharacter::disabledControlsMask` | `player + 0x5DC` (`uint8_t`) | field | RE: `Cmd_GetPlayerControlsDisabled_Execute` (`0x00510C72`); non-zero during cutscenes/scripted sequences (Metro ride, VR pod, abductions) |
+| `PlayerCharacter::disabledControlsMask` | `player + 0x5DC` (`uint8_t`) | field | RE: `Cmd_GetPlayerControlsDisabled_Execute` (`0x00510C72`, bit table `0x00F50B00`); `0x01` Movement, `0x02` Looking, `0x04` Pipboy, `0x08` Fighting, `0x10` POV Switch, `0x20` Rollover Text, `0x40` Sneaking. Bit `0x01` (Movement) marks real cutscenes (Metro ride, VR pod, abductions); Vault 101 intro only disables Fighting/Sneaking/Pipboy while allowing free walking. |
 | `Actor::EquipItem(item, count, xData, unk1, lock, unk2)` | `0x007198E0` | thiscall | RE: `Cmd_EquipItem_Execute` (`0x0053D094`) |
 | `Actor::UnequipItem(item, count, xData, unk1, lock, unk2)` | `0x007133E0` | thiscall | RE: `Cmd_UnequipItem_Execute` (`0x0053D276`) |
 | `Actor::GetMovementFlags()` | `0x006F58B0` | thiscall | RE: `IsSneaking` eval (`0x00515299`); calls `ActorMover::GetMovementFlags` (`vtbl[0x20/4]` at `0x00E1E784` → `0x007DDAD0`, reads `ActorMover+0x3C`); `0x1` Fwd, `0x2` Back, `0x4` Left, `0x8` Right, `0x100` Walk, `0x200` Run, `0x400` Sneak, `0x800` Swim |
@@ -201,7 +201,7 @@ RE, 2026-12-02:
 | `ExtractArgs` | `0x00517950` | FOSE GameAPI.cpp |
 | `ConsoleManager::GetSingleton` | `0x0062B5D0` | FOSE GameAPI.cpp |
 | `g_interfaceManager` | `0x01075B24` | FOSE GameInterface.cpp |
-| `g_MenuVisibilityArray` (bool[0x3C]) | `0x011793DB` | FOSE GameInterface.cpp |
+| `g_MenuVisibilityArray` (bool[0x3C]) | `0x011797C4` (indexed by `menuType - 0x3E9`; folded base `0x011793DB + menuType`) | RE: `0x0061AD1D`, `0x00BFC1FF`, `0x00BFC39F`, `0x00BFD137` |
 | `g_OSGlobals` | `0x0107A0D4` | FOSE GameOSDepend.cpp |
 | `g_OSInputGlobals` | `0x011795C4` | FOSE GameOSDepend.cpp |
 

@@ -47,4 +47,5 @@ private:
   std::map<uint32_t, TrackedNpc> npcs_;
   uint64_t lastSendAt_ = 0;
   uint64_t lastFrameAt_ = 0;
+  uint32_t loggedCell_ = 0;
 };

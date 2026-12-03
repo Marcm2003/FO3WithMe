@@ -1,10 +1,9 @@
 <!-- FO3WithMe: Native Fallout 3 HUD spectated teammate dialogue box (injected into HUDMainMenu) -->
 <rect name="FO3Coop_DialoguePanel">
-	<id> &noglow_branch; </id>
 	<systemcolor> &hudmain; </systemcolor>
 	<visible> &false; </visible>
 	<locus> &true; </locus>
-	<depth> 15 </depth>
+	<depth> 9500 </depth>
 	<width> 760 </width>
 	<height> 172 </height>
 	<x>
@@ -25,7 +24,8 @@
 		<y> 0 </y>
 		<width> <copy src="parent()" trait="width"/> </width>
 		<height> <copy src="parent()" trait="height"/> </height>
-		<alpha> 185 </alpha>
+		<alpha> 195 </alpha>
+		<brightness> 128 </brightness>
 		<depth> 1 </depth>
 		<zoom> &scale; </zoom>
 	</image>
@@ -52,6 +52,7 @@
 		<font> 2 </font>
 		<x> 16 </x>
 		<y> 8 </y>
+		<alpha> 255 </alpha>
 		<depth> 4 </depth>
 		<string> IN CONVERSATION </string>
 	</text>
@@ -69,6 +70,7 @@
 		<font> 3 </font>
 		<x> 16 </x>
 		<y> 42 </y>
+		<alpha> 255 </alpha>
 		<wrapwidth> 728 </wrapwidth>
 		<depth> 4 </depth>
 		<string> </string>

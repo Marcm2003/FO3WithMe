@@ -65,6 +65,7 @@ void NpcSync::releaseAll() {
   npcs_.clear();
   lastSendAt_ = 0;
   lastFrameAt_ = 0;
+  loggedCell_ = 0;
 }
 
 void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, const game::PlayerSnapshot& me, uint32_t localDialogNpc,
@@ -90,6 +91,10 @@ void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, c
     batch.worldspace = me.worldspaceId;
     batch.cell = me.cellId;
     batch.npcs.assign(poses, poses + n);
+    if (loggedCell_ != me.cellId) {
+      loggedCell_ = me.cellId;
+      LOG_INFO("npcs: host syncing %zu NPC(s) in cell %08X", n, me.cellId);
+    }
     if (sendFn) sendFn(batch);
     return;
   }
@@ -130,6 +135,10 @@ void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, c
     if (!t.controlled) {
       game::setActorRestrained(ref, true);
       t.controlled = true;
+      if (loggedCell_ != me.cellId) {
+        loggedCell_ = me.cellId;
+        LOG_INFO("npcs: guest steering %zu NPC(s) from host in cell %08X", npcs_.size(), me.cellId);
+      }
     }
 
     const float dx = t.targetPos[0] - cur.pos[0];
