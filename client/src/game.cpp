@@ -152,8 +152,10 @@ constexpr uintptr_t kObjectiveStatus = 0x20;  // bit 0 = displayed, bit 1 = comp
 constexpr uint32_t kMenuMin = 0x03E9;
 constexpr uint32_t kMenuInventory = 0x03EA;
 constexpr uint32_t kMenuStats = 0x03EB;
+constexpr uint32_t kMenuLoading = 0x03EF;
 constexpr uint32_t kMenuStart = 0x03F5;
 constexpr uint32_t kMenuMap = 0x03FF;
+constexpr uintptr_t kStartMenuFlags = 0x1A0;  // bit 0x01: 0 = Main Menu, 1 = In-Game Pause Menu (RE: 0x006ED713, 0x006F3A10)
 
 // DialogMenu / HUD / Renderer / SceneGraph offsets.
 constexpr uintptr_t kDialogStage = 0x28;
@@ -849,6 +851,13 @@ bool isPipBoyOpenUnsafe() {
   return menuVisibleUnsafe(kMenuStats) || menuVisibleUnsafe(kMenuInventory) || menuVisibleUnsafe(kMenuMap);
 }
 
+bool isAtMainMenuUnsafe() {
+  const auto sm = *reinterpret_cast<const uintptr_t*>(kStartMenu);
+  return sm != 0 && (at<uint32_t>(sm, kStartMenuFlags) & 1u) == 0;
+}
+
+bool isLoadingMenuOpenUnsafe() { return menuVisibleUnsafe(kMenuLoading); }
+
 bool readDisplayMenuRectUnsafe(float& xFrac, float& yFrac, float& wFrac, float& hFrac) {
   if (!menuVisibleUnsafe(kMenuStart)) return false;
   if (*reinterpret_cast<const uintptr_t*>(kStartMenu) == 0) return false;
@@ -1238,6 +1247,8 @@ bool worldToScreenGuarded(const float* pt, float& x, float& y) { GUARDED(worldTo
 void* getD3D9DeviceGuarded() { GUARDED(getD3D9DeviceUnsafe(), nullptr) }
 bool readHudCompassRectGuarded(float& x, float& y, float& w, float& h) { GUARDED(readHudCompassRectUnsafe(x, y, w, h), false) }
 bool isPipBoyOpenGuarded() { GUARDED(isPipBoyOpenUnsafe(), false) }
+bool isAtMainMenuGuarded() { GUARDED(isAtMainMenuUnsafe(), false) }
+bool isLoadingMenuOpenGuarded() { GUARDED(isLoadingMenuOpenUnsafe(), false) }
 bool readDisplayMenuRectGuarded(float& x, float& y, float& w, float& h) { GUARDED(readDisplayMenuRectUnsafe(x, y, w, h), false) }
 bool teleportPlayerToGuarded(uint32_t ws, uint32_t cell, const float* pos, float yaw) {
   GUARDED(teleportPlayerToUnsafe(ws, cell, pos, yaw), false)
@@ -1440,6 +1451,8 @@ bool worldToScreen(const float worldPos[3], float& normX, float& normY) { return
 void* getD3D9Device() { return getD3D9DeviceGuarded(); }
 bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac) { return readHudCompassRectGuarded(xFrac, yFrac, wFrac, hFrac); }
 bool isPipBoyOpen() { return isPipBoyOpenGuarded(); }
+bool isAtMainMenu() { return isAtMainMenuGuarded(); }
+bool isLoadingMenuOpen() { return isLoadingMenuOpenGuarded(); }
 bool isInCutscene() { return isInCutsceneGuarded(); }
 bool isAnyMenuOpen() { return isAnyMenuOpenGuarded(); }
 bool isBarterMenuOpen() { return isBarterMenuOpenGuarded(); }

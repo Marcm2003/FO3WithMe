@@ -6,6 +6,7 @@
 
 #include "fo3coop/motion.h"
 #include "fo3coop/protocol.h"
+#include "fo3coop/remote_tracker.h"
 #include "game.h"
 
 // Remote players drawn as actors in this game (M1, "Ghosts").
@@ -58,6 +59,9 @@ public:
   // Looks up the latest known location of a remote player for Pip-Boy Online teleport.
   bool teleportTarget(uint8_t slot, uint32_t& worldspace, uint32_t& cell, float pos[3], float& yaw, std::string& name) const;
 
+  // True if `slot` has a valid recent state in the same space as `me`.
+  bool isSlotNearby(uint8_t slot, const game::PlayerSnapshot& me) const;
+
   // True if `refId` belongs to one of our remote player puppets (so we don't open NPC dialogue on them).
   bool isPuppetRef(uint32_t refId) const;
   uint8_t slotForPuppetRef(uint32_t refId) const;
@@ -68,7 +72,7 @@ public:
 
 private:
   struct Puppet {
-    fo3coop::MotionBuffer motion;
+    fo3coop::RemoteLocation loc;
     std::string name;
     fo3coop::PlayerLook look;
     bool hasLook = false;
@@ -77,8 +81,7 @@ private:
     uint32_t clonedBaseId = 0;
     uint32_t refId = 0;
     uint64_t retryAt = 0;
-    uint64_t lastStateAt = 0;
-    fo3coop::MotionFrame shown;
+    fo3coop::MotionFrame shown;  // what the live spawned puppet itself draws
 
     // Applied state on the live actor reference (so we only call engine fns on changes).
     std::vector<uint32_t> appliedEquipped;

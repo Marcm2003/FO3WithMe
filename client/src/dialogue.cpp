@@ -158,12 +158,13 @@ void __fastcall onSubtitleSetHook(void* tile, void* /*edx*/, uint32_t traitId, c
 }
 
 void Dialogue::install(SendTalkFn sendTalk, NameLookupFn nameOf, PuppetTalkFn onPuppetTalk, IsPuppetRefFn isPuppetRef,
-                       OnPuppetActivateFn onPuppetActivate) {
+                       OnPuppetActivateFn onPuppetActivate, IsSlotNearbyFn isSlotNearby) {
   sendTalk_ = std::move(sendTalk);
   nameOf_ = std::move(nameOf);
   onPuppetTalk_ = std::move(onPuppetTalk);
   isPuppetRef_ = std::move(isPuppetRef);
   onPuppetActivate_ = std::move(onPuppetActivate);
+  isSlotNearby_ = std::move(isSlotNearby);
   gDlg = this;
 
   gOpenDialogNext = reinterpret_cast<OpenDialogFn>(
@@ -236,7 +237,9 @@ void Dialogue::onTalk(const Talk& t) {
       conv.lines.clear();
       focusedRemoteNpc_ = t.npc;
       LOG_INFO("dialogue: %s started talking to %s (%08X)", conv.playerName.c_str(), conv.npcName.c_str(), t.npc);
-      game::notify((conv.playerName + " is talking to " + conv.npcName + ".").c_str(), 4.0f);
+      if (!isSlotNearby_ || isSlotNearby_(t.slot)) {
+        game::notify((conv.playerName + " is talking to " + conv.npcName + ".").c_str(), 4.0f);
+      }
       if (onPuppetTalk_) onPuppetTalk_(t.slot, t.npc, conv.npcName);
       break;
     }
@@ -310,8 +313,18 @@ void Dialogue::reset() {
 Overlay::DialogueBanner Dialogue::overlayBanner() const {
   Overlay::DialogueBanner b;
   if (remote_.empty()) return b;
+  auto canShow = [this](const RemoteConversation& c) { return !isSlotNearby_ || isSlotNearby_(c.slot); };
   auto it = remote_.find(focusedRemoteNpc_);
-  if (it == remote_.end()) it = remote_.begin();
+  if (it == remote_.end() || !canShow(it->second)) {
+    it = remote_.end();
+    for (auto cand = remote_.begin(); cand != remote_.end(); ++cand) {
+      if (canShow(cand->second)) {
+        it = cand;
+        break;
+      }
+    }
+    if (it == remote_.end()) return b;
+  }
   b.active = true;
   b.playerName = it->second.playerName;
   b.npcName = it->second.npcName;

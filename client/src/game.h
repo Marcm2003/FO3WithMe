@@ -148,6 +148,10 @@ bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac);
 
 // True while any Pip-Boy tab (Stats, Inventory, Data/Map) is open.
 bool isPipBoyOpen();
+// True while StartMenu is open as the Main Menu (flags bit 0 == 0; false on the in-game pause menu).
+bool isAtMainMenu();
+// True while Fallout 3's LoadingMenu (0x03EF) is visible.
+bool isLoadingMenuOpen();
 // True while Fallout 3 has disabled player controls (cutscenes, Metro ride, VR pod, abductions).
 bool isInCutscene();
 // True while a modal menu (Pip-Boy, Dialog, Barter, Pause, Message, Loading, etc.) is open.

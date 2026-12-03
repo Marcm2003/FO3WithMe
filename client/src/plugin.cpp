@@ -23,6 +23,7 @@
 #include "fo3coop/net_client.h"
 #include "fo3coop/session.h"
 #include "fo3coop/version.h"
+#include "fo3coop/world_presence.h"
 #include "fose_abi.h"
 #include "game.h"
 #include "interact.h"
@@ -96,6 +97,31 @@ std::string jsonEscape(const std::string& s) {
 
 ULONGLONG nowMs() { return GetTickCount64(); }
 
+const char* foseMessageName(uint32_t type) {
+  using M = fose::FOSEMessagingInterface;
+  switch (type) {
+    case M::kMessage_PostLoad: return "PostLoad";
+    case M::kMessage_ExitGame: return "ExitGame";
+    case M::kMessage_ExitToMainMenu: return "ExitToMainMenu";
+    case M::kMessage_LoadGame: return "LoadGame";
+    case M::kMessage_SaveGame: return "SaveGame";
+    case M::kMessage_Precompile: return "Precompile";
+    case M::kMessage_PreLoadGame: return "PreLoadGame";
+    case M::kMessage_ExitGame_Console: return "ExitGame_Console";
+    case M::kMessage_PostLoadGame: return "PostLoadGame";
+    case M::kMessage_PostPostLoad: return "PostPostLoad";
+    case M::kMessage_RuntimeScriptError: return "RuntimeScriptError";
+    case M::kMessage_DeleteGame: return "DeleteGame";
+    case M::kMessage_RenameGame: return "RenameGame";
+    case M::kMessage_RenameNewGame: return "RenameNewGame";
+    case M::kMessage_NewGame: return "NewGame";
+    case M::kMessage_DeleteGameName: return "DeleteGameName";
+    case M::kMessage_RenameGameName: return "RenameGameName";
+    case M::kMessage_RenameNewGameName: return "RenameNewGameName";
+    default: return "Unknown";
+  }
+}
+
 class Coop final : public SessionHooks {
 public:
   explicit Coop(Config c) : cfg_(std::move(c)) {}
@@ -126,7 +152,8 @@ public:
         [this](uint32_t refId) {
           const uint8_t slot = puppets_.slotForPuppetRef(refId);
           if (slot != kNoSlot) interact_.onActivatePlayer(slot, nowMs());
-        });
+        },
+        [this](uint8_t slot) { return hasLastPlayer_ && puppets_.isSlotNearby(slot, lastPlayer_); });
     Interact::Callbacks icb;
     icb.sendInteract = [this](const InteractMsg& m) { session_.sendInteract(m); };
     icb.sendParty = [this](const PartyMsg& m) { session_.sendParty(m); };
@@ -165,14 +192,26 @@ public:
     session_.update();
     if (!frame) return;
 
+    const ULONGLONG now = nowMs();
     game::PlayerSnapshot p;
-    const bool inWorld = worldLoaded_ && game::readPlayer(p) && p.cellId != 0;
+    const bool hasCell = game::readPlayer(p) && p.cellId != 0;
+    if (hasCell) {
+      lastPlayer_ = p;
+      hasLastPlayer_ = true;
+    } else {
+      hasLastPlayer_ = false;
+    }
+    if (world_.pollEnteredWorld(now, hasCell, game::isAtMainMenu(), game::isLoadingMenuOpen())) {
+      resetWorldState();
+      LOG_INFO("in the world (new game): cell %08X ws %08X", p.cellId, p.worldspaceId);
+    }
+
+    const bool inWorld = world_.worldLoaded() && hasCell;
     if (session_.isHost() && session_.connected()) {
       // M0/M1: no world sync — everyone plays their own save and sees the others (ROADMAP).
       session_.setHostStatus({inWorld, inWorld, false, "ghosts"});
     }
 
-    const ULONGLONG now = nowMs();
     const bool live = session_.phase() == Phase::Live;
     const bool active = inWorld && live;
     quests_.setActive(active);
@@ -321,40 +360,37 @@ public:
     puppets_.despawnAll("saving");
   }
 
+  void resetWorldState() {
+    lookSent_ = false;
+    NativeUI::reset();
+    interact_.reset();
+    npcs_.releaseAll();
+    puppets_.worldChanged();
+    dialogue_.reset();
+  }
+
   void onGameMessage(uint32_t type, void* data) {
     // FOSE 1.3b2 never sends PreLoadGame/PostLoadGame (their handlers have no callers). Loading
     // any save sends LoadGame (data: the .fos path) after the game has read it, then NewGame too
-    // when the save has no .fose cosave; starting a new game sends NewGame alone.
+    // when the save has no .fose cosave; starting a new game from the pause menu can deliver
+    // ExitToMainMenu after or without NewGame, so tick() also polls WorldPresence::pollEnteredWorld.
     using M = fose::FOSEMessagingInterface;
+    LOG_INFO("fose message: %u (%s) [worldLoaded=%d]", type, foseMessageName(type), world_.worldLoaded() ? 1 : 0);
     switch (type) {
       case M::kMessage_LoadGame:
-        worldLoaded_ = true;
-        lookSent_ = false;
-        NativeUI::reset();
-        interact_.reset();
-        npcs_.releaseAll();
-        puppets_.worldChanged();
-        dialogue_.reset();
+        world_.onLoadGame();
+        resetWorldState();
         LOG_INFO("save loaded: %s", data ? static_cast<const char*>(data) : "?");
         break;
       case M::kMessage_NewGame:
-        if (!worldLoaded_) LOG_INFO("new game");
-        worldLoaded_ = true;
-        lookSent_ = false;
-        NativeUI::reset();
-        interact_.reset();
-        npcs_.releaseAll();
-        puppets_.worldChanged();
-        dialogue_.reset();
+        if (!world_.worldLoaded()) LOG_INFO("new game");
+        world_.onNewGame();
+        resetWorldState();
         break;
       case M::kMessage_ExitToMainMenu:
-        worldLoaded_ = false;
-        lookSent_ = false;
-        NativeUI::reset();
-        interact_.reset();
-        npcs_.releaseAll();
-        puppets_.worldChanged();
-        dialogue_.reset();
+        world_.onExitToMainMenu(nowMs());
+        hasLastPlayer_ = false;
+        resetWorldState();
         Overlay::update(false, showNametags_, showDialogueBox_, {}, {});
         LOG_INFO("back to the main menu");
         break;
@@ -567,7 +603,9 @@ private:
   bool netStarted_ = false;
   bool failed_ = false;
   bool stopped_ = false;
-  bool worldLoaded_ = false;
+  WorldPresence world_;
+  game::PlayerSnapshot lastPlayer_;
+  bool hasLastPlayer_ = false;
   uint64_t frames_ = 0;
   Puppets puppets_;
   NpcSync npcs_;

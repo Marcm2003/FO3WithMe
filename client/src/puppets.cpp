@@ -10,9 +10,7 @@ using namespace fo3coop;
 namespace {
 
 constexpr uint64_t kRetryMs = 2000;          // after a failed spawn
-constexpr uint64_t kLostMs = 10000;          // no state for this long: the player is gone
 constexpr uint64_t kAnimRefreshMs = 1800;    // keep looping locomotion/talking animations alive
-constexpr float kExteriorReach = 8192.0f;    // two exterior cells: inside the loaded grid (uGridsToLoad 5)
 constexpr float kPi = 3.14159265358979f;
 
 bool bodyLookEqual(const PlayerLook& a, const PlayerLook& b) {
@@ -50,8 +48,7 @@ void Puppets::onState(const PlayerState& s, uint64_t nowMs) {
   m.yaw = s.rotZ;
   m.moveFlags = s.moveFlags;
   m.weaponState = s.weaponState;
-  p.motion.push(m, nowMs);
-  p.lastStateAt = nowMs;
+  p.loc.push(m, nowMs);
 }
 
 void Puppets::onLook(const PlayerLook& look) {
@@ -93,10 +90,7 @@ void Puppets::onPlayerLeft(uint8_t slot) {
 }
 
 bool Puppets::sameSpace(const MotionFrame& f, const game::PlayerSnapshot& me) const {
-  if (f.worldspace == 0 || me.worldspaceId == 0) return f.worldspace == me.worldspaceId && f.cell == me.cellId;
-  if (f.worldspace != me.worldspaceId) return false;
-  const float dx = f.pos[0] - me.pos[0], dy = f.pos[1] - me.pos[1];
-  return dx * dx + dy * dy < kExteriorReach * kExteriorReach;
+  return fo3coop::isSameSpace(f, me.worldspaceId, me.cellId, me.pos);
 }
 
 uint32_t Puppets::ensureBaseForm(uint8_t slot, Puppet& p) {
@@ -268,11 +262,12 @@ void Puppets::frame(uint64_t nowMs, bool inWorld, const game::PlayerSnapshot& me
   }
 
   for (auto& [slot, p] : puppets_) {
-    if (p.lastStateAt && nowMs - p.lastStateAt > kLostMs) {
+    if (!p.loc.update(nowMs)) {
       despawn(slot, p, "no updates");
+      p.shown = {};
       continue;
     }
-    const MotionFrame f = p.motion.sample(nowMs);
+    const MotionFrame f = p.loc.latest();
     const bool want = inWorld && f.valid && sameSpace(f, me);
 
     void* ref = p.refId ? game::findRef(p.refId) : nullptr;
@@ -284,6 +279,7 @@ void Puppets::frame(uint64_t nowMs, bool inWorld, const game::PlayerSnapshot& me
     }
     if (!want) {
       if (ref) despawn(slot, p, "not in the same place");
+      p.shown = {};
       continue;
     }
 
@@ -348,21 +344,22 @@ void Puppets::frame(uint64_t nowMs, bool inWorld, const game::PlayerSnapshot& me
 std::vector<Puppets::TagInfo> Puppets::overlayTags(const game::PlayerSnapshot& me) const {
   std::vector<TagInfo> out;
   for (const auto& [slot, p] : puppets_) {
-    if (!p.shown.valid) continue;
+    const MotionFrame& f = p.loc.latest();
+    if (!f.valid) continue;
     TagInfo t;
     t.slot = slot;
     t.refId = p.refId;
     t.name = p.name.empty() ? ("Player " + std::to_string(slot)) : p.name;
     t.talkingTo = p.talkingNpcName;
-    for (int i = 0; i < 3; ++i) t.worldPos[i] = p.shown.pos[i];
-    t.hasHeadPos = p.hasHeadPos;
+    for (int i = 0; i < 3; ++i) t.worldPos[i] = f.pos[i];
+    t.hasHeadPos = (p.refId != 0) && p.hasHeadPos;
     for (int i = 0; i < 3; ++i) t.headPos[i] = p.headPos[i];
     t.scale = p.hasLook ? p.look.scale : 1.0f;
     t.pillColor = p.hasLook ? p.look.pillColor : 0u;
-    t.samePlace = sameSpace(p.shown, me);
-    const float dx = p.shown.pos[0] - me.pos[0];
-    const float dy = p.shown.pos[1] - me.pos[1];
-    const float dz = p.shown.pos[2] - me.pos[2];
+    t.samePlace = sameSpace(f, me);
+    const float dx = f.pos[0] - me.pos[0];
+    const float dy = f.pos[1] - me.pos[1];
+    const float dz = f.pos[2] - me.pos[2];
     t.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
     // Fallout 3 heading: 0 = +Y (North), clockwise toward +X (East).
     const float bearingTo = std::atan2(dx, dy);
@@ -374,14 +371,20 @@ std::vector<Puppets::TagInfo> Puppets::overlayTags(const game::PlayerSnapshot& m
 
 bool Puppets::teleportTarget(uint8_t slot, uint32_t& worldspace, uint32_t& cell, float pos[3], float& yaw, std::string& name) const {
   auto it = puppets_.find(slot);
-  if (it == puppets_.end() || !it->second.shown.valid) return false;
-  const auto& f = it->second.shown;
+  if (it == puppets_.end() || !it->second.loc.hasLatest()) return false;
+  const auto& f = it->second.loc.latest();
   worldspace = f.worldspace;
   cell = f.cell;
   for (int i = 0; i < 3; ++i) pos[i] = f.pos[i];
   yaw = f.yaw;
   name = it->second.name.empty() ? ("Player " + std::to_string(slot)) : it->second.name;
   return true;
+}
+
+bool Puppets::isSlotNearby(uint8_t slot, const game::PlayerSnapshot& me) const {
+  auto it = puppets_.find(slot);
+  if (it == puppets_.end() || !it->second.loc.hasLatest()) return false;
+  return sameSpace(it->second.loc.latest(), me);
 }
 
 bool Puppets::isPuppetRef(uint32_t refId) const { return slotForPuppetRef(refId) != kNoSlot; }

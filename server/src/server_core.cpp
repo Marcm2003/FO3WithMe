@@ -391,7 +391,7 @@ void ServerCore::handleHello(Client& c, const std::vector<uint8_t>& data) {
       const auto diff = compatDiff(c.compat, g.compat);
       if (!diff.empty()) reject(g, RejectReason::Incompatible, joinLines(diff));
     }
-    setPhase(c, Phase::Waiting, "Load a save to start hosting.");
+    setPhase(c, Phase::Waiting, "Load a save or start a new game to start hosting.");
   } else {
     setPhase(c, Phase::Waiting, waitingReason());
     admitWaitingGuests();
@@ -414,7 +414,7 @@ void ServerCore::handleHostStatus(Client& c, const HostStatus& s) {
     setPhase(c, Phase::Live, "Hosting.");
   else if (!s.inWorld && c.phase != Phase::Waiting) {
     leaveLive(c);
-    setPhase(c, Phase::Waiting, "Load a save to start hosting.");
+    setPhase(c, Phase::Waiting, "Load a save or start a new game to start hosting.");
   }
   admitWaitingGuests();
 }
