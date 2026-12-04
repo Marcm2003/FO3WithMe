@@ -85,7 +85,10 @@ public:
     net_.stop();
   }
 
-  void onWelcome(uint8_t slot, const std::vector<PlayerInfo>&) override { r_.slot = slot; }
+  void onWelcome(uint8_t slot, const std::vector<PlayerInfo>&) override {
+    r_.slot = slot;
+    if (o_.welcomedSlot) *o_.welcomedSlot = slot;
+  }
   void onRejected(RejectReason reason, const std::string& detail) override {
     r_.rejected = true;
     r_.rejectReason = reason;

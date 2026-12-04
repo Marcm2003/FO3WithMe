@@ -25,6 +25,7 @@ struct BotOptions {
   uint32_t containerRef = 0x0001F00D;
   uint32_t durationMs = 0;     // 0 = until `stop`
   CompatProfile compat;        // empty = fakeCompat()
+  std::atomic<uint8_t>* welcomedSlot = nullptr;  // optional: set to our slot as soon as the server welcomes us
 };
 
 struct Hold {

@@ -35,6 +35,13 @@ struct LiveServer {
   }
 };
 
+// Guests join only once the host holds its slot: a fixed head start races ENet's connect on slow
+// machines (CI), where a guest's hello can land first and take slot 1. If the host never gets in,
+// the checks after `stop` report it.
+void waitForWelcome(const std::atomic<uint8_t>& slot) {
+  for (int i = 0; i < 1000 && slot == kNoSlot; ++i) std::this_thread::sleep_for(10ms);
+}
+
 }  // namespace
 
 TEST_CASE("integration: host + 3 guests over ENet keep one consistent world") {
@@ -48,9 +55,11 @@ TEST_CASE("integration: host + 3 guests over ENet keep one consistent world") {
   host.name = "Host";
   host.snapshotBytes = 3u << 20;
   host.eventEveryMs = 40;
+  std::atomic<uint8_t> hostSlot{kNoSlot};
+  host.welcomedSlot = &hostSlot;
 
   auto hostRun = std::async(std::launch::async, [&] { return bot::runBot(host, stop); });
-  std::this_thread::sleep_for(300ms);
+  waitForWelcome(hostSlot);
 
   std::vector<bot::BotOptions> guests(3);
   std::vector<std::future<bot::BotResult>> guestRuns;
@@ -116,8 +125,10 @@ TEST_CASE("integration: an incompatible guest is refused over the wire") {
   host.name = "Host";
   host.eventEveryMs = 0;
   host.useContainers = false;
+  std::atomic<uint8_t> hostSlot{kNoSlot};
+  host.welcomedSlot = &hostSlot;
   auto hostRun = std::async(std::launch::async, [&] { return bot::runBot(host, stop); });
-  std::this_thread::sleep_for(200ms);
+  waitForWelcome(hostSlot);
 
   bot::BotOptions odd;
   odd.port = server.port;
