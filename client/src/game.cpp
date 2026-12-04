@@ -182,7 +182,6 @@ constexpr uintptr_t kIfaceMenuRoot = 0x9C;
 constexpr uintptr_t kIfacePipboyMgr = 0x174;
 constexpr uintptr_t kIfacePipboyState = 0x4BC;   // uint32_t: 0=closed, 3=open, 4=closing (RE: 0x0061E080)
 constexpr uintptr_t kPipboyIsOpen = 0x28;
-constexpr uintptr_t kPipboyResetFlag = 0x16C;    // uint8_t: set to 1 by Cmd_ResetPipboyManager (0x0052FB00)
 constexpr uintptr_t kNiWorldTranslate = 0x8C;
 constexpr uintptr_t kHudTileHitPoints = 0x118;
 constexpr uint32_t kTileX = 0x0FA1;
@@ -1008,22 +1007,6 @@ bool isPipBoyOpenUnsafe() {
   return menuVisibleUnsafe(kMenuStats) || menuVisibleUnsafe(kMenuInventory) || menuVisibleUnsafe(kMenuMap);
 }
 
-bool closePipBoyUnsafe() {
-  const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
-  if (!iface) return false;
-  reinterpret_cast<ClosePipboyFn>(kIfaceClosePipboy)(reinterpret_cast<void*>(iface), nullptr);
-  return true;
-}
-
-bool resetPipboyManagerUnsafe() {
-  const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
-  if (!iface) return false;
-  const auto pip = at<uintptr_t>(iface, kIfacePipboyMgr);
-  if (!pip) return false;
-  refAt<uint8_t>(pip, kPipboyResetFlag) = 1;
-  return true;
-}
-
 bool isAnyMenuOpenUnsafe();
 
 UiDiagState readUiDiagUnsafe() {
@@ -1457,8 +1440,6 @@ bool worldToScreenGuarded(const float* pt, float& x, float& y) { GUARDED(worldTo
 void* getD3D9DeviceGuarded() { GUARDED(getD3D9DeviceUnsafe(), nullptr) }
 bool readHudCompassRectGuarded(float& x, float& y, float& w, float& h) { GUARDED(readHudCompassRectUnsafe(x, y, w, h), false) }
 bool isPipBoyOpenGuarded() { GUARDED(isPipBoyOpenUnsafe(), false) }
-bool closePipBoyGuarded() { GUARDED(closePipBoyUnsafe(), false) }
-bool resetPipboyManagerGuarded() { GUARDED(resetPipboyManagerUnsafe(), false) }
 UiDiagState readUiDiagGuarded() { GUARDED(readUiDiagUnsafe(), UiDiagState{}) }
 bool isAtMainMenuGuarded() { GUARDED(isAtMainMenuUnsafe(), false) }
 bool isLoadingMenuOpenGuarded() { GUARDED(isLoadingMenuOpenUnsafe(), false) }
@@ -1491,6 +1472,49 @@ bool addPlayerItemGuarded(uint32_t formId, uint32_t count) { GUARDED(addPlayerIt
 bool removePlayerItemGuarded(uint32_t formId, uint32_t count) { GUARDED(removePlayerItemUnsafe(formId, count), false) }
 bool clearNonEquippedItemsGuarded(void* ref) { GUARDED(clearNonEquippedItemsUnsafe(ref), false) }
 bool restorePlayerHealthGuarded(float amount) { GUARDED(restorePlayerHealthUnsafe(amount), false) }
+
+// ——— Fast travel ———
+// Same flow as the vanilla map: MapMenu's MessageBox callback (0x0065E180) hands
+// InterfaceManager::ClosePipboy a function (0x0065D2C0) that queues the teleport. The engine
+// calls it from iface+0x4C0 once the arm is down (0x006228AA / 0x00622A26), so the teleport
+// never races the Pip-Boy's own close.
+struct TravelTarget {
+  uint32_t ws = 0;
+  uint32_t cell = 0;
+  float pos[3] = {0, 0, 0};
+  float yaw = 0;
+};
+TravelTarget gTravel;
+bool gTravelArmed = false;
+int gTravelResult = 0;  // 1 teleport queued, -1 refused
+
+void __cdecl onPipboyClosedForTravel() {
+  if (!gTravelArmed) return;  // cancelled while the Pip-Boy was lowering
+  gTravelArmed = false;
+  gTravelResult = teleportPlayerToGuarded(gTravel.ws, gTravel.cell, gTravel.pos, gTravel.yaw) ? 1 : -1;
+}
+
+int beginFastTravelUnsafe() {
+  const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
+  if (!iface) return -1;
+  // ClosePipboy stores the callback only while open (3) and runs it at once while closed (0);
+  // mid-animation it ignores the call, so the caller retries on a later frame.
+  const uint32_t state = at<uint32_t>(iface, kIfacePipboyState);
+  if (state != 0 && state != 3) return 0;
+  gTravelArmed = true;
+  gTravelResult = 0;
+  reinterpret_cast<ClosePipboyFn>(kIfaceClosePipboy)(reinterpret_cast<void*>(iface), &onPipboyClosedForTravel);
+  return 1;
+}
+
+int beginFastTravelGuarded() {
+  __try {
+    return beginFastTravelUnsafe();
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    gTravelArmed = false;
+    return -1;
+  }
+}
 
 void notifyGuarded(const char* text, float seconds) {
   __try {
@@ -1703,8 +1727,6 @@ bool worldToScreen(const float worldPos[3], float& normX, float& normY) { return
 void* getD3D9Device() { return getD3D9DeviceGuarded(); }
 bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac) { return readHudCompassRectGuarded(xFrac, yFrac, wFrac, hFrac); }
 bool isPipBoyOpen() { return isPipBoyOpenGuarded(); }
-bool closePipBoy() { return closePipBoyGuarded(); }
-bool resetPipboyManager() { return resetPipboyManagerGuarded(); }
 UiDiagState readUiDiag() { return readUiDiagGuarded(); }
 bool isAtMainMenu() { return isAtMainMenuGuarded(); }
 bool isLoadingMenuOpen() { return isLoadingMenuOpenGuarded(); }
@@ -1749,6 +1771,30 @@ bool readDisplayMenuRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac)
 }
 bool teleportPlayerTo(uint32_t worldspaceId, uint32_t cellId, const float pos[3], float yaw) {
   return teleportPlayerToGuarded(worldspaceId, cellId, pos, yaw);
+}
+
+void updateFastTravelTarget(uint32_t worldspaceId, uint32_t cellId, const float pos[3], float yaw) {
+  gTravel.ws = worldspaceId;
+  gTravel.cell = cellId;
+  for (int i = 0; i < 3; ++i) gTravel.pos[i] = pos[i];
+  gTravel.yaw = yaw;
+}
+
+int beginFastTravel(uint32_t worldspaceId, uint32_t cellId, const float pos[3], float yaw) {
+  if (gTravelArmed) return 1;
+  updateFastTravelTarget(worldspaceId, cellId, pos, yaw);
+  return beginFastTravelGuarded();
+}
+
+int takeFastTravelResult() {
+  const int r = gTravelResult;
+  gTravelResult = 0;
+  return r;
+}
+
+void cancelFastTravel() {
+  gTravelArmed = false;
+  gTravelResult = 0;
 }
 uint16_t getQuestStage(uint32_t questId) { return questId ? getQuestStageGuarded(questId) : 0u; }
 bool setQuestRunning(uint32_t questId, bool running) { return questId && setQuestRunningGuarded(questId, running); }

@@ -348,60 +348,60 @@ public:
         std::string name;
         if (puppets_.teleportTarget(uiActions.teleportSlot, ws, cell, pos, yaw, name)) {
           const auto pre = game::readUiDiag();
-          LOG_INFO("teleport requested to slot %u (%s) ws=%08X cell=%08X | pre-close: ctrl=%02X pbState=%u pbOpen=%u menuMode=%u pbVis=%d anyMenu=%d",
+          LOG_INFO("teleport requested to slot %u (%s) ws=%08X cell=%08X | ctrl=%02X pbState=%u pbOpen=%u menuMode=%u pbVis=%d",
                    uiActions.teleportSlot, name.c_str(), ws, cell, pre.disabledControls, pre.pipboyState, pre.pipboyIsOpen, pre.menuMode,
-                   pre.pipboyMenuVis ? 1 : 0, pre.anyMenuOpen ? 1 : 0);
-          pendingTeleport_ = PendingTeleport{uiActions.teleportSlot, ws, cell, {pos[0], pos[1], pos[2]}, yaw, name, now, false};
-          // Close the Pip-Boy through Fallout 3's own InterfaceManager::ClosePipboy (never
-          // CloseAllMenus) and execute QueueTeleport on a later frame once it finishes lowering.
-          if (pre.pipboyState != 0 || pre.pipboyIsOpen != 0 || pre.pipboyMenuVis) {
-            game::closePipBoy();
-          }
+                   pre.pipboyMenuVis ? 1 : 0);
+          game::cancelFastTravel();
+          pendingTeleport_ = PendingTeleport{uiActions.teleportSlot, name, now, false};
         }
       }
     }
 
     if (pendingTeleport_) {
+      auto& t = *pendingTeleport_;
+      const ULONGLONG waited = now - t.requestedAt;
+      uint32_t ws = 0, cell = 0;
+      float pos[3] = {0, 0, 0}, yaw = 0;
+      const bool haveTarget = puppets_.teleportTarget(t.slot, ws, cell, pos, yaw, t.name);
+      int result = 0;
       if (!active || inCutscene) {
         LOG_INFO("teleport cancelled (active=%d cutscene=%d)", active ? 1 : 0, inCutscene ? 1 : 0);
+        game::cancelFastTravel();
         pendingTeleport_.reset();
+      } else if (!t.armed) {
+        // The Pip-Boy lowers first; Fallout 3 then calls back into game.cpp, which queues the
+        // teleport exactly like a map fast travel. Mid-animation the request waits a frame.
+        const int r = haveTarget ? game::beginFastTravel(ws, cell, pos, yaw) : -1;
+        if (r > 0) {
+          t.armed = true;
+          result = game::takeFastTravelResult();
+        } else if (r < 0 || waited >= 5000) {
+          result = -1;
+        }
       } else {
-        const auto diag = game::readUiDiag();
-        const bool pipboyClosed = (diag.pipboyState == 0 && diag.pipboyIsOpen == 0 && !diag.pipboyMenuVis);
-        const ULONGLONG waited = now - pendingTeleport_->requestedAt;
-        if (!pipboyClosed && waited >= 3000 && !pendingTeleport_->resetIssued) {
-          LOG_WARN("teleport: Pip-Boy still open after %llu ms (pbState=%u pbOpen=%u pbVis=%d); calling ResetPipboyManager",
-                   static_cast<unsigned long long>(waited), diag.pipboyState, diag.pipboyIsOpen, diag.pipboyMenuVis ? 1 : 0);
-          pendingTeleport_->resetIssued = true;
-          game::resetPipboyManager();
+        if (haveTarget) game::updateFastTravelTarget(ws, cell, pos, yaw);
+        result = game::takeFastTravelResult();
+        if (result == 0 && waited >= 8000) {
+          game::cancelFastTravel();
+          result = -1;
         }
-        if (pipboyClosed || waited >= 5000) {
-          auto req = *pendingTeleport_;
-          pendingTeleport_.reset();
-          if (!pipboyClosed) {
-            LOG_WARN("teleport aborted: Pip-Boy did not close cleanly (pbState=%u pbOpen=%u pbVis=%d)", diag.pipboyState, diag.pipboyIsOpen,
-                     diag.pipboyMenuVis ? 1 : 0);
-            notify("Could not close Pip-Boy to fast travel.");
-          } else {
-            // Refresh target coordinates in case the teammate moved while the Pip-Boy lowered.
-            puppets_.teleportTarget(req.slot, req.ws, req.cell, req.pos, req.yaw, req.name);
-            const bool ok = game::teleportPlayerTo(req.ws, req.cell, req.pos, req.yaw);
-            const auto post = game::readUiDiag();
-            LOG_INFO("teleport to slot %u (%s) ws=%08X cell=%08X (%.0f, %.0f, %.0f) after %llu ms: %s | post: ctrl=%02X pbState=%u pbOpen=%u menuMode=%u anyMenu=%d",
-                     req.slot, req.name.c_str(), req.ws, req.cell, req.pos[0], req.pos[1], req.pos[2],
-                     static_cast<unsigned long long>(waited), ok ? "ok" : "failed", post.disabledControls, post.pipboyState,
-                     post.pipboyIsOpen, post.menuMode, post.anyMenuOpen ? 1 : 0);
-            notify(ok ? ("Fast traveled to " + req.name + ".") : ("Could not fast travel to " + req.name + "."));
-            teleportDiagAt_ = now + 1000;
-          }
-        }
+      }
+      if (pendingTeleport_ && result != 0) {
+        const auto post = game::readUiDiag();
+        LOG_INFO("teleport to slot %u (%s) ws=%08X cell=%08X (%.0f, %.0f, %.0f) after %llu ms: %s | ctrl=%02X pbState=%u pbOpen=%u menuMode=%u",
+                 t.slot, t.name.c_str(), ws, cell, pos[0], pos[1], pos[2], static_cast<unsigned long long>(waited),
+                 result > 0 ? "queued" : (t.armed ? "refused" : "pip-boy busy"), post.disabledControls, post.pipboyState, post.pipboyIsOpen,
+                 post.menuMode);
+        notify(result > 0 ? ("Fast traveling to " + t.name + ".") : ("Could not fast travel to " + t.name + "."));
+        if (result > 0) teleportDiagAt_ = now + 1500;
+        pendingTeleport_.reset();
       }
     }
 
     if (teleportDiagAt_ != 0 && now >= teleportDiagAt_) {
       teleportDiagAt_ = 0;
       const auto settled = game::readUiDiag();
-      LOG_INFO("teleport settled (+1s): ctrl=%02X pbState=%u pbOpen=%u menuMode=%u pbVis=%d anyMenu=%d", settled.disabledControls,
+      LOG_INFO("teleport settled: ctrl=%02X pbState=%u pbOpen=%u menuMode=%u pbVis=%d anyMenu=%d", settled.disabledControls,
                settled.pipboyState, settled.pipboyIsOpen, settled.menuMode, settled.pipboyMenuVis ? 1 : 0, settled.anyMenuOpen ? 1 : 0);
     }
 
@@ -435,6 +435,7 @@ public:
 
   void resetWorldState() {
     lookSent_ = false;
+    game::cancelFastTravel();
     pendingTeleport_.reset();
     teleportDiagAt_ = 0;
     NativeUI::reset();
@@ -720,13 +721,9 @@ private:
   bool stopped_ = false;
   struct PendingTeleport {
     uint8_t slot = 0;
-    uint32_t ws = 0;
-    uint32_t cell = 0;
-    float pos[3] = {0, 0, 0};
-    float yaw = 0;
     std::string name;
     ULONGLONG requestedAt = 0;
-    bool resetIssued = false;
+    bool armed = false;  // ClosePipboy holds our callback
   };
 
   WorldPresence world_;

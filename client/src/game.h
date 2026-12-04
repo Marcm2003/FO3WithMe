@@ -183,11 +183,6 @@ bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac);
 
 // True while any Pip-Boy tab (Stats, Inventory, Data/Map) is open.
 bool isPipBoyOpen();
-// Closes the Pip-Boy through Fallout 3's own InterfaceManager::ClosePipboy (0x0061E080),
-// lowering the arm and clearing PipBoyManager state cleanly (never via CloseAllMenus).
-bool closePipBoy();
-// Sets PipBoyManager's deferred reset flag (same as the ResetPipboyManager script command).
-bool resetPipboyManager();
 
 struct UiDiagState {
   uint8_t disabledControls = 0;  // PlayerCharacter+0x5DC
@@ -235,6 +230,18 @@ bool readDisplayMenuRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac)
 // Teleports the local player to the target worldspace/cell/position/yaw (works same-cell,
 // cross-cell interior, and cross-worldspace) and closes menus cleanly.
 bool teleportPlayerTo(uint32_t worldspaceId, uint32_t cellId, const float pos[3], float yaw);
+
+// Fast travel the way the vanilla map does it: lowers the Pip-Boy through
+// InterfaceManager::ClosePipboy and queues the teleport from its on-closed callback.
+// Returns 1 once armed (the teleport follows, possibly within this call when the Pip-Boy is
+// already down), 0 while the Pip-Boy is mid-animation (call again next frame), -1 on error.
+int beginFastTravel(uint32_t worldspaceId, uint32_t cellId, const float pos[3], float yaw);
+// Moves the armed destination (the teammate may walk while the arm lowers).
+void updateFastTravelTarget(uint32_t worldspaceId, uint32_t cellId, const float pos[3], float yaw);
+// 1 = teleport queued, -1 = refused, 0 = not yet. Reading it clears it.
+int takeFastTravelResult();
+// Disarms a pending travel; a late Pip-Boy callback then does nothing.
+void cancelFastTravel();
 
 // ——— Quests ———
 
