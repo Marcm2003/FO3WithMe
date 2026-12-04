@@ -28,7 +28,8 @@ serves one of them:
 
 ### Non-goals (v1)
 
-PvP, public servers, more than 8 players, arbitrary mod lists (v1 = vanilla + the five DLCs,
+Free-for-all PvP (players can hurt each other only when both turned PvP on in Pip-Boy → DATA →
+Online), public servers, more than 8 players, arbitrary mod lists (v1 = vanilla + the five DLCs,
 later an explicit approved list), VATS slow motion, synchronized cinematic camera sequences,
 saving or loading by guests, and dropping in before the host has left Vault 101.
 

@@ -22,6 +22,8 @@ inline constexpr uint32_t kFastForward = 7;
 inline constexpr uint32_t kFastBackward = 8;
 inline constexpr uint32_t kFastLeft = 9;
 inline constexpr uint32_t kFastRight = 10;
+inline constexpr uint32_t kEquip = 24;
+inline constexpr uint32_t kUnequip = 25;
 inline constexpr uint32_t kTalking = 166;
 inline constexpr uint32_t kJumpStart = 168;
 }  // namespace anim
@@ -94,8 +96,8 @@ bool moveRef(void* ref, const float pos[3], float yaw, float pitch);
 // Sets TESObjectREFR::scale (child/teen/adult scaling) and refreshes 3D.
 bool setRefScale(void* ref, float scale);
 
-// For a puppet actor: restrained (no AI), ghost (no collision/hits), teammate (compass/map ally)
-// and in PlayerFaction.
+// For a puppet actor: restrained (no AI), teammate (compass/map ally) and in PlayerFaction. Not a
+// ghost: enemies must be able to target and hit it (the hit filter decides what a hit does).
 bool freezeActor(void* ref);
 
 // Unsets PlayerTeammate before removing a puppet so player->teammateCount stays balanced.
@@ -116,6 +118,9 @@ void clearAllPuppetMoveOverrides();
 bool setActorSneak(void* ref, bool sneak);
 bool setActorAlert(void* ref, bool weaponOut);
 bool playAnimGroup(void* ref, uint32_t groupId, uint32_t flags = 2);
+// The sequence now playing in the slot that `groupId` plays in (idle, movement, weapon...), or
+// nullptr. When it is no longer the one we started, the engine replaced or cut our animation.
+void* animSequenceFor(void* ref, uint32_t groupId);
 bool actorLookAt(void* ref, void* targetRef);
 bool actorStopLook(void* ref);
 
@@ -123,8 +128,38 @@ bool actorStopLook(void* ref);
 // found (up to `capacity` written).
 size_t refsInPlayerCell(uint32_t baseFormId, uint32_t* refIds, size_t capacity);
 
-// Reads live non-dynamic Actor references in the player's current cell (closest `maxCount` first).
+// Reads live non-dynamic Actor references in the player's current cell: pose, health and the
+// dead / in-combat flags. Living actors come first, closest first; then the dead, closest first.
 size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxCount);
+
+// Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.
+std::string weaponDiag(void* ref);
+
+// ——— Combat ———
+// Every hit in the game goes through Actor::DamageHealthAndFatigue (0x006FD240, vtable slot +0x338
+// of Character, PlayerCharacter and Creature). The filter sees each hit first and returns false to
+// drop it. It may run on a game worker thread: it gets raw pointers and may only compare them,
+// read form ids (refIdOf) and take its own locks.
+using HitFilter = bool (*)(void* victim, void* attacker, float health, float fatigue);
+bool installCombatHooks(HitFilter filter);
+
+// The form id of a reference pointer, or 0. Safe in the hit filter.
+uint32_t refIdOf(void* ref);
+// The local PlayerCharacter, or nullptr. Safe in the hit filter.
+void* playerRef();
+
+// Deals a hit as if `attacker` (may be nullptr) dealt it, past the filter: the victim's own
+// difficulty and death rules apply.
+bool applyHit(void* victimRef, float health, float fatigue, void* attackerRef);
+
+// Health as a fraction of its maximum (0..1), or a negative value when it cannot be read.
+float actorHealthPct(void* ref);
+float playerHealthPct();
+// Heals or hurts toward `pct` of maximum health, never below 1 point (killActor kills).
+bool setActorHealthPct(void* ref, float pct);
+bool isActorDead(void* ref);
+// Kills through the damage path, so `killerRef` (may be nullptr) gets the credit (XP, karma).
+bool killActor(void* ref, void* killerRef);
 
 // ——— Camera & Renderer (overlay) ———
 

@@ -55,6 +55,7 @@ enum class Msg : uint8_t {
 
   CharacterRecord = 35,
   Interact = 36,
+  Combat = 37,
 };
 
 enum class Role : uint8_t { Guest = 0, Host = 1 };
@@ -357,6 +358,11 @@ inline constexpr uint16_t kSneaking = 0x0400;
 inline constexpr uint16_t kSwimming = 0x0800;
 }  // namespace move
 
+// PlayerState::flags.
+namespace pstate {
+inline constexpr uint8_t kPvp = 0x01;  // this player accepts PvP damage (and deals it to others who do)
+}  // namespace pstate
+
 struct PlayerState {
   static constexpr Msg kType = Msg::PlayerState;
   uint8_t slot = kNoSlot;  // filled in by the server
@@ -369,6 +375,7 @@ struct PlayerState {
   uint16_t moveFlags = 0;  // move::*
   uint8_t weaponState = 0;  // 1: weapon drawn
   uint8_t health = 0;  // 0..255 of max
+  uint8_t flags = 0;   // pstate::*
   void write(ByteWriter& w) const;
   bool read(ByteReader& r);
 };
@@ -428,6 +435,14 @@ struct Talk {
 
 inline constexpr size_t kMaxNpcBatch = 32;
 
+// NpcPose::flags.
+namespace npcflag {
+inline constexpr uint8_t kDead = 0x01;
+inline constexpr uint8_t kInCombat = 0x02;
+}  // namespace npcflag
+
+inline constexpr uint16_t kFullHealth = 0xFFFF;
+
 struct NpcPose {
   uint32_t refId = 0;
   float pos[3] = {0, 0, 0};
@@ -435,11 +450,14 @@ struct NpcPose {
   float rotZ = 0;  // body heading (radians)
   uint16_t moveFlags = 0;
   uint8_t weaponState = 0;
-  uint8_t flags = 0;
+  uint8_t flags = 0;                // npcflag::*
+  uint16_t health = kFullHealth;    // current health as a fraction of max (0..kFullHealth)
+  uint8_t killer = kNoSlot;         // dead only: the player who landed the killing blow, if any
 };
 
-// Host → Guests: live positions, facing & locomotion of non-dynamic cell NPCs so everyone sees
-// NPCs (Dad, Amata, guards, etc.) in the exact same spot.
+// Host → Guests: live positions, facing, locomotion, health and deaths of non-dynamic cell NPCs
+// (friendly and hostile) so everyone sees them in the same spot with the same health. Inventories
+// are not part of it: every player loots their own copy.
 struct NpcBatch {
   static constexpr Msg kType = Msg::NpcSync;
   uint32_t timeMs = 0;
@@ -512,6 +530,29 @@ struct InteractMsg {
   int32_t caps = 0;
   std::vector<TradeItem> giveItems;
   std::vector<TradeItem> takeItems;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+// Combat (ARCHITECTURE §5 "Damage"): a hit is decided where it lands and applied by the victim's
+// authority. The host owns the NPCs it streams; every player owns their own character. Damage is
+// the raw amount the game computed for the hit, before the victim's difficulty multiplier, which
+// the victim's authority applies itself.
+enum class CombatOp : uint8_t {
+  NpcHit = 0,     // guest → host: I hit host-synced NPC `ref`; the server sends it to the host
+  PlayerHit = 1,  // → `targetSlot`: you were hit, by the host's NPC `ref` or, when ref == 0, by player fromSlot (PvP)
+};
+
+inline constexpr float kMaxHitDamage = 100000.0f;
+
+struct CombatMsg {
+  static constexpr Msg kType = Msg::Combat;
+  CombatOp op = CombatOp::NpcHit;
+  uint8_t fromSlot = kNoSlot;    // filled in by the server
+  uint8_t targetSlot = kNoSlot;  // PlayerHit: the victim. NpcHit: ignored
+  uint32_t ref = 0;              // NpcHit: the victim NPC. PlayerHit: the attacking NPC, 0 for a player
+  float health = 0;              // damage to health (>= 0)
+  float fatigue = 0;             // damage to fatigue (>= 0)
   void write(ByteWriter& w) const;
   bool read(ByteReader& r);
 };

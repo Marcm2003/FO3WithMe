@@ -2,7 +2,7 @@
 <fomod>
   <Name>FO3WithMe - Fallout 3 Online Co-op</Name>
   <Author>Marc (Marcm2003)</Author>
-  <Version>0.1.9</Version>
+  <Version>0.2.0</Version>
   <Website>https://github.com/Marcm2003/FO3WithMe</Website>
   <Description>Open-source online co-op multiplayer mod for Fallout 3 GOTY (2-8 players). Installs the FOSE plugin, native Pip-Boy DATA -> Online UI, and the FO3WithMe Launcher cleanly into your Data folder.</Description>
   <Groups>

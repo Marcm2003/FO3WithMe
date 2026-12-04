@@ -143,15 +143,46 @@ TEST_CASE("every message survives a round trip") {
   nb.worldspace = 0;
   nb.cell = 0x0001EA54;
   nb.npcs.push_back(NpcPose{0x00019FD9, {10.5f, -20.25f, 3.0f}, -0.15f, 1.57f, move::kForward | move::kRunning, 1, 0});
+  NpcPose raider{0x0002A3B1, {1, 2, 3}, 0, 0, 0, 1, npcflag::kDead | npcflag::kInCombat, 0, 2};
+  nb.npcs.push_back(raider);
   NpcBatch nb2;
   REQUIRE(decode(encode(nb), nb2));
   CHECK(nb2.timeMs == 12345);
   CHECK(nb2.cell == 0x0001EA54);
-  REQUIRE(nb2.npcs.size() == 1);
+  REQUIRE(nb2.npcs.size() == 2);
   CHECK(nb2.npcs[0].refId == 0x00019FD9);
   CHECK(nb2.npcs[0].rotX == doctest::Approx(-0.15f));
   CHECK(nb2.npcs[0].moveFlags == (move::kForward | move::kRunning));
   CHECK(nb2.npcs[0].weaponState == 1);
+  CHECK(nb2.npcs[0].health == kFullHealth);  // default: alive and unhurt
+  CHECK(nb2.npcs[0].killer == kNoSlot);
+  CHECK(nb2.npcs[1].flags == (npcflag::kDead | npcflag::kInCombat));
+  CHECK(nb2.npcs[1].health == 0);
+  CHECK(nb2.npcs[1].killer == 2);
+
+  PlayerState ps;
+  ps.health = 128;
+  ps.flags = pstate::kPvp;
+  PlayerState ps2;
+  REQUIRE(decode(encode(ps), ps2));
+  CHECK(ps2.health == 128);
+  CHECK(ps2.flags == pstate::kPvp);
+
+  CombatMsg cm;
+  cm.op = CombatOp::PlayerHit;
+  cm.fromSlot = 1;
+  cm.targetSlot = 3;
+  cm.ref = 0x0002A3B1;
+  cm.health = 12.5f;
+  cm.fatigue = 4.0f;
+  CombatMsg cm2;
+  REQUIRE(decode(encode(cm), cm2));
+  CHECK(cm2.op == CombatOp::PlayerHit);
+  CHECK(cm2.fromSlot == 1);
+  CHECK(cm2.targetSlot == 3);
+  CHECK(cm2.ref == 0x0002A3B1);
+  CHECK(cm2.health == doctest::Approx(12.5f));
+  CHECK(cm2.fatigue == doctest::Approx(4.0f));
 
   InteractMsg im;
   im.op = InteractOp::TradeOffer;
@@ -184,6 +215,22 @@ TEST_CASE("every message survives a round trip") {
   REQUIRE(pm2.members.size() == 3);
   CHECK(pm2.members[1].slot == 2);
   CHECK(pm2.members[1].partyId == 1);
+}
+
+TEST_CASE("combat hits refuse negative, huge and unknown damage") {
+  CombatMsg out;
+  CombatMsg bad;
+  bad.health = -1.0f;
+  CHECK_FALSE(decode(encode(bad), out));
+  bad.health = kMaxHitDamage * 2;
+  CHECK_FALSE(decode(encode(bad), out));
+  bad.health = 1.0f;
+  bad.fatigue = -0.5f;
+  CHECK_FALSE(decode(encode(bad), out));
+
+  auto bytes = encode(CombatMsg{});
+  bytes[1] = 2;  // no such CombatOp
+  CHECK_FALSE(decode(bytes, out));
 }
 
 TEST_CASE("decode refuses the wrong type and trailing bytes") {

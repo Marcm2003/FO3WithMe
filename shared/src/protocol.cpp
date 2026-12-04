@@ -152,10 +152,11 @@ void PlayerState::write(ByteWriter& w) const {
   w.u16(moveFlags);
   w.u8(weaponState);
   w.u8(health);
+  w.u8(flags);
 }
 bool PlayerState::read(ByteReader& r) {
   return r.u8(slot) && r.u32(timeMs) && r.u32(worldspace) && r.u32(cell) && r.f32(pos[0]) && r.f32(pos[1]) && r.f32(pos[2]) &&
-         r.f32(rotX) && r.f32(rotZ) && r.u16(moveFlags) && r.u8(weaponState) && r.u8(health);
+         r.f32(rotX) && r.f32(rotZ) && r.u16(moveFlags) && r.u8(weaponState) && r.u8(health) && r.u8(flags);
 }
 
 namespace {
@@ -235,14 +236,33 @@ void NpcBatch::write(ByteWriter& w) const {
     w.u16(npc.moveFlags);
     w.u8(npc.weaponState);
     w.u8(npc.flags);
+    w.u16(npc.health);
+    w.u8(npc.killer);
   }
 }
 bool NpcBatch::read(ByteReader& r) {
   if (!r.u32(timeMs) || !r.u32(worldspace) || !r.u32(cell)) return false;
   return readList(r, npcs, kMaxNpcBatch, [&](NpcPose& npc) {
     return r.u32(npc.refId) && r.f32(npc.pos[0]) && r.f32(npc.pos[1]) && r.f32(npc.pos[2]) && r.f32(npc.rotX) && r.f32(npc.rotZ) &&
-           r.u16(npc.moveFlags) && r.u8(npc.weaponState) && r.u8(npc.flags);
+           r.u16(npc.moveFlags) && r.u8(npc.weaponState) && r.u8(npc.flags) && r.u16(npc.health) && r.u8(npc.killer);
   });
+}
+
+void CombatMsg::write(ByteWriter& w) const {
+  w.u8(static_cast<uint8_t>(op));
+  w.u8(fromSlot);
+  w.u8(targetSlot);
+  w.u32(ref);
+  w.f32(health);
+  w.f32(fatigue);
+}
+bool CombatMsg::read(ByteReader& r) {
+  uint8_t o = 0;
+  if (!r.u8(o) || o > static_cast<uint8_t>(CombatOp::PlayerHit)) return false;
+  op = static_cast<CombatOp>(o);
+  if (!r.u8(fromSlot) || !r.u8(targetSlot) || !r.u32(ref) || !r.f32(health) || !r.f32(fatigue)) return false;
+  // NaN fails both comparisons: only finite, non-negative, bounded damage gets through.
+  return health >= 0.0f && health <= kMaxHitDamage && fatigue >= 0.0f && fatigue <= kMaxHitDamage;
 }
 
 void PartyMsg::write(ByteWriter& w) const {

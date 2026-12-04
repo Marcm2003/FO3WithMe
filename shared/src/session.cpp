@@ -207,6 +207,12 @@ void ClientSession::onMessage(const std::vector<uint8_t>& data) {
       hooks_.onInteract(m);
       break;
     }
+    case Msg::Combat: {
+      CombatMsg m;
+      if (!(ok = decode(data, m))) break;
+      hooks_.onCombat(m);
+      break;
+    }
     default:
       ok = false;
       break;
@@ -290,6 +296,10 @@ void ClientSession::sendParty(const PartyMsg& party) {
 }
 
 void ClientSession::sendInteract(const InteractMsg& msg) {
+  if (phase_ == Phase::Live) send(msg);
+}
+
+void ClientSession::sendCombat(const CombatMsg& msg) {
   if (phase_ == Phase::Live) send(msg);
 }
 

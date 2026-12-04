@@ -11,6 +11,9 @@ namespace {
 
 constexpr uint64_t kRetryMs = 2000;          // after a failed spawn
 constexpr uint64_t kAnimRefreshMs = 1800;    // keep looping locomotion/talking animations alive
+constexpr uint64_t kAnimCheckMs = 400;       // how often to check the engine still plays ours
+constexpr uint64_t kAnimRetryMs = 250;       // after the engine refused an animation (no 3D yet)
+constexpr uint64_t kWeaponDiagMs = 1500;     // after a draw, log what the engine made of it
 constexpr float kPi = 3.14159265358979f;
 
 bool bodyLookEqual(const PlayerLook& a, const PlayerLook& b) {
@@ -49,6 +52,10 @@ void Puppets::onState(const PlayerState& s, uint64_t nowMs) {
   m.moveFlags = s.moveFlags;
   m.weaponState = s.weaponState;
   p.loc.push(m, nowMs);
+  const bool pvp = (s.flags & pstate::kPvp) != 0;
+  if (pvp != p.pvp) LOG_INFO("puppet %u (%s): PvP %s", s.slot, p.name.c_str(), pvp ? "on" : "off");
+  p.pvp = pvp;
+  p.health = s.health;
 }
 
 void Puppets::onLook(const PlayerLook& look) {
@@ -163,8 +170,10 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
   game::setPuppetMoveOverride(ref, effectiveFlags);
   p.appliedMoveFlags = effectiveFlags;
 
-  const bool wantSneak = !f.stale && (effectiveFlags & move::kSneaking) != 0 && p.talkingNpcId == 0;
-  const bool wantAlert = !f.stale && (f.weaponState & 1u) != 0 && p.talkingNpcId == 0;
+  // A late packet (stale) is no news: hold the stance instead of standing up and holstering until
+  // the stream catches up.
+  const bool wantSneak = f.stale ? p.appliedSneak : (effectiveFlags & move::kSneaking) != 0 && p.talkingNpcId == 0;
+  const bool wantAlert = f.stale ? p.appliedAlert : (f.weaponState & 1u) != 0 && p.talkingNpcId == 0;
   bool stanceChanged = false;
 
   if (wantSneak != p.appliedSneak) {
@@ -172,20 +181,54 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     p.appliedSneak = wantSneak;
     stanceChanged = true;
   }
+  bool weaponChanged = false;
   if (wantAlert != p.appliedAlert || (wantAlert && equipChanged)) {
     game::setActorAlert(ref, wantAlert);
     p.appliedAlert = wantAlert;
     stanceChanged = true;
+    weaponChanged = true;
   }
 
-  uint32_t wantAnim = p.talkingNpcId ? game::anim::kTalking : chooseLocomotionAnim(effectiveFlags, f.stale);
+  const uint32_t wantAnim = p.talkingNpcId ? game::anim::kTalking : chooseLocomotionAnim(effectiveFlags, f.stale);
   const bool changed = wantAnim != p.appliedAnim || stanceChanged;
   const bool refresh = wantAnim != game::anim::kIdle && (nowMs - p.lastAnimAt >= kAnimRefreshMs);
-  if (changed || refresh) {
+  const bool retry = !p.animOk && nowMs - p.lastAnimAt >= kAnimRetryMs;
+  // Did the engine cut ours (a stagger, a 3D reload, its own idle)? Then it plays again at once
+  // instead of waiting for the refresh, or forever when the player stands still.
+  bool lost = false;
+  if (!changed && !retry && p.animOk && nowMs - p.lastAnimCheckAt >= kAnimCheckMs) {
+    p.lastAnimCheckAt = nowMs;
+    void* seq = game::animSequenceFor(ref, p.appliedAnim);
+    void* moveSeq = game::animSequenceFor(ref, game::anim::kForward);
+    if (p.appliedAnim == game::anim::kIdle)
+      lost = seq != p.playedSeq || (moveSeq != nullptr && moveSeq != p.playedMoveSeq);  // still walking
+    else
+      lost = seq != p.playedSeq;
+  }
+  if (changed || refresh || retry || lost) {
     const uint32_t playFlags = wantAnim == game::anim::kIdle ? 1u : 2u;
-    game::playAnimGroup(ref, wantAnim, playFlags);
+    p.animOk = game::playAnimGroup(ref, wantAnim, playFlags);
     p.appliedAnim = wantAnim;
     p.lastAnimAt = nowMs;
+    p.lastAnimCheckAt = nowMs;
+    p.playedSeq = p.animOk ? game::animSequenceFor(ref, wantAnim) : nullptr;
+    p.playedMoveSeq = p.animOk ? game::animSequenceFor(ref, game::anim::kForward) : nullptr;
+    if (lost) ++p.animRestarts;
+  }
+
+  // The weapon in hand: the engine shows it only through the draw animation, which also runs the
+  // equip action. Last, so the locomotion above does not overwrite that action.
+  if (weaponChanged || (p.weaponAnimPending && nowMs >= p.weaponRetryAt)) {
+    const bool ok = game::playAnimGroup(ref, p.appliedAlert ? game::anim::kEquip : game::anim::kUnequip, 2);
+    if (weaponChanged || ok)
+      LOG_INFO("puppet %s: %s weapon (%s)", p.name.c_str(), p.appliedAlert ? "drawing" : "holstering", ok ? "animated" : "no animation yet");
+    p.weaponAnimPending = !ok;  // no 3D yet, right after a spawn: again shortly
+    p.weaponRetryAt = nowMs + kAnimRetryMs;
+    if (ok && p.appliedAlert) p.weaponDiagAt = nowMs + kWeaponDiagMs;
+  }
+  if (p.weaponDiagAt && nowMs >= p.weaponDiagAt) {
+    p.weaponDiagAt = 0;
+    LOG_INFO("puppet %s: weapon after draw: %s", p.name.c_str(), game::weaponDiag(ref).c_str());
   }
 }
 
@@ -202,15 +245,25 @@ void Puppets::despawn(uint8_t slot, Puppet& p, const char* why) {
     LOG_INFO("puppet %u (%s) ref %08X removed: %s%s", slot, p.name.c_str(), p.refId, why, ok ? "" : " (remove FAILED)");
   }
   p.refId = 0;
+  resetApplied(p);
+  if (p.hasLook) p.equipmentDirty = true;
+}
+
+void Puppets::resetApplied(Puppet& p) {
   p.appliedEquipped.clear();
   p.appliedAnim = game::anim::kIdle;
   p.appliedMoveFlags = 0;
   p.appliedSneak = false;
   p.appliedAlert = false;
   p.lastAnimAt = 0;
+  p.animOk = false;
+  p.playedSeq = nullptr;
+  p.playedMoveSeq = nullptr;
+  p.lastAnimCheckAt = 0;
+  p.weaponDiagAt = 0;
+  p.weaponAnimPending = false;
   p.hasPrevPos = false;
   p.hasHeadPos = false;
-  if (p.hasLook) p.equipmentDirty = true;
 }
 
 void Puppets::despawnAll(const char* why) {
@@ -223,13 +276,7 @@ void Puppets::worldChanged() {
     p.refId = 0;          // freed with the old world: never touch them again
     p.clonedBaseId = 0;   // temp base forms are recreated cleanly in the new world
     p.npcLookingRefId = 0;
-    p.appliedEquipped.clear();
-    p.appliedAnim = game::anim::kIdle;
-    p.appliedMoveFlags = 0;
-    p.appliedSneak = false;
-    p.appliedAlert = false;
-    p.hasPrevPos = false;
-    p.hasHeadPos = false;
+    resetApplied(p);
     if (p.hasLook) {
       p.appearanceDirty = true;
       p.equipmentDirty = true;
@@ -274,7 +321,7 @@ void Puppets::frame(uint64_t nowMs, bool inWorld, const game::PlayerSnapshot& me
     if (p.refId && !ref) {
       LOG_INFO("puppet %u (%s) ref %08X is gone (cell unloaded?)", slot, p.name.c_str(), p.refId);
       p.refId = 0;
-      p.appliedEquipped.clear();
+      resetApplied(p);
       if (p.hasLook) p.equipmentDirty = true;
     }
     if (!want) {
@@ -356,6 +403,7 @@ std::vector<Puppets::TagInfo> Puppets::overlayTags(const game::PlayerSnapshot& m
     for (int i = 0; i < 3; ++i) t.headPos[i] = p.headPos[i];
     t.scale = p.hasLook ? p.look.scale : 1.0f;
     t.pillColor = p.hasLook ? p.look.pillColor : 0u;
+    t.pvp = p.pvp;
     t.samePlace = sameSpace(f, me);
     const float dx = f.pos[0] - me.pos[0];
     const float dy = f.pos[1] - me.pos[1];
@@ -401,6 +449,13 @@ uint32_t Puppets::refIdForSlot(uint8_t slot) const {
   return it == puppets_.end() ? 0u : it->second.refId;
 }
 
+void Puppets::combatView(std::unordered_map<uint32_t, uint8_t>& puppetSlots, std::set<uint8_t>& pvpSlots) const {
+  for (const auto& [slot, p] : puppets_) {
+    if (p.refId) puppetSlots[p.refId] = slot;
+    if (p.pvp) pvpSlots.insert(slot);
+  }
+}
+
 void Puppets::triggerEmote(uint8_t slot, uint64_t nowMs) {
   auto it = puppets_.find(slot);
   if (it == puppets_.end() || !it->second.refId) return;
@@ -408,6 +463,9 @@ void Puppets::triggerEmote(uint8_t slot, uint64_t nowMs) {
     game::playAnimGroup(ref, game::anim::kTalking, 2);
     it->second.appliedAnim = game::anim::kTalking;
     it->second.lastAnimAt = nowMs;
+    it->second.animOk = true;
+    it->second.playedSeq = game::animSequenceFor(ref, game::anim::kTalking);
+    it->second.playedMoveSeq = game::animSequenceFor(ref, game::anim::kForward);
   }
 }
 
@@ -417,8 +475,10 @@ void Puppets::report() const {
     game::RefState st;
     if (!game::readRef(game::findRef(p.refId), st)) continue;
     const float dx = st.pos[0] - p.shown.pos[0], dy = st.pos[1] - p.shown.pos[1], dz = st.pos[2] - p.shown.pos[2];
-    LOG_INFO("puppet %u (%s) ref %08X: cell %08X at (%.0f, %.0f, %.0f) heading %.2f, %.1f off target, anim %u move=%04X weap=%d%s%s", slot,
-             p.name.c_str(), p.refId, st.cellId, st.pos[0], st.pos[1], st.pos[2], st.rotZ, std::sqrt(dx * dx + dy * dy + dz * dz), p.appliedAnim,
-             p.appliedMoveFlags, p.appliedAlert ? 1 : 0, st.disabled ? ", DISABLED" : "", p.shown.stale ? ", stale" : "");
+    LOG_INFO("puppet %u (%s) ref %08X: cell %08X at (%.0f, %.0f, %.0f) heading %.2f, %.1f off target, anim %u%s (%u restarted) move=%04X weap=%d "
+             "health %u%%%s%s%s",
+             slot, p.name.c_str(), p.refId, st.cellId, st.pos[0], st.pos[1], st.pos[2], st.rotZ, std::sqrt(dx * dx + dy * dy + dz * dz), p.appliedAnim,
+             p.animOk ? "" : " REFUSED", p.animRestarts, p.appliedMoveFlags, p.appliedAlert ? 1 : 0, p.health * 100u / 255u, p.pvp ? ", PvP" : "",
+             st.disabled ? ", DISABLED" : "", p.shown.stale ? ", stale" : "");
   }
 }

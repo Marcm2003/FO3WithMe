@@ -68,7 +68,7 @@
 			<_verbuf> 10 </_verbuf>
 			<visible> <copy src="parent()" trait="visible"/> </visible>
 			<xdefault> 15 </xdefault>
-			<xup> <ref src="FO3Coop_BtnDialogue" trait="mouseover"/> </xup>
+			<xup> <ref src="FO3Coop_BtnPvp" trait="mouseover"/> </xup>
 			<xdown> <ref src="FO3Coop_BtnDecline" trait="mouseover"/> </xdown>
 			<clicksound> UIMenuOK </clicksound>
 			<string> Accept Invite </string>
@@ -305,8 +305,24 @@
 		<_verbuf> 12 </_verbuf>
 		<xdefault> 1 </xdefault>
 		<xup> <ref src="FO3Coop_BtnNametags" trait="mouseover"/> </xup>
-		<xdown> <ref src="FO3Coop_BtnAccept" trait="mouseover"/> </xdown>
+		<xdown> <ref src="FO3Coop_BtnPvp" trait="mouseover"/> </xdown>
 		<clicksound> UIMenuOK </clicksound>
 		<string> Dialogue Box: On </string>
+	</hotrect>
+
+	<!-- PvP: a player's hits land on another only when both have it on -->
+	<hotrect name="FO3Coop_BtnPvp">
+		<include src="super_text_box.xml"/>
+		<id> 516 </id>
+		<_x> 530 </_x>
+		<_y> 430 </_y>
+		<_fixedwidth> 305 </_fixedwidth>
+		<_horbuf> 16 </_horbuf>
+		<_verbuf> 12 </_verbuf>
+		<xdefault> 1 </xdefault>
+		<xup> <ref src="FO3Coop_BtnDialogue" trait="mouseover"/> </xup>
+		<xdown> <ref src="FO3Coop_BtnAccept" trait="mouseover"/> </xdown>
+		<clicksound> UIMenuOK </clicksound>
+		<string> PvP: Off </string>
 	</hotrect>
 </rect>

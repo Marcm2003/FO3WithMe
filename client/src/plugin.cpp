@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 
+#include "combat.h"
 #include "dev_multi.h"
 #include "dialogue.h"
 #include "fo3coop/game_files.h"
@@ -141,6 +142,7 @@ public:
   void installFeatureHooks() {
     Visuals::init();
     game::installAnimHooks();
+    if (!combat::install()) LOG_ERROR("combat: no hit hook; hits between worlds will not be shared");
     NativeUI::install();
     Overlay::install();
     quests_.install([this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
@@ -228,7 +230,9 @@ public:
       s.rotZ = p.rot[2];
       s.moveFlags = p.moveFlags;
       s.weaponState = p.weaponState;
-      s.health = 255;
+      const float hp = game::playerHealthPct();
+      s.health = hp < 0.0f ? uint8_t{255} : static_cast<uint8_t>(hp * 255.0f + 0.5f);
+      s.flags = pvpEnabled_ ? pstate::kPvp : uint8_t{0};
       session_.sendPlayerState(s);
     }
 
@@ -253,8 +257,21 @@ public:
     dialogue_.frame();
     interact_.frame(active, inCutscene, now);
     puppets_.frame(now, active && puppetsEnabled_, p);
-    npcs_.frame(now, active && puppetsEnabled_, session_.isHost(), inCutscene, p, game::activeDialogNpc(),
-                [this](const NpcBatch& batch) { session_.sendNpcBatch(batch); });
+    npcs_.frame(now, active && puppetsEnabled_, session_.isHost(), inCutscene, p, game::activeDialogNpc(), session_.slot(),
+                [this](uint8_t slot) { return puppets_.refIdForSlot(slot); }, [this](const NpcBatch& batch) { session_.sendNpcBatch(batch); });
+    combatActive_ = active && puppetsEnabled_;
+    {
+      combat::View cv;
+      cv.active = combatActive_;
+      cv.isHost = session_.isHost();
+      cv.mySlot = session_.slot();
+      cv.myPvp = pvpEnabled_;
+      puppets_.combatView(cv.puppetSlots, cv.pvpSlots);
+      cv.steered = npcs_.steered();
+      cv.authoritative = npcs_.authoritative();
+      combat::setView(std::move(cv));
+    }
+    for (const auto& hit : combat::takeOutgoing()) session_.sendCombat(hit);
     const auto tags = active ? puppets_.overlayTags(p) : std::vector<Puppets::TagInfo>{};
 
     NativeUI::PartyView partyView;
@@ -268,6 +285,7 @@ public:
     uiOpts.questSyncEnabled = questSyncEnabled_;
     uiOpts.showNametags = showNametags_;
     uiOpts.showDialogueBox = showDialogueBox_;
+    uiOpts.pvpEnabled = pvpEnabled_;
 
     const Overlay::DialogueBanner dlgBanner = active ? dialogue_.overlayBanner() : Overlay::DialogueBanner{};
     NativeUI::frame(active, tags, partyView, uiOpts, dlgBanner);
@@ -294,6 +312,11 @@ public:
     if (uiActions.toggleDialogueBox) {
       showDialogueBox_ = !showDialogueBox_;
       notify(std::string("Shared Dialogue Box: ") + (showDialogueBox_ ? "On" : "Off"));
+    }
+    if (uiActions.togglePvp) {
+      pvpEnabled_ = !pvpEnabled_;
+      LOG_INFO("PvP %s", pvpEnabled_ ? "on" : "off");
+      notify(pvpEnabled_ ? "PvP: On. You can hurt and be hurt by players who also have it on." : "PvP: Off. Players cannot hurt you.");
     }
     if (active && uiActions.partyCreate) {
       session_.sendParty(PartyMsg{PartyOp::Create, 0, 0, {}});
@@ -416,7 +439,7 @@ public:
     teleportDiagAt_ = 0;
     NativeUI::reset();
     interact_.reset();
-    npcs_.releaseAll();
+    npcs_.reset();
     puppets_.worldChanged();
     quests_.reset();
     dialogue_.reset();
@@ -513,7 +536,7 @@ public:
       if (!session_.isHost()) event("synced", session_.slot(), cfg_.playerName);
     } else {
       interact_.reset();
-      npcs_.releaseAll();
+      npcs_.reset();
       puppets_.despawnAll("session not live");
       dialogue_.reset();
     }
@@ -527,7 +550,12 @@ public:
   }
 
   void onPlayerState(const PlayerState& s) override {
-    if (!remote_.count(s.slot)) LOG_INFO("first state from slot %u", s.slot);
+    const auto prev = remote_.find(s.slot);
+    if (prev == remote_.end()) {
+      LOG_INFO("first state from slot %u", s.slot);
+    } else if ((prev->second.flags ^ s.flags) & pstate::kPvp) {
+      notify(playerNameOf(s.slot) + ((s.flags & pstate::kPvp) ? " turned PvP on." : " turned PvP off."));
+    }
     remote_[s.slot] = s;
     puppets_.onState(s, nowMs());
   }
@@ -571,6 +599,40 @@ public:
   }
 
   void onInteract(const InteractMsg& m) override { interact_.onMessage(m, nowMs()); }
+
+  void onCombat(const CombatMsg& m) override {
+    if (!combatActive_) return;  // loading, a cutscene, or no world: the hit is lost, as in their world it would miss
+    switch (m.op) {
+      case CombatOp::NpcHit: {
+        // A guest hit one of the NPCs we stream: deal it here, where the NPC lives.
+        if (!session_.isHost() || !npcs_.authoritative().count(m.ref)) return;
+        void* npc = game::findRef(m.ref);
+        if (!npc || game::isActorDead(npc)) return;
+        void* attacker = game::findRef(puppets_.refIdForSlot(m.fromSlot));
+        combat::noteAttacker(m.ref, m.fromSlot);
+        game::applyHit(npc, m.health, m.fatigue, attacker);
+        break;
+      }
+      case CombatOp::PlayerHit: {
+        void* me = game::playerRef();
+        if (!me) return;
+        void* attacker = nullptr;
+        if (m.ref != 0) {
+          // One of the host's NPCs hit us there. Only the host speaks for its NPCs.
+          const auto it = session_.players().find(m.fromSlot);
+          if (it == session_.players().end() || !it->second.isHost) return;
+          attacker = game::findRef(m.ref);
+        } else {
+          // PvP: both must still have it on.
+          const auto it = remote_.find(m.fromSlot);
+          if (!pvpEnabled_ || it == remote_.end() || !(it->second.flags & pstate::kPvp)) return;
+          attacker = game::findRef(puppets_.refIdForSlot(m.fromSlot));
+        }
+        game::applyHit(me, m.health, m.fatigue, attacker);
+        break;
+      }
+    }
+  }
 
   void onEvent(const EventCommit& e) override {
     if (!questSyncEnabled_) return;
@@ -690,6 +752,8 @@ private:
   bool questSyncEnabled_ = true;
   bool showNametags_ = true;
   bool showDialogueBox_ = true;
+  bool pvpEnabled_ = false;  // opt-in: hits between players land only when both have it on
+  bool combatActive_ = false;
 };
 
 fose::PluginHandle gHandle = fose::kPluginHandle_Invalid;

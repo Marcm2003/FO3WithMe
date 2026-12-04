@@ -1,7 +1,9 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "fo3coop/motion.h"
@@ -13,9 +15,10 @@
 //
 // Each remote player gets a temporary cloned TESNPC base form (never saved in .fos) carrying their
 // exact race/face/hair/gender/name, and an actor reference placed while in the same space. The
-// actor is restrained, ghosted, marked as a PlayerTeammate (compass & local-map ally), dressed
-// with their equipped items, and driven every frame with position, look yaw+pitch, sneak, weapon
-// alert, and walk/run/strafe/talking animations. Puppets are removed right before every save and
+// actor is restrained, solid and hittable (what a hit on it does is combat.h's call), marked as a
+// PlayerTeammate (compass & local-map ally), dressed with their equipped items, and driven every
+// frame with position, look yaw+pitch, sneak, weapon draw/holster, and walk/run/strafe/talking
+// animations (played again whenever the engine cuts them). Puppets are removed right before every save and
 // come back on the next frame; leftovers from a crash are purged after every load.
 class Puppets {
 public:
@@ -34,6 +37,7 @@ public:
     float relativeBearing = 0;  // radians relative to local player's heading (-pi..pi; 0 = straight ahead)
     bool samePlace = false;
     uint32_t pillColor = 0;  // 0 = auto (cyan party / amber other), else 0x00RRGGBB
+    bool pvp = false;        // has PvP on
   };
 
   void onState(const fo3coop::PlayerState& s, uint64_t nowMs);
@@ -66,6 +70,8 @@ public:
   bool isPuppetRef(uint32_t refId) const;
   uint8_t slotForPuppetRef(uint32_t refId) const;
   uint32_t refIdForSlot(uint8_t slot) const;
+  // Live puppet ref id -> slot, and the remote players with PvP on (for the hit filter).
+  void combatView(std::unordered_map<uint32_t, uint8_t>& puppetSlots, std::set<uint8_t>& pvpSlots) const;
   void triggerEmote(uint8_t slot, uint64_t nowMs);
 
   void report() const;
@@ -90,6 +96,19 @@ private:
     uint64_t lastAnimAt = 0;
     bool appliedSneak = false;
     bool appliedAlert = false;
+    // The engine cuts or replaces our animations now and then: what we started, to notice it.
+    bool animOk = false;
+    void* playedSeq = nullptr;      // the sequence in the slot appliedAnim plays in
+    void* playedMoveSeq = nullptr;  // the movement slot's sequence right after we played it
+    uint64_t lastAnimCheckAt = 0;
+    uint32_t animRestarts = 0;
+    uint64_t weaponDiagAt = 0;
+    bool weaponAnimPending = false;
+    uint64_t weaponRetryAt = 0;
+
+    // From PlayerState.
+    bool pvp = false;
+    uint8_t health = 255;
 
     // Smoothed velocity fallback & live 3D head bone position.
     float prevPos[3] = {0, 0, 0};
@@ -109,6 +128,7 @@ private:
   bool syncEquipment(uint8_t slot, Puppet& p, void* ref);
   void updateAnimation(Puppet& p, void* ref, const fo3coop::MotionFrame& f, float yaw, bool equipChanged, uint64_t nowMs);
   void despawn(uint8_t slot, Puppet& p, const char* why);
+  static void resetApplied(Puppet& p);
   void purgeLeftovers();
 
   std::map<uint8_t, Puppet> puppets_;

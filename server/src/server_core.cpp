@@ -230,6 +230,24 @@ void ServerCore::onReceive(PeerId peer, Channel ch, const std::vector<uint8_t>& 
       }
       break;
     }
+    case Msg::Combat: {
+      CombatMsg m;
+      if (!(ok = decode(data, m))) break;
+      if (c.phase != Phase::Live) break;
+      m.fromSlot = c.slot;
+      // NpcHit goes to the NPCs' authority (the host); PlayerHit to its victim, never back to the sender.
+      const bool toHost = m.op == CombatOp::NpcHit;
+      if (toHost && c.isHost) break;
+      if (!toHost && (m.targetSlot == kNoSlot || m.targetSlot == c.slot)) break;
+      for (auto& [p, dst] : clients_) {
+        if (dst.phase != Phase::Live || dst.closing) continue;
+        if (toHost ? dst.isHost : dst.slot == m.targetSlot) {
+          sendTo(dst, m);
+          break;
+        }
+      }
+      break;
+    }
     case Msg::CharacterRecord: {
       CharacterRecord m;
       if (!(ok = !c.isHost && decode(data, m))) break;

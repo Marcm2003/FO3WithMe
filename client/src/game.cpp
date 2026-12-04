@@ -83,6 +83,17 @@ constexpr uintptr_t kQuestSetCompleted = 0x0055C6B0;     // thiscall void (TESQu
 constexpr uintptr_t kQuestGetObjective = 0x0055C7D0;     // thiscall BGSQuestObjective* (TESQuest*, uint32_t)
 constexpr uintptr_t kObjectiveSetStatus = 0x00547860;    // thiscall void (BGSQuestObjective*, uint32_t)
 constexpr uintptr_t kDialogMenuClose = 0x0063D0A0;       // cdecl void ()
+constexpr uintptr_t kActorDamageHF = 0x006FD240;         // thiscall bool (Actor*, float health, float fatigue, Actor* attacker)
+constexpr uintptr_t kActorHealthPct = 0x006F65E0;        // thiscall float (Actor*): current / max health
+// Actor::DamageHealthAndFatigue sits at +0x338 of every concrete actor vtable.
+constexpr uintptr_t kDamageHFSlots[3] = {0x00E1447C + 0x338,   // Character
+                                         0x00E18114 + 0x338,   // PlayerCharacter
+                                         0x00E14A7C + 0x338};  // Creature
+constexpr uintptr_t kAnimGroupTable = 0x00F5ACA0;        // {name, ..., sequenceType at +0x04, ...}, stride 0x24
+constexpr uint32_t kAnimGroupCount = 183;   // Idle .. JumpLandRight
+constexpr uintptr_t kAnimDataSequences = 0xE0;           // AnimData: BSAnimGroupSequence* by sequence type (0 idle, 1 movement, 4 weapon)
+constexpr uintptr_t kVtIsDead = 0x22C;   // Actor vtbl: thiscall bool (Actor*, bool dyingOnly)
+constexpr uintptr_t kVtModAV = 0x3A8;    // Actor vtbl: thiscall void (Actor*, uint32_t av, float delta, Actor* attacker)
 
 // RTTI type descriptors.
 constexpr uintptr_t kTD_TESForm = 0x00F46078;
@@ -120,7 +131,11 @@ constexpr uintptr_t kRefScale = 0x38;
 constexpr uintptr_t kRefParentCell = 0x3C;
 constexpr uintptr_t kRefExtraList = 0x40;
 constexpr uintptr_t kActorProcess = 0x60;
+constexpr uintptr_t kActorAvOwner = 0x9C;      // ActorValueOwner subobject: vtbl[0] int max(av), vtbl[3] float current(av)
+constexpr uintptr_t kActorInCombat = 0xF8;     // uint8_t, what IsInCombat reads
 constexpr uintptr_t kActorForceSneak = 0x119;
+constexpr uintptr_t kProcWeaponEntry = 0x114;  // MiddleHighProcess: weapon's inventory entry (form at +0x08)
+constexpr uintptr_t kProcWeaponOut = 0x135;    // MiddleHighProcess: set by SetWeaponOut (0x007526F0)
 constexpr uintptr_t kActorMover = 0x184;
 constexpr uintptr_t kActorMoverFlags = 0x3C;
 constexpr uintptr_t kPlayerWorldFov = 0x5D0;            // float world FOV in degrees (fDefaultWorldFOV / zoom)
@@ -244,6 +259,12 @@ using QuestSetStageFn = bool(__thiscall*)(void* quest, uint16_t stage);
 using QuestGetObjFn = void*(__thiscall*)(void* quest, uint32_t index);
 using ObjSetStatusFn = void(__thiscall*)(void* obj, uint32_t status);
 using DialogCloseFn = void(__cdecl*)();
+using DamageHFFn = bool(__thiscall*)(void* actor, float health, float fatigue, void* attacker);
+using ActorRetFloatFn = float(__thiscall*)(void* actor);
+using AvGetIntFn = int32_t(__thiscall*)(void* avOwner, uint32_t av);
+using AvGetFloatFn = float(__thiscall*)(void* avOwner, uint32_t av);
+using ActorIsDeadFn = bool(__thiscall*)(void* actor, bool dyingOnly);
+using ActorModAVFn = void(__thiscall*)(void* actor, uint32_t av, float delta, void* attacker);
 
 template <class T>
 T at(uintptr_t base, uintptr_t offset) {
@@ -522,6 +543,9 @@ size_t refNameUnsafe(void* ref, char* buf, size_t cap) {
   return n;
 }
 
+bool isDeadActor(void* actor);
+float healthPctOfActor(void* actor);
+
 size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
   const auto p = *reinterpret_cast<const uintptr_t*>(kThePlayer);
   if (!p) return 0;
@@ -546,7 +570,17 @@ size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
           dst.rotZ = at<float>(r, kRefRot + 8);
           dst.moveFlags = static_cast<uint16_t>(reinterpret_cast<ActorU32Fn>(kActorGetMoveFlags)(actor) & 0xFFFFu);
           dst.weaponState = reinterpret_cast<ActorRetBoolFn>(kActorIsWeaponOut)(actor) ? 1u : 0u;
-          dst.flags = 0;
+          const bool dead = isDeadActor(actor);
+          dst.flags = static_cast<uint8_t>((dead ? fo3coop::npcflag::kDead : 0u) |
+                                           (at<uint8_t>(reinterpret_cast<uintptr_t>(actor), kActorInCombat) ? fo3coop::npcflag::kInCombat : 0u));
+          if (dead) {
+            dst.health = 0;
+          } else {
+            const float pct = healthPctOfActor(actor);
+            const float scaled = pct < 0.0f ? static_cast<float>(fo3coop::kFullHealth) : pct * static_cast<float>(fo3coop::kFullHealth) + 0.5f;
+            dst.health = static_cast<uint16_t>(scaled < 1.0f ? 1.0f : (scaled > 65535.0f ? 65535.0f : scaled));  // 0 only when dead
+          }
+          dst.killer = fo3coop::kNoSlot;
         }
       }
     }
@@ -591,7 +625,8 @@ bool freezeUnsafe(void* ref) {
   if (!actor) return false;
   reinterpret_cast<ActorBoolFn>(kActorSetRestrained)(actor, true);
   reinterpret_cast<ActorFn>(kActorStopMoving)(actor);
-  reinterpret_cast<ActorBoolFn>(kActorSetGhost)(actor, true);
+  // Solid and hittable, so enemies fight the remote player; the hit filter turns hits into messages.
+  reinterpret_cast<ActorBoolFn>(kActorSetGhost)(actor, false);
   reinterpret_cast<ActorBoolFn>(kActorSetTeammate)(actor, true);
   if (void* fac = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(kPlayerFactionId)) {
     reinterpret_cast<ActorAddFactionFn>(kActorAddToFaction)(actor, fac, 0);
@@ -693,6 +728,107 @@ bool setActorRestrainedUnsafe(void* ref, bool restrained) {
   return true;
 }
 
+// ——— Combat ———
+
+void* animSequenceForUnsafe(void* ref, uint32_t groupId);
+
+bool isDeadActor(void* actor) {
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
+  return reinterpret_cast<ActorIsDeadFn>(vtbl[kVtIsDead / 4])(actor, true);
+}
+
+float healthPctOfActor(void* actor) {
+  const float pct = reinterpret_cast<ActorRetFloatFn>(kActorHealthPct)(actor);
+  if (!std::isfinite(pct)) return -1.0f;
+  return pct < 0.0f ? 0.0f : (pct > 1.0f ? 1.0f : pct);
+}
+
+bool readHealthPoints(void* actor, float& cur, float& max) {
+  void* av = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(actor) + kActorAvOwner);
+  const auto avVt = *reinterpret_cast<uintptr_t* const*>(av);
+  const int32_t m = reinterpret_cast<AvGetIntFn>(avVt[0])(av, kAvHealth);
+  cur = reinterpret_cast<AvGetFloatFn>(avVt[3])(av, kAvHealth);
+  max = static_cast<float>(m);
+  return m > 0 && std::isfinite(cur);
+}
+
+bool applyHitUnsafe(void* ref, float health, float fatigue, void* attackerRef) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  void* attacker = attackerRef ? cast(attackerRef, kTD_TESObjectREFR, kTD_Actor) : nullptr;
+  // The game's own function, not the vtable slot: our hit filter must not see it again.
+  return reinterpret_cast<DamageHFFn>(kActorDamageHF)(actor, health, fatigue, attacker);
+}
+
+float actorHealthPctUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return -1.0f;
+  return isDeadActor(actor) ? 0.0f : healthPctOfActor(actor);
+}
+
+float playerHealthPctUnsafe() {
+  void* player = *reinterpret_cast<void* const*>(kThePlayer);
+  if (!player) return -1.0f;
+  return isDeadActor(player) ? 0.0f : healthPctOfActor(player);
+}
+
+bool setActorHealthPctUnsafe(void* ref, float pct) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || isDeadActor(actor)) return false;
+  float cur = 0, max = 0;
+  if (!readHealthPoints(actor, cur, max)) return false;
+  float target = pct * max;
+  if (target < 1.0f) target = 1.0f;
+  if (target > max) target = max;
+  const float delta = target - cur;
+  if (std::fabs(delta) < 0.5f) return true;
+  if (delta > 0.0f) {
+    reinterpret_cast<ActorRestoreAVFn>(kActorRestoreAV)(actor, kAvHealth, delta);
+  } else {
+    const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
+    reinterpret_cast<ActorModAVFn>(vtbl[kVtModAV / 4])(actor, kAvHealth, delta, nullptr);
+  }
+  return true;
+}
+
+bool isActorDeadUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  return actor && isDeadActor(actor);
+}
+
+bool killActorUnsafe(void* ref, void* killerRef) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  if (isDeadActor(actor)) return true;
+  void* killer = killerRef ? cast(killerRef, kTD_TESObjectREFR, kTD_Actor) : nullptr;
+  float cur = 0, max = 0;
+  if (!readHealthPoints(actor, cur, max)) cur = 0;
+  // ModActorValue below zero: the same path a killing blow takes (Actor::OnHealthDamage kills and
+  // credits the attacker), safe from the main thread whatever state the actor is in.
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
+  reinterpret_cast<ActorModAVFn>(vtbl[kVtModAV / 4])(actor, kAvHealth, -(cur + max + 100.0f), killer);
+  return isDeadActor(actor);
+}
+
+size_t weaponDiagUnsafe(void* ref, char* buf, size_t cap) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || cap == 0) return 0;
+  const auto a = reinterpret_cast<uintptr_t>(actor);
+  const auto proc = at<uintptr_t>(a, kActorProcess);
+  const bool weaponOut = reinterpret_cast<ActorRetBoolFn>(kActorIsWeaponOut)(actor);
+  int n = 0;
+  if (!proc) {
+    n = std::snprintf(buf, cap, "no process, weaponOut=%d", weaponOut ? 1 : 0);
+  } else {
+    const auto entry = at<uintptr_t>(proc, kProcWeaponEntry);
+    const uint32_t weapon = entry ? idOf(at<uintptr_t>(entry, 0x08)) : 0;
+    n = std::snprintf(buf, cap, "process vtbl %08X, weapon entry %08X (form %08X), process weaponOut=%u, actor weaponOut=%d, weapon seq %p",
+                      at<uint32_t>(proc, 0), static_cast<uint32_t>(entry), weapon, at<uint8_t>(proc, kProcWeaponOut), weaponOut ? 1 : 0,
+                      animSequenceForUnsafe(ref, anim::kEquip));
+  }
+  return n > 0 ? (static_cast<size_t>(n) < cap ? static_cast<size_t>(n) : cap - 1) : 0;
+}
+
 bool readMenuCursorUnsafe(float& xFrac, float& yFrac) {
   const auto iface = *reinterpret_cast<const uintptr_t*>(kInterfaceManager);
   if (!iface) return false;
@@ -707,6 +843,20 @@ bool readMenuCursorUnsafe(float& xFrac, float& yFrac) {
   return true;
 }
 
+uint32_t animSequenceType(uint32_t groupId) {
+  if (groupId >= kAnimGroupCount) return 0;
+  const uint32_t type = at<uint32_t>(kAnimGroupTable, groupId * 0x24 + 4);
+  return type < 8 ? type : 0;
+}
+
+void* animSequenceForUnsafe(void* ref, uint32_t groupId) {
+  if (!cast(ref, kTD_TESObjectREFR, kTD_Actor)) return nullptr;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  void* animData = reinterpret_cast<RefGetAnimDataFn>(vtbl[0x1E4 / 4])(ref);
+  if (!animData) return nullptr;
+  return at<void*>(reinterpret_cast<uintptr_t>(animData), kAnimDataSequences + 4 * animSequenceType(groupId));
+}
+
 bool playAnimGroupUnsafe(void* ref, uint32_t groupId, uint32_t flags) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
   if (!actor) return false;
@@ -716,7 +866,11 @@ bool playAnimGroupUnsafe(void* ref, uint32_t groupId, uint32_t flags) {
   const uint16_t animId = reinterpret_cast<ActorGetAnimGroupFn>(kActorGetAnimGroup)(actor, groupId, 0, 0, 0);
   if (animId == 0xFF) return false;
   reinterpret_cast<AnimDataPlayFn>(kAnimDataPlayAnim)(animData, animId, flags, -1, -1);
-  if (groupId != 0) {
+  if (groupId == anim::kEquip || groupId == anim::kUnequip) {
+    // Drawing or holstering: the weapon sequence, under the engine's own equip/unequip action.
+    void* weaponAnim = at<void*>(reinterpret_cast<uintptr_t>(animData), kAnimDataSequences + 4 * animSequenceType(groupId));
+    reinterpret_cast<ActorSetAnimActionFn>(kActorSetAnimAction)(actor, groupId == anim::kEquip ? 0 : 1, weaponAnim);
+  } else if (groupId != 0) {
     void* curAnim = at<void*>(reinterpret_cast<uintptr_t>(animData), 0xE4);
     reinterpret_cast<ActorSetAnimActionFn>(kActorSetAnimAction)(actor, 0x0E, curAnim);
   } else {
@@ -1254,6 +1408,33 @@ uint32_t readPipboyColorGuarded() { GUARDED(readPipboyColorUnsafe(), 0u) }
 bool readRefHeadPosGuarded(void* ref, float* outPos) { GUARDED(readRefHeadPosUnsafe(ref, outPos), false) }
 bool setActorRestrainedGuarded(void* ref, bool r) { GUARDED(setActorRestrainedUnsafe(ref, r), false) }
 bool readMenuCursorGuarded(float& x, float& y) { GUARDED(readMenuCursorUnsafe(x, y), false) }
+bool applyHitGuarded(void* ref, float h, float f, void* attacker) { GUARDED(applyHitUnsafe(ref, h, f, attacker), false) }
+float actorHealthPctGuarded(void* ref) { GUARDED(actorHealthPctUnsafe(ref), -1.0f) }
+float playerHealthPctGuarded() { GUARDED(playerHealthPctUnsafe(), -1.0f) }
+bool setActorHealthPctGuarded(void* ref, float pct) { GUARDED(setActorHealthPctUnsafe(ref, pct), false) }
+bool isActorDeadGuarded(void* ref) { GUARDED(isActorDeadUnsafe(ref), false) }
+bool killActorGuarded(void* ref, void* killer) { GUARDED(killActorUnsafe(ref, killer), false) }
+size_t weaponDiagGuarded(void* ref, char* buf, size_t cap) { GUARDED(weaponDiagUnsafe(ref, buf, cap), size_t{0}) }
+void* animSequenceForGuarded(void* ref, uint32_t g) { GUARDED(animSequenceForUnsafe(ref, g), nullptr) }
+uint32_t refIdOfGuarded(void* ref) { GUARDED(ref ? at<uint32_t>(reinterpret_cast<uintptr_t>(ref), kFormRefId) : 0u, 0u) }
+
+// ——— The hit filter hook ———
+HitFilter gHitFilter = nullptr;
+DamageHFFn gDamageHFNext[3] = {};
+
+bool callHitFilterGuarded(void* victim, void* attacker, float health, float fatigue) {
+  __try {
+    return gHitFilter(victim, attacker, health, fatigue);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return true;  // never lose a hit to a bug of ours
+  }
+}
+
+template <int I>
+bool __fastcall onDamageHealthAndFatigue(void* actor, void* /*edx*/, float health, float fatigue, void* attacker) {
+  if (gHitFilter && !callHitFilterGuarded(actor, attacker, health, fatigue)) return false;
+  return gDamageHFNext[I](actor, health, fatigue, attacker);
+}
 
 ActorMoverGetFlagsFn gActorMoverGetFlagsNext = nullptr;
 std::mutex gMoveOverrideMu;
@@ -1467,19 +1648,57 @@ size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxC
   fo3coop::NpcPose buf[128];
   const size_t found = readCellNpcsGuarded(buf, 128);
   if (found == 0) return 0;
-  if (playerPos && found > maxCount) {
+  if (playerPos) {
     auto distSq = [playerPos](const fo3coop::NpcPose& a) {
       const float dx = a.pos[0] - playerPos[0];
       const float dy = a.pos[1] - playerPos[1];
       const float dz = a.pos[2] - playerPos[2];
       return dx * dx + dy * dy + dz * dz;
     };
-    std::sort(buf, buf + found, [&](const fo3coop::NpcPose& a, const fo3coop::NpcPose& b) { return distSq(a) < distSq(b); });
+    std::sort(buf, buf + found, [&](const fo3coop::NpcPose& a, const fo3coop::NpcPose& b) {
+      const bool deadA = (a.flags & fo3coop::npcflag::kDead) != 0;
+      const bool deadB = (b.flags & fo3coop::npcflag::kDead) != 0;
+      if (deadA != deadB) return !deadA;  // the living first: they matter, the dead only once
+      return distSq(a) < distSq(b);
+    });
   }
   const size_t n = (std::min)(found, maxCount);
   for (size_t i = 0; i < n; ++i) out[i] = buf[i];
   return n;
 }
+std::string weaponDiag(void* ref) {
+  char buf[256] = {};
+  const size_t n = ref ? weaponDiagGuarded(ref, buf, sizeof buf) : 0;
+  return std::string(buf, n);
+}
+
+void* animSequenceFor(void* ref, uint32_t groupId) { return ref ? animSequenceForGuarded(ref, groupId) : nullptr; }
+
+bool installCombatHooks(HitFilter filter) {
+  gHitFilter = filter;
+  static void* const kHooks[3] = {reinterpret_cast<void*>(&onDamageHealthAndFatigue<0>), reinterpret_cast<void*>(&onDamageHealthAndFatigue<1>),
+                                  reinterpret_cast<void*>(&onDamageHealthAndFatigue<2>)};
+  static const char* const kNames[3] = {"hit-character", "hit-player", "hit-creature"};
+  bool ok = true;
+  for (int i = 0; i < 3; ++i) {
+    if (gDamageHFNext[i]) continue;
+    gDamageHFNext[i] = reinterpret_cast<DamageHFFn>(patch::hookVtable(kDamageHFSlots[i], kHooks[i], kActorDamageHF, kNames[i]));
+    ok = ok && gDamageHFNext[i] != nullptr;
+  }
+  return ok;
+}
+
+uint32_t refIdOf(void* ref) { return refIdOfGuarded(ref); }
+void* playerRef() { return *reinterpret_cast<void* const*>(kThePlayer); }
+bool applyHit(void* victimRef, float health, float fatigue, void* attackerRef) {
+  return victimRef && std::isfinite(health) && std::isfinite(fatigue) && applyHitGuarded(victimRef, health, fatigue, attackerRef);
+}
+float actorHealthPct(void* ref) { return ref ? actorHealthPctGuarded(ref) : -1.0f; }
+float playerHealthPct() { return playerHealthPctGuarded(); }
+bool setActorHealthPct(void* ref, float pct) { return ref && std::isfinite(pct) && setActorHealthPctGuarded(ref, pct); }
+bool isActorDead(void* ref) { return ref && isActorDeadGuarded(ref); }
+bool killActor(void* ref, void* killerRef) { return ref && killActorGuarded(ref, killerRef); }
+
 bool worldToScreen(const float worldPos[3], float& normX, float& normY) { return worldToScreenGuarded(worldPos, normX, normY); }
 void* getD3D9Device() { return getD3D9DeviceGuarded(); }
 bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac) { return readHudCompassRectGuarded(xFrac, yFrac, wFrac, hFrac); }

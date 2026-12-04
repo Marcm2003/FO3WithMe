@@ -55,6 +55,7 @@ struct Player final : SessionHooks {
   std::vector<PartyMsg> partyMsgs;
   std::map<uint8_t, uint8_t> partyMap;
   std::vector<ContainerGrant> grants;
+  std::vector<CombatMsg> hits;
   std::map<uint32_t, uint8_t> owners;
   bool gotSnapshot = false;
   std::vector<uint8_t> snapshot;
@@ -82,6 +83,7 @@ struct Player final : SessionHooks {
     }
   }
   void onContainerGrant(const ContainerGrant& g) override { grants.push_back(g); }
+  void onCombat(const CombatMsg& m) override { hits.push_back(m); }
   void onCellOwner(uint32_t cell, uint8_t owner) override { owners[cell] = owner; }
   void onSnapshotRequested(uint32_t id) override {
     if (abortsLeft > 0) {
@@ -500,6 +502,58 @@ TEST_CASE("the host returning to the main menu sends guests back to waiting") {
   net.hostEnters(host, true, true, "w2");
   CHECK(guest.session.phase() == Phase::Live);
   CHECK(net.core->stats().snapshotsRequested == 2);
+}
+
+TEST_CASE("combat hits go to the NPCs' authority or to their victim, never back") {
+  Net net;
+  Player host("Marc"), a("Pau"), b("Laia");
+  net.connect(host, Role::Host, "token");
+  net.hostEnters(host, false);
+  net.connect(a, Role::Guest);
+  net.connect(b, Role::Guest);
+
+  // A guest's hit on a host-synced NPC reaches the host only, stamped with the guest's slot.
+  CombatMsg npcHit;
+  npcHit.op = CombatOp::NpcHit;
+  npcHit.fromSlot = 7;  // lies are overwritten by the server
+  npcHit.ref = 0x0002A3B1;
+  npcHit.health = 15;
+  a.session.sendCombat(npcHit);
+  net.pump();
+  REQUIRE(host.hits.size() == 1);
+  CHECK(host.hits[0].fromSlot == a.session.slot());
+  CHECK(host.hits[0].ref == 0x0002A3B1);
+  CHECK(host.hits[0].health == doctest::Approx(15.0f));
+  CHECK(a.hits.empty());
+  CHECK(b.hits.empty());
+
+  // The host is the authority: its own NpcHit goes nowhere.
+  host.session.sendCombat(npcHit);
+  net.pump();
+  CHECK(host.hits.size() == 1);
+
+  // A hit on a player goes to that player only.
+  CombatMsg playerHit;
+  playerHit.op = CombatOp::PlayerHit;
+  playerHit.targetSlot = b.session.slot();
+  playerHit.ref = 0x0002A3B1;
+  playerHit.health = 8;
+  host.session.sendCombat(playerHit);
+  net.pump();
+  REQUIRE(b.hits.size() == 1);
+  CHECK(b.hits[0].fromSlot == host.session.slot());
+  CHECK(b.hits[0].op == CombatOp::PlayerHit);
+  CHECK(a.hits.empty());
+
+  // Hitting yourself or nobody is dropped.
+  playerHit.targetSlot = a.session.slot();
+  a.session.sendCombat(playerHit);
+  playerHit.targetSlot = kNoSlot;
+  a.session.sendCombat(playerHit);
+  net.pump();
+  CHECK(a.hits.empty());
+  CHECK(b.hits.size() == 1);
+  CHECK(host.hits.size() == 1);
 }
 
 TEST_CASE("player appearance is relayed and cached for late joiners") {

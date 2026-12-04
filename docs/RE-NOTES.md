@@ -80,8 +80,9 @@ the native it calls after `ExtractArgs` is the function we want.
 The puppet's base form is `CGPresetCaucasianM06` (`0x000568DF`, Fallout3.esm): a chargen preset
 NPC with no script, no AI packages and no placed reference anywhere (`tools/re/esm.py`). It has no
 outfit, so the puppet is in underwear until M1 mirrors equipment. Puppets are restrained (no AI
-movement), ghosted (no collision, no hits) and teleported every frame with `SetPosAxis` /
-`SetAngleAxis`.
+movement) and teleported every frame with `SetPosAxis` / `SetAngleAxis`. Until 0.1.9 they were
+also ghosted (no collision, no hits); since 0.2.0 they are solid, so enemies fight them, and the
+hit filter (see "Combat & health") turns hits on them into messages or nothing.
 
 Not available: FOSE 1.3b2's `RunScriptLine` console interface is `#if 0` in its sources, so
 there is no "run this console command" shortcut; every call above is native.
@@ -134,7 +135,9 @@ not added to `TESSaveLoadGame::AddCreatedForm`, plus `kFormFlags_DontSaveForm` `
 | `Actor::EquipItem(item, count, xData, unk1, lock, unk2)` | `0x007198E0` | thiscall | RE: `Cmd_EquipItem_Execute` (`0x0053D094`) |
 | `Actor::UnequipItem(item, count, xData, unk1, lock, unk2)` | `0x007133E0` | thiscall | RE: `Cmd_UnequipItem_Execute` (`0x0053D276`) |
 | `Actor::GetMovementFlags()` | `0x006F58B0` | thiscall | RE: `IsSneaking` eval (`0x00515299`); calls `ActorMover::GetMovementFlags` (`vtbl[0x20/4]` at `0x00E1E784` → `0x007DDAD0`, reads `ActorMover+0x3C`); `0x1` Fwd, `0x2` Back, `0x4` Left, `0x8` Right, `0x100` Walk, `0x200` Run, `0x400` Sneak, `0x800` Swim |
-| `Actor::IsWeaponOut()` / `HighProcess::SetWeaponOut(actor, bool)` | `0x006F6C70` / `0x007526F0` (`vtbl[0x454/4]`) | thiscall | RE: `HighProcess` vtable `0x00E15224`; sets `proc+0x135`, attaches weapon 3D into hand (`actor->vtbl[0x3E4/4]`) and updates weapon anim (`0x006F5B30`) |
+| `Actor::IsWeaponOut()` / `HighProcess::SetWeaponOut(actor, bool)` | `0x006F6C70` / `0x007526F0` (`vtbl[0x454/4]`) | thiscall | RE: `HighProcess` vtable `0x00E15224`; sets `proc+0x135`; for a non-player with a weapon entry (`proc+0x114`, form at `+0x08`) calls `actor->vtbl[0x3E4/4]` (`0x006FFC60`), which equips the weapon's ammo — it does **not** put the weapon 3D in the hand — then clears anim flags (`0x006F5B30`). A puppet shows its weapon through the `Equip` group (24) with `SetAnimAction(0, weaponSequence)`, as an NPC drawing does |
+| Anim group table: sequence type | `0x00F5ACA0 + group*0x24 + 0x04` | data | 183 groups (`Idle` … `JumpLandRight`); type `0` idle (`Idle`), `1` movement (`Forward`…`FastRight`, `JumpStart`), `3` (`Talking`), `4` weapon (`Aim`, `Equip`, `Unequip`, attacks, `ReloadA`), `0x14` death |
+| `AnimData` sequence per type | `animData + 0xE0 + 4*type` (`BSAnimGroupSequence*`) | field | RE: `Cmd_PlayGroup_Execute` hands `animData+0xE4` (movement) to `SetAnimAction`; when the slot no longer holds the sequence we played, the engine replaced or cut it |
 | `g_uHUDColor` / `g_uPipboyColor` (`Setting`) | `0x01075B74` (`+4` data) / `0x01075B84` (`+4` data) | data | RE: `0x00CE6D87`, `0x00CE6DA3`; live RGBA HUD & Pip-Boy colors chosen in Settings → Display |
 | `HUDMainMenu::compassNpcIconGroup` | `hud + 0x3C` (`Tile*`) | field | RE: `0x0064F64B..0x0064F6D8`; `compass_npc_icon_group` (`Y=10.0`, `depth=2.0`) parent for `compass_npc_icon` (`Y=-10`, `depth=-10`, effective `Y=0`, `depth=-8` behind compass lines) |
 | `InterfaceManager` cursor pixel X / Y & Pip-Boy open | `iface+0x38` / `+0x40` (`float`), `0x00F4CC4C`/`50` (`int` W/H), `pipboy+0x28` (`u8`) | field | RE: `0x0061FC27`, `0x0061FC66`, `0x0061B19D`; tracks Fallout 3's DirectInput menu cursor |
@@ -147,6 +150,21 @@ not added to `TESSaveLoadGame::AddCreatedForm`, plus `kFormFlags_DontSaveForm` `
 | `Actor::SetPlayerTeammate(bool)` | `0x006F9C20` | thiscall | RE: `Cmd_SetPlayerTeammate_Execute` (`0x0052E8C0`); adjusts `player+0x91C` count — always unset before despawn |
 | `Actor::AddToFaction(TESFaction*, int8_t rank)` | `0x006F8FB0` | thiscall | RE: `Cmd_AddToFaction_Execute` (`0x0052CB75`); `PlayerFaction` = `0x0001B2A4` (Fallout3.esm) |
 | `Actor::Look(target)` / `StopLook` | `process->vtbl[0x624/4]`, `vtbl[0x640/4]` | thiscall | RE: `Cmd_Look_Execute` (`0x0052684A`), `Cmd_StopLook_Execute` (`0x005268F9`) |
+
+### Combat & health (`client/src/combat.cpp`, `client/src/npcs.cpp`)
+
+RE, 2026-12-05. Vtables found by RTTI type descriptor: `Character` `0x00E1447C` (TD `0x00F6BAB4`), `PlayerCharacter` `0x00E18114` (TD `0x00F4E4D4`), `Creature` `0x00E14A7C` (TD `0x00F6BC74`).
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `Actor::DamageHealthAndFatigue(float health, float fatigue, Actor* attacker)` | `0x006FD240`, slot `vtbl+0x338` in all three vtables | thiscall, `ret 0xC`, bool | RE: 35 call sites (projectiles, melee, explosions, falls); returns early when `this+0x8C`'s `vtbl[0x10]()` is true; scales by difficulty (`0x00585150` with `player+0x704`), then `vtbl[0x3A8](0x10, -health, attacker)` and fatigue (`0x16`). The co-op hit filter hooks the three slots; dealing a forwarded hit calls `0x006FD240` itself, past the hook |
+| `Actor::ModActorValue(av, delta, Actor* attacker)` | `vtbl+0x3A8`: `0x006F5330` (`Character`), `0x0076EAB0` (`PlayerCharacter`), `0x0072A010` (`Creature`) | thiscall | RE: `RestoreActorValue` (`0x006F6120`, heals with `delta > 0`), `Cmd_DamageActorValue_Execute` (`0x00521CE0`, `-amount`); for health calls `vtbl+0x4A8` |
+| `Actor::OnHealthDamage(Actor* attacker, float amount)` | `vtbl+0x4A8`: `0x0071C320` (`0x0076CC80` player) | thiscall | RE: kills when health drops below 1, crediting `attacker` (XP, karma) |
+| `Actor::IsDead(bool dyingOnly)` | `vtbl+0x22C` (`0x0070C940`) | thiscall | RE: reads `actor+0xFC` life state (`1`, `2` dead/dying; `6` counts only when the arg is 0); `GetDead` passes `1` |
+| `Actor::GetHealthPercentage()` | `0x006F65E0` | thiscall, float | RE: `ActorValueOwner` at `actor+0x9C`: `vtbl[3](0x10)` (current, float) / `vtbl[0](0x10)` (maximum, int); `vtbl[5]` (`+0x14`) is the damage modifier |
+| `Actor::IsInCombat` | `actor + 0xF8` (`u8`) | field | RE: `IsInCombat` eval (`0x005154E0`) |
+| `Actor::Kill(Actor* killer, float)` | `0x0071AC50` | thiscall | RE: `Cmd_KillActor_Execute` (`0x00522030`) calls it directly unless `0x00724400()` (must queue: worker thread or busy) says to queue through `0x006F2910` on `[0x0107A79C]`; the plugin kills through `ModActorValue` instead, the path a killing blow takes |
+| `Cmd_StartCombat` | `0x00522FC0` | command | RE: no single native: `process->vtbl[0x338]` with 13 args, after in-conversation (`0x00766EF0`) and already-targeting (`0x00798820`) checks. Not used: a dealt hit with an attacker already starts combat |
 
 `TESNPC` layout (`FOSE GameForms.h` + RE `TESNPC::SaveForm` `0x005582A0..0x005584B1`):
 - `baseData.flags` (`+0x34`, bit 0 = Female)

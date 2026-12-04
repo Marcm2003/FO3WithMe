@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "combat.h"
 #include "fo3coop/log.h"
 
 using namespace fo3coop;
@@ -44,6 +45,18 @@ void NpcSync::onBatch(const NpcBatch& batch, uint64_t nowMs) {
     t.moveFlags = pose.moveFlags;
     t.weaponState = pose.weaponState;
     t.updatedAt = nowMs;
+    if (pose.flags & npcflag::kDead) {
+      if (!t.dead) {
+        t.dead = true;
+        t.killer = pose.killer;
+      }
+    } else if (!t.dead) {
+      // Alive on the host: compare with ours on every batch, so whatever moved ours (a burn, a
+      // poison, a refused write) is corrected too. (Dead here and alive there: a reload on the
+      // host; nothing to undo here.)
+      t.health = pose.health;
+      t.healthDirty = true;
+    }
   }
 }
 
@@ -52,7 +65,7 @@ void NpcSync::releaseOne(uint32_t refId, TrackedNpc& t) {
   if (void* ref = game::findRef(refId)) {
     game::clearPuppetMoveOverride(ref);
     game::setActorRestrained(ref, false);
-    if (t.appliedAnim != game::anim::kIdle) game::playAnimGroup(ref, game::anim::kIdle, 1);
+    if (t.appliedAnim != game::anim::kIdle && !t.dead) game::playAnimGroup(ref, game::anim::kIdle, 1);
   }
   t.controlled = false;
   t.appliedAnim = game::anim::kIdle;
@@ -63,17 +76,48 @@ void NpcSync::releaseOne(uint32_t refId, TrackedNpc& t) {
 void NpcSync::releaseAll() {
   for (auto& [refId, t] : npcs_) releaseOne(refId, t);
   npcs_.clear();
+  authoritative_.clear();
+  steered_.clear();
   lastSendAt_ = 0;
   lastFrameAt_ = 0;
   loggedCell_ = 0;
 }
 
+void NpcSync::reset() {
+  releaseAll();
+  seenAlive_.clear();
+  combat::forgetAttackers();
+}
+
+void NpcSync::applyDeath(uint32_t refId, TrackedNpc& t, void* ref, uint64_t nowMs, uint8_t mySlot, const PuppetRefFn& puppetRefOf) {
+  releaseOne(refId, t);  // a corpse is the ragdoll's, not ours
+  if (t.killApplied) return;
+  if (game::isActorDead(ref)) {
+    t.killApplied = true;
+    return;
+  }
+  if (t.killTries >= 3 || (t.killTriedAt && nowMs - t.killTriedAt < 1000)) return;
+  ++t.killTries;
+  t.killTriedAt = nowMs;
+  // The kill is ours (XP, karma) when we landed the last hit; a teammate's puppet's otherwise.
+  void* killer = nullptr;
+  const bool mine = t.killer != kNoSlot && t.killer == mySlot;
+  if (mine)
+    killer = game::playerRef();
+  else if (t.killer != kNoSlot && puppetRefOf)
+    killer = game::findRef(puppetRefOf(t.killer));
+  t.killApplied = game::killActor(ref, killer);
+  LOG_INFO("npcs: %08X died on the host (killer: %s): %s", refId,
+           mine ? "us" : (t.killer == kNoSlot ? "nobody" : (killer ? "a teammate" : "a teammate not here")),
+           t.killApplied ? "dead here too" : "could not kill it here");
+}
+
 void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, const game::PlayerSnapshot& me, uint32_t localDialogNpc,
-                    const SendFn& sendFn) {
+                    uint8_t mySlot, const PuppetRefFn& puppetRefOf, const SendFn& sendFn) {
   // Never restrain or override NPCs while the player is in a cutscene/scripted sequence
   // (e.g. Broken Steel Metro ride, Anchorage VR pod, Zeta abduction, Vault 101 intro).
   if (!active || inCutscene) {
-    if (!npcs_.empty()) releaseAll();
+    if (!npcs_.empty() || !authoritative_.empty()) releaseAll();
     return;
   }
 
@@ -82,18 +126,30 @@ void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, c
     if (nowMs - lastSendAt_ < kSendIntervalMs) return;
     lastSendAt_ = nowMs;
 
-    NpcPose poses[kMaxNpcBatch];
-    const size_t n = game::readCellNpcs(me.pos, poses, kMaxNpcBatch);
-    if (n == 0) return;
-
+    // Twice the batch: corpses we never saw alive are skipped, and must not crowd out real news.
+    NpcPose poses[kMaxNpcBatch * 2];
+    const size_t found = game::readCellNpcs(me.pos, poses, kMaxNpcBatch * 2);
     NpcBatch batch;
     batch.timeMs = static_cast<uint32_t>(nowMs);
     batch.worldspace = me.worldspaceId;
     batch.cell = me.cellId;
-    batch.npcs.assign(poses, poses + n);
+    authoritative_.clear();
+    for (size_t i = 0; i < found && batch.npcs.size() < kMaxNpcBatch; ++i) {
+      NpcPose& p = poses[i];
+      if (p.flags & npcflag::kDead) {
+        // Only deaths that happened while we watched: older corpses in our save are not the guests'.
+        if (!seenAlive_.count(p.refId)) continue;
+        p.killer = combat::lastAttacker(p.refId);
+      } else {
+        seenAlive_.insert(p.refId);
+        authoritative_.insert(p.refId);
+      }
+      batch.npcs.push_back(p);
+    }
+    if (batch.npcs.empty()) return;
     if (loggedCell_ != me.cellId) {
       loggedCell_ = me.cellId;
-      LOG_INFO("npcs: host syncing %zu NPC(s) in cell %08X", n, me.cellId);
+      LOG_INFO("npcs: host syncing %zu NPC(s) in cell %08X", batch.npcs.size(), me.cellId);
     }
     if (sendFn) sendFn(batch);
     return;
@@ -105,6 +161,7 @@ void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, c
   const float posAlpha = (std::min)(1.0f, dt * 12.0f);
   const float rotAlpha = (std::min)(1.0f, dt * 14.0f);
 
+  steered_.clear();
   for (auto it = npcs_.begin(); it != npcs_.end();) {
     const uint32_t refId = it->first;
     TrackedNpc& t = it->second;
@@ -117,17 +174,38 @@ void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, c
       continue;
     }
 
-    // Do not fight local dialogue if the Guest is directly speaking to this NPC.
-    if (refId == localDialogNpc) {
-      releaseOne(refId, t);
-      ++it;
-      continue;
-    }
-
     void* ref = game::findRef(refId);
     game::RefState cur;
     if (!ref || !game::readRef(ref, cur) || cur.disabled) {
       t.controlled = false;
+      ++it;
+      continue;
+    }
+
+    if (t.dead) {
+      applyDeath(refId, t, ref, nowMs, mySlot, puppetRefOf);
+      ++it;
+      continue;
+    }
+    // Alive there, dead here (it died in our save before the session): a corpse is not steered.
+    if (game::isActorDead(ref)) {
+      releaseOne(refId, t);
+      ++it;
+      continue;
+    }
+    steered_.insert(refId);
+
+    // Health follows the host's: hits on it are dealt there (combat.h).
+    if (t.healthDirty) {
+      t.healthDirty = false;
+      const float target = static_cast<float>(t.health) / static_cast<float>(kFullHealth);
+      const float local = game::actorHealthPct(ref);
+      if (local >= 0.0f && std::fabs(local - target) > 0.01f) game::setActorHealthPct(ref, target);
+    }
+
+    // Do not fight local dialogue if the Guest is directly speaking to this NPC.
+    if (refId == localDialogNpc) {
+      releaseOne(refId, t);
       ++it;
       continue;
     }

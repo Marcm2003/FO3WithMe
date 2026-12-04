@@ -79,6 +79,7 @@ constexpr uint32_t kBtnPartyId = 512;
 constexpr uint32_t kBtnQuestSyncId = 513;
 constexpr uint32_t kBtnNametagsId = 514;
 constexpr uint32_t kBtnDialogueId = 515;
+constexpr uint32_t kBtnPvpId = 516;
 constexpr uint32_t kBtnAcceptId = 520;
 constexpr uint32_t kBtnDeclineId = 521;
 constexpr uint32_t kBtnDiscordId = 550;
@@ -165,6 +166,7 @@ void* gTileBtnParty = nullptr;
 void* gTileBtnQuestSync = nullptr;
 void* gTileBtnNametags = nullptr;
 void* gTileBtnDialogue = nullptr;
+void* gTileBtnPvp = nullptr;
 
 uint8_t gRowSlots[kMaxRows] = {};
 uint8_t gSelectedSlot = 0;
@@ -183,6 +185,7 @@ char gCacheBtnParty[64] = {};
 char gCacheBtnQuest[64] = {};
 char gCacheBtnTags[64] = {};
 char gCacheBtnDlg[64] = {};
+char gCacheBtnPvp[64] = {};
 char gCacheDlgHeader[128] = {};
 char gCacheDlgBody[1024] = {};
 
@@ -200,6 +203,7 @@ void clearStringCaches() {
   gCacheBtnQuest[0] = '\0';
   gCacheBtnTags[0] = '\0';
   gCacheBtnDlg[0] = '\0';
+  gCacheBtnPvp[0] = '\0';
   gCacheDlgHeader[0] = '\0';
   gCacheDlgBody[0] = '\0';
 }
@@ -357,6 +361,7 @@ void injectOnlinePanelGuarded() {
     gTileBtnQuestSync = onlineRect ? findChild(onlineRect, "FO3Coop_BtnQuestSync") : nullptr;
     gTileBtnNametags = onlineRect ? findChild(onlineRect, "FO3Coop_BtnNametags") : nullptr;
     gTileBtnDialogue = onlineRect ? findChild(onlineRect, "FO3Coop_BtnDialogue") : nullptr;
+    gTileBtnPvp = onlineRect ? findChild(onlineRect, "FO3Coop_BtnPvp") : nullptr;
     clearStringCaches();
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     gLastMap = nullptr;
@@ -456,6 +461,9 @@ void __fastcall onMapHandleClick(void* mapMenu, void* /*edx*/, uint32_t buttonId
       return;
     case kBtnDialogueId:
       gPendingActions.toggleDialogueBox = true;
+      return;
+    case kBtnPvpId:
+      gPendingActions.togglePvp = true;
       return;
     case kBtnAcceptId:
       if (gPendingInviteFrom != 0) gPendingActions.partyAcceptFrom = gPendingInviteFrom;
@@ -618,6 +626,7 @@ struct OnlineUiSnapshot {
   char btnQuest[64] = {};
   char btnTags[64] = {};
   char btnDlg[64] = {};
+  char btnPvp[64] = {};
 };
 
 void updateOnlineUiGuarded(const OnlineUiSnapshot& s) {
@@ -661,6 +670,7 @@ void updateOnlineUiGuarded(const OnlineUiSnapshot& s) {
     setTileTextCached(gTileBtnQuestSync, gCacheBtnQuest, sizeof gCacheBtnQuest, s.btnQuest);
     setTileTextCached(gTileBtnNametags, gCacheBtnTags, sizeof gCacheBtnTags, s.btnTags);
     setTileTextCached(gTileBtnDialogue, gCacheBtnDlg, sizeof gCacheBtnDlg, s.btnDlg);
+    setTileTextCached(gTileBtnPvp, gCacheBtnPvp, sizeof gCacheBtnPvp, s.btnPvp);
 
     // Keep controller focus on a visible, enabled tile while the Online tab is open.
     const uint32_t curTab = *reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(mapMenu) + kMapCurrentTabBtn);
@@ -740,7 +750,7 @@ void NativeUI::reset() {
   gTileBtnDecline = nullptr;
   for (auto& t : gTileRows) t = nullptr;
   gTileBtnTravel = gTileBtnInvite = gTileBtnParty = nullptr;
-  gTileBtnQuestSync = gTileBtnNametags = gTileBtnDialogue = nullptr;
+  gTileBtnQuestSync = gTileBtnNametags = gTileBtnDialogue = gTileBtnPvp = nullptr;
   for (auto& s : gRowSlots) s = 0;
   gSelectedSlot = 0;
   gPendingActions = {};
@@ -802,11 +812,12 @@ void NativeUI::frame(bool active, const std::vector<Puppets::TagInfo>& tags, con
 
     if (i < nRows) {
       ui.rowSlots[i] = tag.slot;
-      const char* badge = "";
+      char badge[40] = {};
       if (theirParty != 0 && theirParty == party.myPartyId)
-        badge = " [PARTY]";
+        std::strcat(badge, " [PARTY]");
       else if (theirParty != 0)
-        badge = " [OTHER PARTY]";
+        std::strcat(badge, " [OTHER PARTY]");
+      if (tag.pvp) std::strcat(badge, " [PvP]");
 
       if (!tag.talkingTo.empty()) {
         std::snprintf(ui.rowText[i], sizeof ui.rowText[i], "%s%s - Talking to %s", tag.name.c_str(), badge, tag.talkingTo.c_str());
@@ -838,6 +849,7 @@ void NativeUI::frame(bool active, const std::vector<Puppets::TagInfo>& tags, con
   std::snprintf(ui.btnQuest, sizeof ui.btnQuest, "Quest Sync: %s", opts.questSyncEnabled ? (party.myPartyId ? "Party" : "On") : "Off");
   std::snprintf(ui.btnTags, sizeof ui.btnTags, "Nametags: %s", opts.showNametags ? "On" : "Off");
   std::snprintf(ui.btnDlg, sizeof ui.btnDlg, "Dialogue Box: %s", opts.showDialogueBox ? "On" : "Off");
+  std::snprintf(ui.btnPvp, sizeof ui.btnPvp, "PvP: %s", opts.pvpEnabled ? "On" : "Off");
 
   HudDialogueSnapshot dlgSnap;
   dlgSnap.visible = active && opts.showDialogueBox && dialogue.active && !game::isPipBoyOpen() && game::activeDialogNpc() == 0;

@@ -20,6 +20,7 @@ public:
     bool questSyncEnabled = true;
     bool showNametags = true;
     bool showDialogueBox = true;
+    bool pvpEnabled = false;
   };
 
   struct PartyView {
@@ -41,6 +42,7 @@ public:
     bool toggleQuestSync = false;
     bool toggleNametags = false;
     bool toggleDialogueBox = false;
+    bool togglePvp = false;
   };
 
   static bool install();
