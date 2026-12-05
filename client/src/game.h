@@ -179,8 +179,6 @@ bool damageLimb(void* ref, uint32_t limb, float fraction, void* attackerRef);
 bool restoreActor(void* ref);
 // True for the player's companions (SetPlayerTeammate).
 bool isPlayerTeammate(void* ref);
-// Brings a dead actor back as the ResurrectActor command does.
-bool resurrectActor(void* ref);
 
 // ——— Weapon actions ———
 // Whether a remote copy should play a weapon action it was told about: firing, reloading, a jam,

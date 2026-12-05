@@ -160,20 +160,6 @@ void NpcSync::syncCondition(uint32_t refId, TrackedNpc& t, void* ref, uint64_t n
   t.sensed = true;
 }
 
-bool NpcSync::reviveIfDeadHere(uint32_t refId, TrackedNpc& t, void* ref, uint64_t nowMs) {
-  // Our own burn or poison may have killed it here a moment before the host hears of it: give
-  // the host's word on its death time to arrive first.
-  if (!t.deadHereSince) t.deadHereSince = nowMs;
-  if (nowMs - t.deadHereSince < 2500) return false;
-  if (t.resurrectTries >= 2 || (t.resurrectTriedAt && nowMs - t.resurrectTriedAt < 3000)) return false;
-  ++t.resurrectTries;
-  t.resurrectTriedAt = nowMs;
-  const bool ok = game::resurrectActor(ref);
-  LOG_INFO("npcs: %08X is alive on the host but dead here: %s", refId, ok ? "brought back" : "could not bring it back");
-  if (ok) t.deadHereSince = 0;
-  return ok;
-}
-
 void NpcSync::applyDeath(uint32_t refId, TrackedNpc& t, void* ref, uint64_t nowMs, uint8_t mySlot, const PuppetRefFn& puppetRefOf) {
   releaseOne(refId, t);  // a corpse is the ragdoll's, not ours
   if (t.killApplied) return;
@@ -196,10 +182,9 @@ void NpcSync::applyDeath(uint32_t refId, TrackedNpc& t, void* ref, uint64_t nowM
     const float dx = t.targetPos[0] - cur.pos[0], dy = t.targetPos[1] - cur.pos[1], dz = t.targetPos[2] - cur.pos[2];
     if (dx * dx + dy * dy + dz * dz > 64.0f * 64.0f) game::moveRef(ref, t.targetPos, t.targetYaw, 0.0f);
   }
-  // The kill is ours (XP, karma) when we landed the last hit; a teammate's puppet's otherwise. Not
-  // again if it already died here by our hand once (and the host's survived it for a while).
+  // The kill is ours (XP, karma) when we landed the last hit; a teammate's puppet's otherwise.
   void* killer = nullptr;
-  const bool mine = t.killer != kNoSlot && t.killer == mySlot && !t.diedHere;
+  const bool mine = t.killer != kNoSlot && t.killer == mySlot;
   if (mine)
     killer = game::playerRef();
   else if (t.killer != kNoSlot && puppetRefOf)
@@ -288,20 +273,14 @@ void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, c
       ++it;
       continue;
     }
-    // Alive there, dead here (it died in our save before the session): it gets up, once the
-    // engine lets it; until then a corpse is not steered.
+    // Alive there, dead here (it died in our save, or by our fire a moment before the host heard
+    // of it): a death stands, and a corpse is not steered.
     if (game::isActorDead(ref)) {
-      if (t.wasSteered) t.diedHere = true;  // our fire or poison, here first
-      t.wasSteered = false;
-      if (!reviveIfDeadHere(refId, t, ref, nowMs)) {
-        releaseOne(refId, t);
-        t.sensed = false;
-        ++it;
-        continue;
-      }
+      releaseOne(refId, t);
+      t.sensed = false;
+      ++it;
+      continue;
     }
-    t.deadHereSince = 0;
-    t.wasSteered = true;
     steered_.insert(refId);
 
     // Health and limbs follow the host's: hits on it are dealt there (combat.h).

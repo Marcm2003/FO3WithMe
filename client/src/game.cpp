@@ -94,7 +94,6 @@ constexpr uint32_t kAnimGroupCount = 183;   // Idle .. JumpLandRight
 constexpr uintptr_t kAnimDataSequences = 0xE0;           // AnimData: BSAnimGroupSequence* by sequence type (0 idle, 1 movement, 4 weapon)
 constexpr uintptr_t kVtIsDead = 0x22C;   // Actor vtbl: thiscall bool (Actor*, bool dyingOnly)
 constexpr uintptr_t kVtModAV = 0x3A8;    // Actor vtbl: thiscall void (Actor*, uint32_t av, float delta, Actor* attacker)
-constexpr uintptr_t kVtResurrect = 0x324;  // Actor vtbl: thiscall void (Actor*, 1, bool attach3D, bool animate)
 constexpr uintptr_t kActorTeammate = 0x181;  // uint8_t: SetPlayerTeammate (RE: GetPlayerTeammate eval 0x005135E0)
 constexpr uintptr_t kRefLoadedData = 0x5C;   // TESObjectREFR: loaded-state data, +0x14 its 3D root (RE: ResurrectActor 0x00531AA0)
 constexpr uint32_t kAvLimbFirst = 0x19;      // PerceptionCondition .. BrainCondition (0x1F)
@@ -919,18 +918,6 @@ bool isPlayerTeammateUnsafe(void* ref) {
   return actor && at<uint8_t>(reinterpret_cast<uintptr_t>(actor), kActorTeammate) != 0;
 }
 
-bool resurrectActorUnsafe(void* ref) {
-  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
-  if (!actor || !isDeadActor(actor)) return false;
-  // The ResurrectActor command's own arguments: 1, attach 3D when loaded, no get-up animation.
-  const auto loaded = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kRefLoadedData);
-  const bool has3D = loaded && at<uintptr_t>(loaded, 0x14) != 0;
-  using ResurrectFn = void(__thiscall*)(void*, uint32_t, uint32_t, uint32_t);
-  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
-  reinterpret_cast<ResurrectFn>(vtbl[kVtResurrect / 4])(actor, 1, has3D ? 1u : 0u, 0);
-  return !isDeadActor(actor);
-}
-
 bool isActorDeadUnsafe(void* ref) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
   return actor && isDeadActor(actor);
@@ -1549,7 +1536,6 @@ bool damageLimbGuarded(void* ref, uint32_t limb, float f, void* attacker) { GUAR
 bool actorHealthPointsGuarded(void* ref, float& cur, float& max) { GUARDED(actorHealthPointsUnsafe(ref, cur, max), false) }
 bool restoreActorGuarded(void* ref) { GUARDED(restoreActorUnsafe(ref), false) }
 bool isPlayerTeammateGuarded(void* ref) { GUARDED(isPlayerTeammateUnsafe(ref), false) }
-bool resurrectActorGuarded(void* ref) { GUARDED(resurrectActorUnsafe(ref), false) }
 
 // ——— Weapon actions: who started which weapon animation ———
 struct WeaponActionRec {
@@ -1941,7 +1927,6 @@ bool damageLimb(void* ref, uint32_t limb, float fraction, void* attackerRef) {
 bool actorHealthPoints(void* ref, float& cur, float& max) { return ref && actorHealthPointsGuarded(ref, cur, max); }
 bool restoreActor(void* ref) { return ref && restoreActorGuarded(ref); }
 bool isPlayerTeammate(void* ref) { return ref && isPlayerTeammateGuarded(ref); }
-bool resurrectActor(void* ref) { return ref && resurrectActorGuarded(ref); }
 
 uint32_t refIdOf(void* ref) { return refIdOfGuarded(ref); }
 void* playerRef() { return *reinterpret_cast<void* const*>(kThePlayer); }
