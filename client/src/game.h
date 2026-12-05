@@ -172,6 +172,10 @@ bool placeRef(void* ref, const float pos[3], const float rot[3]);
 // many were written.
 size_t readCellDead(uint32_t* refIds, size_t maxCount);
 
+// The weapon its high process holds (the one its animations follow), or 0. Puppets only.
+uint32_t actorWeaponInHand(void* ref);
+bool isWeaponForm(uint32_t formId);
+
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.
 std::string weaponDiag(void* ref);
 

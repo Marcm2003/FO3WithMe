@@ -171,6 +171,7 @@ RE, 2026-12-05. Vtables found by RTTI type descriptor: `Character` `0x00E1447C` 
 | `Actor::Resurrect(1, bool attach3D, bool animate)` (not used: a death stands) | `vtbl+0x324` | thiscall | RE: `Cmd_ResurrectActor_Execute` (`0x00531AA0`): `attach3D` = `ref+0x5C` (loaded data) non-null with its 3D at `+0x14` |
 | `Actor::isPlayerTeammate` | `actor + 0x181` (`u8`) | field | RE: `GetPlayerTeammate` eval (`0x005135E0`) |
 | `g_TES` & the loaded exterior grid | `0x0107A0D8` (`TES**`); `tes+0x08` `GridCellArray*`: `+0x0C` size (`uGridsToLoad`), `+0x10` `TESObjectCELL*[size*size]` | data/field | RE: `GridCellArray::GetCell(x, y)` `0x0047B220` (`cells[x*size + y]`), called by `TES` `0x004332E0` (`ecx` from `[0x0107A0D8]` at `0x006E7E97`) |
+| `TESWorldSpace::persistentCell` | `worldspace + 0x34` (`TESObjectCELL*`), made on first use by `0x005013B0` | field | RE: `0x00501FE0(ws, ref)` puts a persistent ref of an exterior cell there (`0x004E6B78`: cell → `0x004D3780` its worldspace → `0x00501FE0`). So outside, persistent refs (patrolling eyebots, travelling NPCs, load doors) are in that cell's object list, not in the grid cells; the plugin walks it too, keeping the refs with their 3D |
 | `Cmd_StartCombat` | `0x00522FC0` | command | RE: no single native: `process->vtbl[0x338]` with 13 args, after in-conversation (`0x00766EF0`) and already-targeting (`0x00798820`) checks. Not used: a dealt hit with an attacker already starts combat |
 
 `TESNPC` layout (`FOSE GameForms.h` + RE `TESNPC::SaveForm` `0x005582A0..0x005584B1`):

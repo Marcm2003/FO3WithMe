@@ -169,6 +169,7 @@ constexpr uintptr_t kPlayerDisabledControls = 0x5DC;    // uint8_t bitmask: 0x01
 constexpr uint8_t kDisableMovementBit = 0x01u;
 constexpr uintptr_t kCellObjectList = 0xAC;
 constexpr uintptr_t kCellWorldSpace = 0xC0;
+constexpr uintptr_t kWorldPersistentCell = 0x34;  // TESWorldSpace: TESObjectCELL* of the whole world's persistent refs (RE 0x005013B0)
 
 // TESNPC offsets (FOSE GameForms.h + RE TESNPC::SaveForm).
 constexpr uintptr_t kNpcBaseFlags = 0x34;
@@ -580,47 +581,6 @@ float healthPctOfActor(void* actor);
 
 void readLimbsOfActor(void* actor, uint8_t* out);
 
-// Appends the living and dead actors of one cell to out[n..cap).
-size_t readNpcsOfCell(uintptr_t cell, fo3coop::NpcPose* out, size_t n, size_t cap) {
-  uintptr_t node = cell + kCellObjectList;
-  size_t visited = 0;
-  while (node && n < cap && visited < 2048) {
-    ++visited;
-    void* ref = at<void*>(node, 0);
-    if (ref) {
-      const auto r = reinterpret_cast<uintptr_t>(ref);
-      const uint32_t id = at<uint32_t>(r, kFormRefId);
-      const uint32_t flags = at<uint32_t>(r, kFormFlags);
-      if (id != 0 && id != 0x00000014u && id < 0xFF000000u && !(flags & (kFlagDeleted | kFlagDisabled))) {
-        if (void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor)) {
-          fo3coop::NpcPose& dst = out[n++];
-          dst = fo3coop::NpcPose{};
-          dst.refId = id;
-          for (int i = 0; i < 3; ++i) dst.pos[i] = at<float>(r, kRefPos + 4 * i);
-          dst.rotX = at<float>(r, kRefRot);
-          dst.rotZ = at<float>(r, kRefRot + 8);
-          dst.moveFlags = static_cast<uint16_t>(reinterpret_cast<ActorU32Fn>(kActorGetMoveFlags)(actor) & 0xFFFFu);
-          dst.weaponState = reinterpret_cast<ActorRetBoolFn>(kActorIsWeaponOut)(actor) ? 1u : 0u;
-          const bool dead = isDeadActor(actor);
-          dst.flags = static_cast<uint8_t>((dead ? fo3coop::npcflag::kDead : 0u) |
-                                           (at<uint8_t>(reinterpret_cast<uintptr_t>(actor), kActorInCombat) ? fo3coop::npcflag::kInCombat : 0u));
-          if (dead) {
-            dst.health = 0;
-          } else {
-            const float pct = healthPctOfActor(actor);
-            const float scaled = pct < 0.0f ? static_cast<float>(fo3coop::kFullHealth) : pct * static_cast<float>(fo3coop::kFullHealth) + 0.5f;
-            dst.health = static_cast<uint16_t>(scaled < 1.0f ? 1.0f : (scaled > 65535.0f ? 65535.0f : scaled));  // 0 only when dead
-            readLimbsOfActor(actor, dst.limbs);
-          }
-          dst.killer = fo3coop::kNoSlot;
-        }
-      }
-    }
-    node = at<uintptr_t>(node, 4);
-  }
-  return n;
-}
-
 constexpr size_t kMaxLoadedCells = 13 * 13;
 
 // The cells the game keeps loaded around the player: outside, every cell of the grid, not only
@@ -651,71 +611,102 @@ size_t loadedCellsUnsafe(uintptr_t* out) {
   return 1;
 }
 
+bool has3D(uintptr_t ref) {
+  const auto loaded = at<uintptr_t>(ref, kRefLoadedData);
+  return loaded && at<uintptr_t>(loaded, 0x14) != 0;
+}
+
+// Calls fn(ref, id) for every reference around the player that is not deleted, not disabled, not
+// the player and not made at run time, until fn returns false. Outside, that is every cell of the
+// grid plus the worldspace's persistent cell, which holds the persistent references of the whole
+// world (patrolling eyebots, travelling NPCs, load doors): of those, only the ones with their 3D,
+// which are the ones around us.
+template <class Fn>
+void forEachLoadedRef(Fn&& fn) {
+  uintptr_t cells[kMaxLoadedCells + 1];
+  size_t count = loadedCellsUnsafe(cells);
+  if (count == 0) return;
+  const auto ws = at<uintptr_t>(cells[0], kCellWorldSpace);
+  const auto persistent = ws ? at<uintptr_t>(ws, kWorldPersistentCell) : 0;
+  if (persistent && std::find(cells, cells + count, persistent) == cells + count) cells[count++] = persistent;
+  for (size_t c = 0; c < count; ++c) {
+    const bool onlyWith3D = cells[c] == persistent;
+    size_t visited = 0;
+    for (uintptr_t node = cells[c] + kCellObjectList; node && visited < 65536; node = at<uintptr_t>(node, 4)) {
+      ++visited;
+      const auto r = at<uintptr_t>(node, 0);
+      if (!r) continue;
+      const uint32_t id = at<uint32_t>(r, kFormRefId);
+      if (id == 0 || id == 0x00000014u || id >= 0xFF000000u) continue;
+      if (at<uint32_t>(r, kFormFlags) & (kFlagDeleted | kFlagDisabled)) continue;
+      if (onlyWith3D && !has3D(r)) continue;
+      if (!fn(r, id)) return;
+    }
+  }
+}
+
+// The living and dead actors around the player.
 size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
-  uintptr_t cells[kMaxLoadedCells];
-  const size_t count = loadedCellsUnsafe(cells);
   size_t n = 0;
-  for (size_t i = 0; i < count && n < cap; ++i) n = readNpcsOfCell(cells[i], out, n, cap);
+  forEachLoadedRef([&](uintptr_t r, uint32_t id) {
+    void* actor = cast(reinterpret_cast<void*>(r), kTD_TESObjectREFR, kTD_Actor);
+    if (!actor) return true;
+    fo3coop::NpcPose& dst = out[n++];
+    dst = fo3coop::NpcPose{};
+    dst.refId = id;
+    for (int i = 0; i < 3; ++i) dst.pos[i] = at<float>(r, kRefPos + 4 * i);
+    dst.rotX = at<float>(r, kRefRot);
+    dst.rotZ = at<float>(r, kRefRot + 8);
+    dst.moveFlags = static_cast<uint16_t>(reinterpret_cast<ActorU32Fn>(kActorGetMoveFlags)(actor) & 0xFFFFu);
+    dst.weaponState = reinterpret_cast<ActorRetBoolFn>(kActorIsWeaponOut)(actor) ? 1u : 0u;
+    const bool dead = isDeadActor(actor);
+    dst.flags = static_cast<uint8_t>((dead ? fo3coop::npcflag::kDead : 0u) |
+                                     (at<uint8_t>(reinterpret_cast<uintptr_t>(actor), kActorInCombat) ? fo3coop::npcflag::kInCombat : 0u));
+    if (dead) {
+      dst.health = 0;
+    } else {
+      const float pct = healthPctOfActor(actor);
+      const float scaled = pct < 0.0f ? static_cast<float>(fo3coop::kFullHealth) : pct * static_cast<float>(fo3coop::kFullHealth) + 0.5f;
+      dst.health = static_cast<uint16_t>(scaled < 1.0f ? 1.0f : (scaled > 65535.0f ? 65535.0f : scaled));  // 0 only when dead
+      readLimbsOfActor(actor, dst.limbs);
+    }
+    dst.killer = fo3coop::kNoSlot;
+    return n < cap;
+  });
   return n;
 }
 
-// Appends the dead actors of one cell to out[n..cap): only their ids, so it is cheap enough to run
-// several times a second.
-size_t readDeadOfCell(uintptr_t cell, uint32_t* out, size_t n, size_t cap) {
-  size_t visited = 0;
-  for (uintptr_t node = cell + kCellObjectList; node && n < cap && visited < 16384; node = at<uintptr_t>(node, 4)) {
-    ++visited;
-    const auto r = at<uintptr_t>(node, 0);
-    if (!r) continue;
-    const uint32_t id = at<uint32_t>(r, kFormRefId);
-    if (id == 0 || id == 0x00000014u || id >= 0xFF000000u) continue;
-    if (at<uint32_t>(r, kFormFlags) & (kFlagDeleted | kFlagDisabled)) continue;
+// The dead actors around the player: only their ids, so it is cheap enough to run several times a
+// second.
+size_t readCellDeadUnsafe(uint32_t* out, size_t cap) {
+  size_t n = 0;
+  forEachLoadedRef([&](uintptr_t r, uint32_t id) {
     const auto base = at<uintptr_t>(r, kRefBaseForm);
-    if (!base) continue;
+    if (!base) return true;
     // NPC_, CREA, and the leveled LVLC / LVLN, in case a placed actor keeps its leveled base.
     const uint8_t type = at<uint8_t>(base, kFormTypeID);
-    if (type < kFormType_NPC || type > kFormType_LeveledNpc) continue;
+    if (type < kFormType_NPC || type > kFormType_LeveledNpc) return true;
     void* actor = cast(reinterpret_cast<void*>(r), kTD_TESObjectREFR, kTD_Actor);
     if (actor && isDeadActor(actor)) out[n++] = id;
-  }
+    return n < cap;
+  });
   return n;
 }
 
-size_t readCellDeadUnsafe(uint32_t* out, size_t cap) {
-  uintptr_t cells[kMaxLoadedCells];
-  const size_t count = loadedCellsUnsafe(cells);
+// The doors around the player, and the activators that open like one.
+size_t readCellDoorsUnsafe(DoorReading* out, size_t cap) {
   size_t n = 0;
-  for (size_t i = 0; i < count && n < cap; ++i) n = readDeadOfCell(cells[i], out, n, cap);
-  return n;
-}
-
-// Appends the doors of one cell, and the activators that open like one, to out[n..cap).
-size_t readDoorsOfCell(uintptr_t cell, DoorReading* out, size_t n, size_t cap) {
-  size_t visited = 0;
-  for (uintptr_t node = cell + kCellObjectList; node && n < cap && visited < 16384; node = at<uintptr_t>(node, 4)) {
-    ++visited;
-    const auto r = at<uintptr_t>(node, 0);
-    if (!r) continue;
-    const uint32_t id = at<uint32_t>(r, kFormRefId);
-    if (id == 0 || id == 0x00000014u || id >= 0xFF000000u) continue;
-    if (at<uint32_t>(r, kFormFlags) & (kFlagDeleted | kFlagDisabled)) continue;
+  forEachLoadedRef([&](uintptr_t r, uint32_t id) {
     const auto base = at<uintptr_t>(r, kRefBaseForm);
-    if (!base) continue;
+    if (!base) return true;
     const uint8_t type = at<uint8_t>(base, kFormTypeID);
-    if (type != kFormType_Door && type != kFormType_Activator) continue;
+    if (type != kFormType_Door && type != kFormType_Activator) return true;
     // An activator only ever leaves 3 (closed) when its model has Open and Close animations.
     const uint32_t state = reinterpret_cast<GetOpenStateFn>(kGetOpenState)(reinterpret_cast<void*>(r));
-    if (state == 0 || state > 4) continue;
+    if (state == 0 || state > 4) return true;
     out[n++] = DoorReading{id, static_cast<uint8_t>(state)};
-  }
-  return n;
-}
-
-size_t readCellDoorsUnsafe(DoorReading* out, size_t cap) {
-  uintptr_t cells[kMaxLoadedCells];
-  const size_t count = loadedCellsUnsafe(cells);
-  size_t n = 0;
-  for (size_t i = 0; i < count && n < cap; ++i) n = readDoorsOfCell(cells[i], out, n, cap);
+    return n < cap;
+  });
   return n;
 }
 
@@ -727,20 +718,12 @@ bool isPropType(uint8_t t) {
          t == kFormType_Ingredient || t == kFormType_Key || t == kFormType_Note;
 }
 
-// Appends the loaded props of one cell to out[n..cap).
-size_t readPropsOfCell(uintptr_t cell, PropReading* out, size_t n, size_t cap) {
-  size_t visited = 0;
-  for (uintptr_t node = cell + kCellObjectList; node && n < cap && visited < 16384; node = at<uintptr_t>(node, 4)) {
-    ++visited;
-    const auto r = at<uintptr_t>(node, 0);
-    if (!r) continue;
-    const uint32_t id = at<uint32_t>(r, kFormRefId);
-    if (id == 0 || id == 0x00000014u || id >= 0xFF000000u) continue;
-    if (at<uint32_t>(r, kFormFlags) & (kFlagDeleted | kFlagDisabled)) continue;
+// The props around the player that have their 3D (no 3D, no physics).
+size_t readCellPropsUnsafe(PropReading* out, size_t cap) {
+  size_t n = 0;
+  forEachLoadedRef([&](uintptr_t r, uint32_t id) {
     const auto base = at<uintptr_t>(r, kRefBaseForm);
-    if (!base || !isPropType(at<uint8_t>(base, kFormTypeID))) continue;
-    const auto loaded = at<uintptr_t>(r, kRefLoadedData);
-    if (!loaded || !at<uintptr_t>(loaded, 0x14)) continue;  // no 3D, no physics
+    if (!base || !isPropType(at<uint8_t>(base, kFormTypeID)) || !has3D(r)) return true;
     PropReading& p = out[n++];
     p.refId = id;
     placeOf(r, p.cellId, p.worldspaceId);
@@ -748,15 +731,8 @@ size_t readPropsOfCell(uintptr_t cell, PropReading* out, size_t n, size_t cap) {
       p.pos[i] = at<float>(r, kRefPos + 4 * i);
       p.rot[i] = at<float>(r, kRefRot + 4 * i);
     }
-  }
-  return n;
-}
-
-size_t readCellPropsUnsafe(PropReading* out, size_t cap) {
-  uintptr_t cells[kMaxLoadedCells];
-  const size_t count = loadedCellsUnsafe(cells);
-  size_t n = 0;
-  for (size_t i = 0; i < count && n < cap; ++i) n = readPropsOfCell(cells[i], out, n, cap);
+    return n < cap;
+  });
   return n;
 }
 
@@ -1098,6 +1074,19 @@ bool killActorUnsafe(void* ref, void* killerRef) {
   const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
   reinterpret_cast<ActorModAVFn>(vtbl[kVtModAV / 4])(actor, kAvHealth, -(cur + max + 100.0f), killer);
   return isDeadActor(actor);
+}
+
+uint32_t actorWeaponInHandUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return 0;
+  const auto proc = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kActorProcess);
+  const auto entry = proc ? at<uintptr_t>(proc, kProcWeaponEntry) : 0;
+  return entry ? idOf(at<uintptr_t>(entry, 0x08)) : 0;
+}
+
+bool isWeaponFormUnsafe(uint32_t formId) {
+  const auto form = reinterpret_cast<uintptr_t>(reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(formId));
+  return form && at<uint8_t>(form, kFormTypeID) == kFormType_Weapon;
 }
 
 size_t weaponDiagUnsafe(void* ref, char* buf, size_t cap) {
@@ -1691,6 +1680,8 @@ bool setActorHealthPctGuarded(void* ref, float pct) { GUARDED(setActorHealthPctU
 bool isActorDeadGuarded(void* ref) { GUARDED(isActorDeadUnsafe(ref), false) }
 bool killActorGuarded(void* ref, void* killer) { GUARDED(killActorUnsafe(ref, killer), false) }
 size_t weaponDiagGuarded(void* ref, char* buf, size_t cap) { GUARDED(weaponDiagUnsafe(ref, buf, cap), size_t{0}) }
+uint32_t actorWeaponInHandGuarded(void* ref) { GUARDED(actorWeaponInHandUnsafe(ref), 0u) }
+bool isWeaponFormGuarded(uint32_t formId) { GUARDED(isWeaponFormUnsafe(formId), false) }
 void* animSequenceForGuarded(void* ref, uint32_t g) { GUARDED(animSequenceForUnsafe(ref, g), nullptr) }
 uint32_t refIdOfGuarded(void* ref) { GUARDED(ref ? at<uint32_t>(reinterpret_cast<uintptr_t>(ref), kFormRefId) : 0u, 0u) }
 bool readLimbsGuarded(void* ref, float* pct) { GUARDED(readLimbsUnsafe(ref, pct), false) }
@@ -2045,6 +2036,9 @@ size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxC
   for (size_t i = 0; i < n; ++i) out[i] = buf[i];
   return n;
 }
+uint32_t actorWeaponInHand(void* ref) { return ref ? actorWeaponInHandGuarded(ref) : 0u; }
+bool isWeaponForm(uint32_t formId) { return formId && isWeaponFormGuarded(formId); }
+
 std::string weaponDiag(void* ref) {
   char buf[256] = {};
   const size_t n = ref ? weaponDiagGuarded(ref, buf, sizeof buf) : 0;
