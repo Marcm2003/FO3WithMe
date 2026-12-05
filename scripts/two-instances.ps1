@@ -8,7 +8,7 @@
     plugin-<guest>.log  "connected", phase changes, the host's position every 5 s
     server.log          handshake, compat check, both players Live
 .PARAMETER Build
-  Folder with fo3coop.exe (default: build\win32\bin\Debug, then Release).
+  Folder with fo3coop.exe (default: whichever of build\win32\bin\Debug and Release was built last).
 .PARAMETER Port
   UDP port for this test (default 7850).
 #>
@@ -23,15 +23,22 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $Build) {
+  # The newest plugin wins: a Debug build left over from earlier must not hide a fresh Release one.
+  $newest = $null
   foreach ($c in 'Debug', 'Release') {
     $d = Join-Path $repo "build\win32\bin\$c"
-    if (Test-Path (Join-Path $d 'fo3coop.exe')) { $Build = $d; break }
+    $dll = Join-Path $d 'fo3coop_fose.dll'
+    if (-not (Test-Path (Join-Path $d 'fo3coop.exe')) -or -not (Test-Path $dll)) { continue }
+    $t = (Get-Item $dll).LastWriteTimeUtc
+    if (-not $newest -or $t -gt $newest) { $newest = $t; $Build = $d }
   }
 }
 $launcher = Join-Path $Build 'fo3coop.exe'
 if (-not (Test-Path $launcher)) { throw 'Build FO3 Co-op first (cmake --build --preset win32-debug).' }
 
-& $launcher doctor
+Write-Host "Build: $Build"
+# --fix installs this build's plugin, menus and textures, so a rebuild needs no extra step.
+& $launcher doctor --fix
 if ($LASTEXITCODE -ne 0) { throw 'The install is not ready; see doctor above (scripts\setup-game.ps1 fixes it).' }
 
 $hostArgs = @('host', '--local-only', '--dev-multi', '--port', $Port, '--name', $HostName)
