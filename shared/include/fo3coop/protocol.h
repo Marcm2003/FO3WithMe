@@ -363,6 +363,10 @@ namespace pstate {
 inline constexpr uint8_t kPvp = 0x01;  // this player accepts PvP damage (and deals it to others who do)
 }  // namespace pstate
 
+// No weapon action (PlayerState / NpcPose ::weaponAction): otherwise an animation group index
+// (0..182) whose sequence type is the weapon's: firing, reloading, a jam, a throw, aiming.
+inline constexpr uint8_t kNoWeaponAction = 0xFF;
+
 struct PlayerState {
   static constexpr Msg kType = Msg::PlayerState;
   uint8_t slot = kNoSlot;  // filled in by the server
@@ -376,6 +380,8 @@ struct PlayerState {
   uint8_t weaponState = 0;  // 1: weapon drawn
   uint8_t health = 0;  // 0..255 of max
   uint8_t flags = 0;   // pstate::*
+  uint8_t weaponAction = kNoWeaponAction;  // the weapon animation group last started (fire, reload...)
+  uint8_t weaponActionSeq = 0;             // bumps on every start, so a repeat is news too
   void write(ByteWriter& w) const;
   bool read(ByteReader& r);
 };
@@ -435,6 +441,11 @@ struct Talk {
 
 inline constexpr size_t kMaxNpcBatch = 32;
 
+// The seven limb conditions (actor values 0x19..0x1F: head, torso, left/right arm, left/right
+// leg, brain), in that order.
+inline constexpr size_t kLimbCount = 7;
+inline constexpr uint8_t kNoLimb = 0xFF;
+
 // NpcPose::flags.
 namespace npcflag {
 inline constexpr uint8_t kDead = 0x01;
@@ -453,11 +464,15 @@ struct NpcPose {
   uint8_t flags = 0;                // npcflag::*
   uint16_t health = kFullHealth;    // current health as a fraction of max (0..kFullHealth)
   uint8_t killer = kNoSlot;         // dead only: the player who landed the killing blow, if any
+  uint8_t weaponAction = kNoWeaponAction;  // as PlayerState::weaponAction
+  uint8_t weaponActionSeq = 0;
+  uint8_t limbs[kLimbCount] = {255, 255, 255, 255, 255, 255, 255};  // each condition, 0..255 of max
 };
 
-// Host → Guests: live positions, facing, locomotion, health and deaths of non-dynamic cell NPCs
-// (friendly and hostile) so everyone sees them in the same spot with the same health. Inventories
-// are not part of it: every player loots their own copy.
+// Host → Guests: live positions, facing, locomotion, weapon actions, health, limbs and deaths of
+// the non-dynamic NPCs around the host (its cell, or every loaded cell outside), friendly and
+// hostile, so everyone sees them in the same spot in the same state. Corpses from before the
+// session are part of it too. Inventories are not: every player loots their own copy.
 struct NpcBatch {
   static constexpr Msg kType = Msg::NpcSync;
   uint32_t timeMs = 0;
@@ -543,6 +558,11 @@ enum class CombatOp : uint8_t {
   PlayerHit = 1,  // → `targetSlot`: you were hit, by the host's NPC `ref` or, when ref == 0, by player fromSlot (PvP)
 };
 
+// CombatMsg::flags.
+namespace hitflag {
+inline constexpr uint8_t kCompanion = 0x01;  // NpcHit: dealt by the sender's companion (no kill credit)
+}  // namespace hitflag
+
 inline constexpr float kMaxHitDamage = 100000.0f;
 
 struct CombatMsg {
@@ -553,6 +573,9 @@ struct CombatMsg {
   uint32_t ref = 0;              // NpcHit: the victim NPC. PlayerHit: the attacking NPC, 0 for a player
   float health = 0;              // damage to health (>= 0)
   float fatigue = 0;             // damage to fatigue (>= 0)
+  uint8_t limb = kNoLimb;        // a limb that took damage too (0..kLimbCount-1)
+  float limbDamage = 0;          // how much, as a fraction of that limb's max condition (0..1)
+  uint8_t flags = 0;             // hitflag::*
   void write(ByteWriter& w) const;
   bool read(ByteReader& r);
 };

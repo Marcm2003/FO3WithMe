@@ -4,7 +4,7 @@
 namespace fo3coop {
 
 // Bump on ANY change to what goes on the wire. Mismatched versions are refused at the handshake.
-inline constexpr uint16_t kProtocolVersion = 9;  // 9: NPC health/deaths, Combat hits, PlayerState PvP flag
+inline constexpr uint16_t kProtocolVersion = 10;  // 10: weapon actions, limb conditions, limb damage in hits
 inline constexpr const char* kModVersion = FO3COOP_VERSION;
 
 inline constexpr uint16_t kDefaultPort = 7850;

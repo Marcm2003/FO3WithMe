@@ -142,6 +142,7 @@ public:
   void installFeatureHooks() {
     Visuals::init();
     game::installAnimHooks();
+    if (!game::installWeaponActionHooks()) LOG_ERROR("anim: no weapon action hook; firing and reloading will not be shared");
     if (!combat::install()) LOG_ERROR("combat: no hit hook; hits between worlds will not be shared");
     NativeUI::install();
     Overlay::install();
@@ -233,6 +234,9 @@ public:
       const float hp = game::playerHealthPct();
       s.health = hp < 0.0f ? uint8_t{255} : static_cast<uint8_t>(hp * 255.0f + 0.5f);
       s.flags = pvpEnabled_ ? pstate::kPvp : uint8_t{0};
+      const auto action = game::lastWeaponAction(game::refIdOf(game::playerRef()));
+      s.weaponAction = action.group;
+      s.weaponActionSeq = action.seq;
       session_.sendPlayerState(s);
     }
 
@@ -271,6 +275,7 @@ public:
       cv.authoritative = npcs_.authoritative();
       combat::setView(std::move(cv));
     }
+    combat::sensePuppets(now);
     for (const auto& hit : combat::takeOutgoing()) session_.sendCombat(hit);
     const auto tags = active ? puppets_.overlayTags(p) : std::vector<Puppets::TagInfo>{};
 
@@ -609,9 +614,11 @@ public:
         if (!session_.isHost() || !npcs_.authoritative().count(m.ref)) return;
         void* npc = game::findRef(m.ref);
         if (!npc || game::isActorDead(npc)) return;
+        // The guest's puppet is the attacker the NPC turns on; a companion's hit credits nobody.
         void* attacker = game::findRef(puppets_.refIdForSlot(m.fromSlot));
-        combat::noteAttacker(m.ref, m.fromSlot);
-        game::applyHit(npc, m.health, m.fatigue, attacker);
+        combat::noteAttacker(m.ref, (m.flags & hitflag::kCompanion) ? kNoSlot : m.fromSlot);
+        if (m.limb != kNoLimb) game::damageLimb(npc, m.limb, m.limbDamage, attacker);
+        if (m.health > 0.0f || m.fatigue > 0.0f) game::applyHit(npc, m.health, m.fatigue, attacker);
         break;
       }
       case CombatOp::PlayerHit: {
@@ -629,7 +636,8 @@ public:
           if (!pvpEnabled_ || it == remote_.end() || !(it->second.flags & pstate::kPvp)) return;
           attacker = game::findRef(puppets_.refIdForSlot(m.fromSlot));
         }
-        game::applyHit(me, m.health, m.fatigue, attacker);
+        if (m.limb != kNoLimb) game::damageLimb(me, m.limb, m.limbDamage, attacker);
+        if (m.health > 0.0f || m.fatigue > 0.0f) game::applyHit(me, m.health, m.fatigue, attacker);
         break;
       }
     }

@@ -22,8 +22,13 @@ inline constexpr uint32_t kFastForward = 7;
 inline constexpr uint32_t kFastBackward = 8;
 inline constexpr uint32_t kFastLeft = 9;
 inline constexpr uint32_t kFastRight = 10;
+inline constexpr uint32_t kAim = 17;
+inline constexpr uint32_t kAimIS = 20;
 inline constexpr uint32_t kEquip = 24;
 inline constexpr uint32_t kUnequip = 25;
+inline constexpr uint32_t kAttackFirst = 26;  // AttackLeft; the weapon actions run to JamK (163)
+inline constexpr uint32_t kAttackLoopFirst = 74;  // AttackLoop .. AttackLoopISDown (79)
+inline constexpr uint32_t kAttackLoopLast = 79;
 inline constexpr uint32_t kTalking = 166;
 inline constexpr uint32_t kJumpStart = 168;
 }  // namespace anim
@@ -75,6 +80,7 @@ struct RefState {
   float rotX = 0;
   float rotZ = 0;
   bool disabled = false;
+  bool loaded = false;  // has its 3D: in a cell the game keeps loaded around us
 };
 bool readRef(void* ref, RefState& out);
 
@@ -160,6 +166,40 @@ bool setActorHealthPct(void* ref, float pct);
 bool isActorDead(void* ref);
 // Kills through the damage path, so `killerRef` (may be nullptr) gets the credit (XP, karma).
 bool killActor(void* ref, void* killerRef);
+// Health in points (false when dead or not an actor).
+bool actorHealthPoints(void* ref, float& cur, float& max);
+// Every limb condition (fo3coop::kLimbCount, head first) as a fraction of its max; 1 for a limb
+// the creature does not have.
+bool readLimbs(void* ref, float pct[fo3coop::kLimbCount]);
+// Moves a limb's condition to `pct` of its max (crippling it at 0, healing it above).
+bool setLimbPct(void* ref, uint32_t limb, float pct);
+// Damages a limb by `fraction` of its max, as `attackerRef`'s doing.
+bool damageLimb(void* ref, uint32_t limb, float fraction, void* attackerRef);
+// Full health and every limb whole again (a puppet after an effect reached it).
+bool restoreActor(void* ref);
+// True for the player's companions (SetPlayerTeammate).
+bool isPlayerTeammate(void* ref);
+// Brings a dead actor back as the ResurrectActor command does.
+bool resurrectActor(void* ref);
+
+// ——— Weapon actions ———
+// Whether a remote copy should play a weapon action it was told about: firing, reloading, a jam,
+// a throw; aiming only to end an automatic weapon's firing loop it is still playing.
+inline bool shouldReplayWeaponAction(uint8_t group, uint8_t lastPlayed) {
+  if (group == fo3coop::kNoWeaponAction) return false;
+  if (group >= anim::kAttackFirst && group <= 163) return true;
+  return (group == anim::kAim || group == anim::kAimIS) && lastPlayed >= anim::kAttackLoopFirst && lastPlayed <= anim::kAttackLoopLast;
+}
+
+// Hooks the game's AnimData::ApplySequence to note, for every actor, the weapon animation it
+// last started (fire, reload, jam, throw, aim): the group and a counter that bumps each time.
+bool installWeaponActionHooks();
+struct WeaponAction {
+  uint8_t group = fo3coop::kNoWeaponAction;
+  uint8_t seq = 0;
+};
+WeaponAction lastWeaponAction(uint32_t refId);
+void forgetWeaponActions();
 
 // ——— Camera & Renderer (overlay) ———
 

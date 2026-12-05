@@ -105,6 +105,11 @@ private:
     uint64_t weaponDiagAt = 0;
     bool weaponAnimPending = false;
     uint64_t weaponRetryAt = 0;
+    uint8_t weaponAction = fo3coop::kNoWeaponAction;  // the player's latest (PlayerState)
+    uint8_t weaponActionSeq = 0;
+    bool actionSeqKnown = false;  // the first one seen is old news, not something to play
+    uint8_t appliedActionSeq = 0;
+    uint8_t playedAction = fo3coop::kNoWeaponAction;
 
     // From PlayerState.
     bool pvp = false;

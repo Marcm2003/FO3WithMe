@@ -153,10 +153,13 @@ void PlayerState::write(ByteWriter& w) const {
   w.u8(weaponState);
   w.u8(health);
   w.u8(flags);
+  w.u8(weaponAction);
+  w.u8(weaponActionSeq);
 }
 bool PlayerState::read(ByteReader& r) {
   return r.u8(slot) && r.u32(timeMs) && r.u32(worldspace) && r.u32(cell) && r.f32(pos[0]) && r.f32(pos[1]) && r.f32(pos[2]) &&
-         r.f32(rotX) && r.f32(rotZ) && r.u16(moveFlags) && r.u8(weaponState) && r.u8(health) && r.u8(flags);
+         r.f32(rotX) && r.f32(rotZ) && r.u16(moveFlags) && r.u8(weaponState) && r.u8(health) && r.u8(flags) && r.u8(weaponAction) &&
+         r.u8(weaponActionSeq);
 }
 
 namespace {
@@ -238,13 +241,18 @@ void NpcBatch::write(ByteWriter& w) const {
     w.u8(npc.flags);
     w.u16(npc.health);
     w.u8(npc.killer);
+    w.u8(npc.weaponAction);
+    w.u8(npc.weaponActionSeq);
+    for (uint8_t l : npc.limbs) w.u8(l);
   }
 }
 bool NpcBatch::read(ByteReader& r) {
   if (!r.u32(timeMs) || !r.u32(worldspace) || !r.u32(cell)) return false;
   return readList(r, npcs, kMaxNpcBatch, [&](NpcPose& npc) {
     return r.u32(npc.refId) && r.f32(npc.pos[0]) && r.f32(npc.pos[1]) && r.f32(npc.pos[2]) && r.f32(npc.rotX) && r.f32(npc.rotZ) &&
-           r.u16(npc.moveFlags) && r.u8(npc.weaponState) && r.u8(npc.flags) && r.u16(npc.health) && r.u8(npc.killer);
+           r.u16(npc.moveFlags) && r.u8(npc.weaponState) && r.u8(npc.flags) && r.u16(npc.health) && r.u8(npc.killer) &&
+           r.u8(npc.weaponAction) && r.u8(npc.weaponActionSeq) && r.u8(npc.limbs[0]) && r.u8(npc.limbs[1]) && r.u8(npc.limbs[2]) &&
+           r.u8(npc.limbs[3]) && r.u8(npc.limbs[4]) && r.u8(npc.limbs[5]) && r.u8(npc.limbs[6]);
   });
 }
 
@@ -255,14 +263,21 @@ void CombatMsg::write(ByteWriter& w) const {
   w.u32(ref);
   w.f32(health);
   w.f32(fatigue);
+  w.u8(limb);
+  w.f32(limbDamage);
+  w.u8(flags);
 }
 bool CombatMsg::read(ByteReader& r) {
   uint8_t o = 0;
   if (!r.u8(o) || o > static_cast<uint8_t>(CombatOp::PlayerHit)) return false;
   op = static_cast<CombatOp>(o);
-  if (!r.u8(fromSlot) || !r.u8(targetSlot) || !r.u32(ref) || !r.f32(health) || !r.f32(fatigue)) return false;
+  if (!r.u8(fromSlot) || !r.u8(targetSlot) || !r.u32(ref) || !r.f32(health) || !r.f32(fatigue) || !r.u8(limb) || !r.f32(limbDamage) ||
+      !r.u8(flags))
+    return false;
+  if (limb != kNoLimb && limb >= kLimbCount) return false;
   // NaN fails both comparisons: only finite, non-negative, bounded damage gets through.
-  return health >= 0.0f && health <= kMaxHitDamage && fatigue >= 0.0f && fatigue <= kMaxHitDamage;
+  return health >= 0.0f && health <= kMaxHitDamage && fatigue >= 0.0f && fatigue <= kMaxHitDamage && limbDamage >= 0.0f &&
+         limbDamage <= 1.0f;
 }
 
 void PartyMsg::write(ByteWriter& w) const {

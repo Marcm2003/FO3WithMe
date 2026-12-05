@@ -56,6 +56,8 @@ void Puppets::onState(const PlayerState& s, uint64_t nowMs) {
   if (pvp != p.pvp) LOG_INFO("puppet %u (%s): PvP %s", s.slot, p.name.c_str(), pvp ? "on" : "off");
   p.pvp = pvp;
   p.health = s.health;
+  p.weaponAction = s.weaponAction;
+  p.weaponActionSeq = s.weaponActionSeq;
 }
 
 void Puppets::onLook(const PlayerLook& look) {
@@ -230,6 +232,17 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     p.weaponDiagAt = 0;
     LOG_INFO("puppet %s: weapon after draw: %s", p.name.c_str(), game::weaponDiag(ref).c_str());
   }
+
+  // Firing, reloading, a jam: what the player's weapon just did, once per start, weapon in hand.
+  if (!p.actionSeqKnown) {
+    p.actionSeqKnown = true;
+    p.appliedActionSeq = p.weaponActionSeq;
+  } else if (p.weaponActionSeq != p.appliedActionSeq) {
+    p.appliedActionSeq = p.weaponActionSeq;
+    if (p.appliedAlert && !weaponChanged && !p.weaponAnimPending && p.talkingNpcId == 0 &&
+        game::shouldReplayWeaponAction(p.weaponAction, p.playedAction) && game::playAnimGroup(ref, p.weaponAction, 2))
+      p.playedAction = p.weaponAction;
+  }
 }
 
 void Puppets::despawn(uint8_t slot, Puppet& p, const char* why) {
@@ -262,6 +275,8 @@ void Puppets::resetApplied(Puppet& p) {
   p.lastAnimCheckAt = 0;
   p.weaponDiagAt = 0;
   p.weaponAnimPending = false;
+  p.actionSeqKnown = false;
+  p.playedAction = fo3coop::kNoWeaponAction;
   p.hasPrevPos = false;
   p.hasHeadPos = false;
 }

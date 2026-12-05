@@ -145,11 +145,18 @@ TEST_CASE("every message survives a round trip") {
   nb.npcs.push_back(NpcPose{0x00019FD9, {10.5f, -20.25f, 3.0f}, -0.15f, 1.57f, move::kForward | move::kRunning, 1, 0});
   NpcPose raider{0x0002A3B1, {1, 2, 3}, 0, 0, 0, 1, npcflag::kDead | npcflag::kInCombat, 0, 2};
   nb.npcs.push_back(raider);
+  NpcPose gunner;
+  gunner.refId = 0x0003BEEF;
+  gunner.weaponAction = 32;  // AttackRight
+  gunner.weaponActionSeq = 7;
+  gunner.limbs[4] = 0;  // left leg crippled
+  gunner.limbs[0] = 128;
+  nb.npcs.push_back(gunner);
   NpcBatch nb2;
   REQUIRE(decode(encode(nb), nb2));
   CHECK(nb2.timeMs == 12345);
   CHECK(nb2.cell == 0x0001EA54);
-  REQUIRE(nb2.npcs.size() == 2);
+  REQUIRE(nb2.npcs.size() == 3);
   CHECK(nb2.npcs[0].refId == 0x00019FD9);
   CHECK(nb2.npcs[0].rotX == doctest::Approx(-0.15f));
   CHECK(nb2.npcs[0].moveFlags == (move::kForward | move::kRunning));
@@ -159,14 +166,26 @@ TEST_CASE("every message survives a round trip") {
   CHECK(nb2.npcs[1].flags == (npcflag::kDead | npcflag::kInCombat));
   CHECK(nb2.npcs[1].health == 0);
   CHECK(nb2.npcs[1].killer == 2);
+  CHECK(nb2.npcs[0].weaponAction == kNoWeaponAction);  // default: nothing started yet
+  CHECK(nb2.npcs[0].limbs[6] == 255);                  // default: every limb whole
+  CHECK(nb2.npcs[2].weaponAction == 32);
+  CHECK(nb2.npcs[2].weaponActionSeq == 7);
+  CHECK(nb2.npcs[2].limbs[0] == 128);
+  CHECK(nb2.npcs[2].limbs[4] == 0);
+  CHECK(nb2.npcs[2].limbs[5] == 255);
 
   PlayerState ps;
   ps.health = 128;
   ps.flags = pstate::kPvp;
+  ps.weaponAction = 142;  // ReloadA
+  ps.weaponActionSeq = 255;
   PlayerState ps2;
   REQUIRE(decode(encode(ps), ps2));
   CHECK(ps2.health == 128);
   CHECK(ps2.flags == pstate::kPvp);
+  CHECK(ps2.weaponAction == 142);
+  CHECK(ps2.weaponActionSeq == 255);
+  CHECK(PlayerState{}.weaponAction == kNoWeaponAction);
 
   CombatMsg cm;
   cm.op = CombatOp::PlayerHit;
@@ -183,6 +202,21 @@ TEST_CASE("every message survives a round trip") {
   CHECK(cm2.ref == 0x0002A3B1);
   CHECK(cm2.health == doctest::Approx(12.5f));
   CHECK(cm2.fatigue == doctest::Approx(4.0f));
+  CHECK(cm2.limb == kNoLimb);
+  CHECK(cm2.flags == 0);
+
+  CombatMsg limbHit;
+  limbHit.op = CombatOp::NpcHit;
+  limbHit.ref = 0x0003BEEF;
+  limbHit.limb = 5;
+  limbHit.limbDamage = 0.25f;
+  limbHit.flags = hitflag::kCompanion;
+  CombatMsg limbHit2;
+  REQUIRE(decode(encode(limbHit), limbHit2));
+  CHECK(limbHit2.limb == 5);
+  CHECK(limbHit2.limbDamage == doctest::Approx(0.25f));
+  CHECK(limbHit2.flags == hitflag::kCompanion);
+  CHECK(limbHit2.health == 0.0f);
 
   InteractMsg im;
   im.op = InteractOp::TradeOffer;
@@ -231,6 +265,18 @@ TEST_CASE("combat hits refuse negative, huge and unknown damage") {
   auto bytes = encode(CombatMsg{});
   bytes[1] = 2;  // no such CombatOp
   CHECK_FALSE(decode(bytes, out));
+
+  CombatMsg limb;
+  limb.limb = static_cast<uint8_t>(kLimbCount);  // no such limb
+  limb.limbDamage = 0.5f;
+  CHECK_FALSE(decode(encode(limb), out));
+  limb.limb = 2;
+  limb.limbDamage = 1.5f;  // more than the whole limb
+  CHECK_FALSE(decode(encode(limb), out));
+  limb.limbDamage = -0.1f;
+  CHECK_FALSE(decode(encode(limb), out));
+  limb.limbDamage = 1.0f;
+  CHECK(decode(encode(limb), out));
 }
 
 TEST_CASE("decode refuses the wrong type and trailing bytes") {

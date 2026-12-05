@@ -94,6 +94,20 @@ constexpr uint32_t kAnimGroupCount = 183;   // Idle .. JumpLandRight
 constexpr uintptr_t kAnimDataSequences = 0xE0;           // AnimData: BSAnimGroupSequence* by sequence type (0 idle, 1 movement, 4 weapon)
 constexpr uintptr_t kVtIsDead = 0x22C;   // Actor vtbl: thiscall bool (Actor*, bool dyingOnly)
 constexpr uintptr_t kVtModAV = 0x3A8;    // Actor vtbl: thiscall void (Actor*, uint32_t av, float delta, Actor* attacker)
+constexpr uintptr_t kVtResurrect = 0x324;  // Actor vtbl: thiscall void (Actor*, 1, bool attach3D, bool animate)
+constexpr uintptr_t kActorTeammate = 0x181;  // uint8_t: SetPlayerTeammate (RE: GetPlayerTeammate eval 0x005135E0)
+constexpr uintptr_t kRefLoadedData = 0x5C;   // TESObjectREFR: loaded-state data, +0x14 its 3D root (RE: ResurrectActor 0x00531AA0)
+constexpr uint32_t kAvLimbFirst = 0x19;      // PerceptionCondition .. BrainCondition (0x1F)
+// AnimData::ApplySequence: every animation an actor starts goes through these four calls.
+constexpr uintptr_t kAnimApplySeq = 0x0045F400;  // thiscall void* (AnimData*, BSAnimGroupSequence*, u16 animId, i32)
+constexpr uintptr_t kAnimApplySeqCalls[4] = {0x0045FC92, 0x0045FD16, 0x00460B69, 0x00460B89};
+constexpr uintptr_t kAnimDataActor = 0x04;       // AnimData: Actor*
+constexpr uint32_t kSeqTypeWeapon = 4;
+// TES: the exterior cells around the player (uGridsToLoad x uGridsToLoad).
+constexpr uintptr_t kTES = 0x0107A0D8;           // TES**
+constexpr uintptr_t kTesGridCells = 0x08;        // GridCellArray*
+constexpr uintptr_t kGridSize = 0x0C;            // uint32_t
+constexpr uintptr_t kGridCellsArray = 0x10;      // TESObjectCELL*[size * size] (RE: GridCellArray::GetCell 0x0047B220)
 
 // RTTI type descriptors.
 constexpr uintptr_t kTD_TESForm = 0x00F46078;
@@ -245,6 +259,7 @@ using RefGetAnimDataFn = void*(__thiscall*)(void* ref);
 using AnimDataPlayFn = void(__thiscall*)(void* animData, uint32_t animId, uint32_t flags, int32_t a, int32_t b);
 using ActorGetAnimActionFn = int32_t(__thiscall*)(void* actor);
 using ActorSetAnimActionFn = void(__thiscall*)(void* actor, int32_t action, void* anim);
+using AnimApplySeqFn = void*(__thiscall*)(void* animData, void* seq, uint32_t animId, int32_t arg);
 using ProcessPtrArgFn = void(__thiscall*)(void* proc, void* arg);
 using ProcessU32ArgFn = void(__thiscall*)(void* proc, uint32_t arg);
 using ProcessSetWeaponOutFn = void(__thiscall*)(void* proc, void* actor, bool weaponOut);
@@ -521,6 +536,8 @@ bool readRefUnsafe(void* ref, RefState& out) {
   out.rotX = at<float>(r, kRefRot);
   out.rotZ = at<float>(r, kRefRot + 8);
   out.disabled = (at<uint32_t>(r, kFormFlags) & kFlagDisabled) != 0;
+  const auto loaded = at<uintptr_t>(r, kRefLoadedData);
+  out.loaded = loaded && at<uintptr_t>(loaded, 0x14) != 0;
   placeOf(r, out.cellId, out.worldspaceId);
   return true;
 }
@@ -545,13 +562,11 @@ size_t refNameUnsafe(void* ref, char* buf, size_t cap) {
 bool isDeadActor(void* actor);
 float healthPctOfActor(void* actor);
 
-size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
-  const auto p = *reinterpret_cast<const uintptr_t*>(kThePlayer);
-  if (!p) return 0;
-  const auto cell = at<uintptr_t>(p, kRefParentCell);
-  if (!cell) return 0;
+void readLimbsOfActor(void* actor, uint8_t* out);
+
+// Appends the living and dead actors of one cell to out[n..cap).
+size_t readNpcsOfCell(uintptr_t cell, fo3coop::NpcPose* out, size_t n, size_t cap) {
   uintptr_t node = cell + kCellObjectList;
-  size_t n = 0;
   size_t visited = 0;
   while (node && n < cap && visited < 2048) {
     ++visited;
@@ -563,6 +578,7 @@ size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
       if (id != 0 && id != 0x00000014u && id < 0xFF000000u && !(flags & (kFlagDeleted | kFlagDisabled))) {
         if (void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor)) {
           fo3coop::NpcPose& dst = out[n++];
+          dst = fo3coop::NpcPose{};
           dst.refId = id;
           for (int i = 0; i < 3; ++i) dst.pos[i] = at<float>(r, kRefPos + 4 * i);
           dst.rotX = at<float>(r, kRefRot);
@@ -578,6 +594,7 @@ size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
             const float pct = healthPctOfActor(actor);
             const float scaled = pct < 0.0f ? static_cast<float>(fo3coop::kFullHealth) : pct * static_cast<float>(fo3coop::kFullHealth) + 0.5f;
             dst.health = static_cast<uint16_t>(scaled < 1.0f ? 1.0f : (scaled > 65535.0f ? 65535.0f : scaled));  // 0 only when dead
+            readLimbsOfActor(actor, dst.limbs);
           }
           dst.killer = fo3coop::kNoSlot;
         }
@@ -586,6 +603,33 @@ size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
     node = at<uintptr_t>(node, 4);
   }
   return n;
+}
+
+size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
+  const auto p = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (!p) return 0;
+  const auto cell = at<uintptr_t>(p, kRefParentCell);
+  if (!cell) return 0;
+  // Outside, every cell the game keeps loaded around the player, not only the one under them.
+  const auto tes = *reinterpret_cast<const uintptr_t*>(kTES);
+  const auto grid = tes ? at<uintptr_t>(tes, kTesGridCells) : 0;
+  if (at<uintptr_t>(cell, kCellWorldSpace) && grid) {
+    const uint32_t size = at<uint32_t>(grid, kGridSize);
+    const auto cells = at<uintptr_t>(grid, kGridCellsArray);
+    if (cells && size > 0 && size <= 13) {
+      size_t n = 0;
+      bool sawOwn = false;
+      for (uint32_t i = 0; i < size * size && n < cap; ++i) {
+        const auto c = at<uintptr_t>(cells, 4 * i);
+        if (!c) continue;
+        sawOwn = sawOwn || c == cell;
+        n = readNpcsOfCell(c, out, n, cap);
+      }
+      if (sawOwn) return n;
+      // The grid is not around us yet (mid-load): only our own cell.
+    }
+  }
+  return readNpcsOfCell(cell, out, 0, cap);
 }
 
 bool moveRefUnsafe(void* ref, const float* pos, float yaw, float pitch) {
@@ -790,6 +834,103 @@ bool setActorHealthPctUnsafe(void* ref, float pct) {
   return true;
 }
 
+bool readAvFraction(void* actor, uint32_t av, float& cur, float& max) {
+  void* owner = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(actor) + kActorAvOwner);
+  const auto avVt = *reinterpret_cast<uintptr_t* const*>(owner);
+  max = static_cast<float>(reinterpret_cast<AvGetIntFn>(avVt[0])(owner, av));
+  cur = reinterpret_cast<AvGetFloatFn>(avVt[3])(owner, av);
+  return max > 0.0f && std::isfinite(cur);
+}
+
+void readLimbsOfActor(void* actor, uint8_t* out) {
+  for (uint32_t i = 0; i < fo3coop::kLimbCount; ++i) {
+    float cur = 0, max = 0;
+    if (!readAvFraction(actor, kAvLimbFirst + i, cur, max)) {
+      out[i] = 255;  // a creature without this limb
+      continue;
+    }
+    const float f = cur / max;
+    out[i] = static_cast<uint8_t>(f <= 0.0f ? 0.0f : (f >= 1.0f ? 255.0f : f * 255.0f + 0.5f));
+  }
+}
+
+bool readLimbsUnsafe(void* ref, float* pct) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  for (uint32_t i = 0; i < fo3coop::kLimbCount; ++i) {
+    float cur = 0, max = 0;
+    pct[i] = readAvFraction(actor, kAvLimbFirst + i, cur, max) ? (std::max)(0.0f, (std::min)(1.0f, cur / max)) : 1.0f;
+  }
+  return true;
+}
+
+// Moves an actor value to a fraction of its max the way the game does: RestoreActorValue up,
+// ModActorValue (the damage modifier) down, so crippling and its effects follow on their own.
+bool setAvFraction(void* actor, uint32_t av, float pct, float floorPoints, void* attacker) {
+  float cur = 0, max = 0;
+  if (!readAvFraction(actor, av, cur, max)) return false;
+  float target = pct * max;
+  if (target < floorPoints) target = floorPoints;
+  if (target > max) target = max;
+  const float delta = target - cur;
+  if (std::fabs(delta) < 0.5f) return true;
+  if (delta > 0.0f) {
+    reinterpret_cast<ActorRestoreAVFn>(kActorRestoreAV)(actor, av, delta);
+  } else {
+    const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
+    reinterpret_cast<ActorModAVFn>(vtbl[kVtModAV / 4])(actor, av, delta, attacker);
+  }
+  return true;
+}
+
+bool setLimbPctUnsafe(void* ref, uint32_t limb, float pct) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || isDeadActor(actor)) return false;
+  return setAvFraction(actor, kAvLimbFirst + limb, pct, 0.0f, nullptr);
+}
+
+bool damageLimbUnsafe(void* ref, uint32_t limb, float fraction, void* attackerRef) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || isDeadActor(actor)) return false;
+  void* attacker = attackerRef ? cast(attackerRef, kTD_TESObjectREFR, kTD_Actor) : nullptr;
+  float cur = 0, max = 0;
+  if (!readAvFraction(actor, kAvLimbFirst + limb, cur, max)) return false;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
+  reinterpret_cast<ActorModAVFn>(vtbl[kVtModAV / 4])(actor, kAvLimbFirst + limb, -fraction * max, attacker);
+  return true;
+}
+
+bool actorHealthPointsUnsafe(void* ref, float& cur, float& max) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || isDeadActor(actor)) return false;
+  return readHealthPoints(actor, cur, max);
+}
+
+bool restoreActorUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || isDeadActor(actor)) return false;
+  setAvFraction(actor, kAvHealth, 1.0f, 1.0f, nullptr);
+  for (uint32_t i = 0; i < fo3coop::kLimbCount; ++i) setAvFraction(actor, kAvLimbFirst + i, 1.0f, 0.0f, nullptr);
+  return true;
+}
+
+bool isPlayerTeammateUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  return actor && at<uint8_t>(reinterpret_cast<uintptr_t>(actor), kActorTeammate) != 0;
+}
+
+bool resurrectActorUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || !isDeadActor(actor)) return false;
+  // The ResurrectActor command's own arguments: 1, attach 3D when loaded, no get-up animation.
+  const auto loaded = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kRefLoadedData);
+  const bool has3D = loaded && at<uintptr_t>(loaded, 0x14) != 0;
+  using ResurrectFn = void(__thiscall*)(void*, uint32_t, uint32_t, uint32_t);
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
+  reinterpret_cast<ResurrectFn>(vtbl[kVtResurrect / 4])(actor, 1, has3D ? 1u : 0u, 0);
+  return !isDeadActor(actor);
+}
+
 bool isActorDeadUnsafe(void* ref) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
   return actor && isDeadActor(actor);
@@ -870,7 +1011,9 @@ bool playAnimGroupUnsafe(void* ref, uint32_t groupId, uint32_t flags) {
     void* weaponAnim = at<void*>(reinterpret_cast<uintptr_t>(animData), kAnimDataSequences + 4 * animSequenceType(groupId));
     reinterpret_cast<ActorSetAnimActionFn>(kActorSetAnimAction)(actor, groupId == anim::kEquip ? 0 : 1, weaponAnim);
   } else if (groupId != 0) {
-    void* curAnim = at<void*>(reinterpret_cast<uintptr_t>(animData), 0xE4);
+    // The scripted-animation action on the sequence just started: movement (0xE4) for walking,
+    // the weapon's (0xF0) for firing or reloading.
+    void* curAnim = at<void*>(reinterpret_cast<uintptr_t>(animData), kAnimDataSequences + 4 * animSequenceType(groupId));
     reinterpret_cast<ActorSetAnimActionFn>(kActorSetAnimAction)(actor, 0x0E, curAnim);
   } else {
     if (reinterpret_cast<ActorGetAnimActionFn>(kActorGetAnimAction)(actor) == 0x0E) {
@@ -1400,6 +1543,57 @@ bool killActorGuarded(void* ref, void* killer) { GUARDED(killActorUnsafe(ref, ki
 size_t weaponDiagGuarded(void* ref, char* buf, size_t cap) { GUARDED(weaponDiagUnsafe(ref, buf, cap), size_t{0}) }
 void* animSequenceForGuarded(void* ref, uint32_t g) { GUARDED(animSequenceForUnsafe(ref, g), nullptr) }
 uint32_t refIdOfGuarded(void* ref) { GUARDED(ref ? at<uint32_t>(reinterpret_cast<uintptr_t>(ref), kFormRefId) : 0u, 0u) }
+bool readLimbsGuarded(void* ref, float* pct) { GUARDED(readLimbsUnsafe(ref, pct), false) }
+bool setLimbPctGuarded(void* ref, uint32_t limb, float pct) { GUARDED(setLimbPctUnsafe(ref, limb, pct), false) }
+bool damageLimbGuarded(void* ref, uint32_t limb, float f, void* attacker) { GUARDED(damageLimbUnsafe(ref, limb, f, attacker), false) }
+bool actorHealthPointsGuarded(void* ref, float& cur, float& max) { GUARDED(actorHealthPointsUnsafe(ref, cur, max), false) }
+bool restoreActorGuarded(void* ref) { GUARDED(restoreActorUnsafe(ref), false) }
+bool isPlayerTeammateGuarded(void* ref) { GUARDED(isPlayerTeammateUnsafe(ref), false) }
+bool resurrectActorGuarded(void* ref) { GUARDED(resurrectActorUnsafe(ref), false) }
+
+// ——— Weapon actions: who started which weapon animation ———
+struct WeaponActionRec {
+  uint8_t group = fo3coop::kNoWeaponAction;
+  uint8_t seq = 0;
+  ULONGLONG at = 0;
+};
+std::mutex gWeaponActionMu;
+std::unordered_map<uint32_t, WeaponActionRec> gWeaponActions;
+AnimApplySeqFn gAnimApplySeqNext[4] = {};
+
+void noteWeaponActionUnsafe(void* animData, uint32_t animId) {
+  const uint32_t group = animId & 0xFFu;
+  if (group >= kAnimGroupCount || group == anim::kEquip || group == anim::kUnequip) return;
+  if (at<uint32_t>(kAnimGroupTable, group * 0x24 + 4) != kSeqTypeWeapon) return;  // fire, reload, jam, throw, aim
+  const auto actor = at<uintptr_t>(reinterpret_cast<uintptr_t>(animData), kAnimDataActor);
+  if (!actor) return;
+  const uint32_t refId = at<uint32_t>(actor, kFormRefId);
+  if (!refId) return;
+  const ULONGLONG now = GetTickCount64();
+  const bool aim = group == anim::kAim || group == anim::kAimIS;
+  std::lock_guard<std::mutex> lock(gWeaponActionMu);
+  if (gWeaponActions.size() > 4096) gWeaponActions.clear();
+  WeaponActionRec& w = gWeaponActions[refId];
+  // Aim is re-applied all the time and only news when it ends something; the player's first- and
+  // third-person bodies start the same action within a frame or two.
+  if (w.group == group && (aim || now - w.at < 120)) return;
+  w.group = static_cast<uint8_t>(group);
+  ++w.seq;
+  w.at = now;
+}
+
+void noteWeaponActionGuarded(void* animData, uint32_t animId) {
+  __try {
+    noteWeaponActionUnsafe(animData, animId);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
+template <int I>
+void* __fastcall onAnimApplySequence(void* animData, void* /*edx*/, void* seq, uint32_t animId, int32_t arg) {
+  if (animData) noteWeaponActionGuarded(animData, animId);
+  return gAnimApplySeqNext[I](animData, seq, animId, arg);
+}
 
 // ——— The hit filter hook ———
 HitFilter gHitFilter = nullptr;
@@ -1669,8 +1863,8 @@ size_t refsInPlayerCell(uint32_t baseFormId, uint32_t* refIds, size_t capacity) 
 
 size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxCount) {
   if (!out || maxCount == 0) return 0;
-  fo3coop::NpcPose buf[128];
-  const size_t found = readCellNpcsGuarded(buf, 128);
+  static fo3coop::NpcPose buf[256];  // main thread only; too big for the stack
+  const size_t found = readCellNpcsGuarded(buf, 256);
   if (found == 0) return 0;
   if (playerPos) {
     auto distSq = [playerPos](const fo3coop::NpcPose& a) {
@@ -1711,6 +1905,43 @@ bool installCombatHooks(HitFilter filter) {
   }
   return ok;
 }
+
+bool installWeaponActionHooks() {
+  static void* const kHooks[4] = {reinterpret_cast<void*>(&onAnimApplySequence<0>), reinterpret_cast<void*>(&onAnimApplySequence<1>),
+                                  reinterpret_cast<void*>(&onAnimApplySequence<2>), reinterpret_cast<void*>(&onAnimApplySequence<3>)};
+  static const char* const kNames[4] = {"anim-apply-1", "anim-apply-2", "anim-apply-3", "anim-apply-4"};
+  bool ok = true;
+  for (int i = 0; i < 4; ++i) {
+    if (gAnimApplySeqNext[i]) continue;
+    gAnimApplySeqNext[i] = reinterpret_cast<AnimApplySeqFn>(patch::hookCall(kAnimApplySeqCalls[i], kHooks[i], kAnimApplySeq, kNames[i]));
+    ok = ok && gAnimApplySeqNext[i] != nullptr;
+  }
+  return ok;
+}
+
+WeaponAction lastWeaponAction(uint32_t refId) {
+  std::lock_guard<std::mutex> lock(gWeaponActionMu);
+  const auto it = gWeaponActions.find(refId);
+  if (it == gWeaponActions.end()) return {};
+  return WeaponAction{it->second.group, it->second.seq};
+}
+
+void forgetWeaponActions() {
+  std::lock_guard<std::mutex> lock(gWeaponActionMu);
+  gWeaponActions.clear();
+}
+
+bool readLimbs(void* ref, float pct[fo3coop::kLimbCount]) { return ref && readLimbsGuarded(ref, pct); }
+bool setLimbPct(void* ref, uint32_t limb, float pct) {
+  return ref && limb < fo3coop::kLimbCount && std::isfinite(pct) && setLimbPctGuarded(ref, limb, pct);
+}
+bool damageLimb(void* ref, uint32_t limb, float fraction, void* attackerRef) {
+  return ref && limb < fo3coop::kLimbCount && std::isfinite(fraction) && fraction > 0.0f && damageLimbGuarded(ref, limb, fraction, attackerRef);
+}
+bool actorHealthPoints(void* ref, float& cur, float& max) { return ref && actorHealthPointsGuarded(ref, cur, max); }
+bool restoreActor(void* ref) { return ref && restoreActorGuarded(ref); }
+bool isPlayerTeammate(void* ref) { return ref && isPlayerTeammateGuarded(ref); }
+bool resurrectActor(void* ref) { return ref && resurrectActorGuarded(ref); }
 
 uint32_t refIdOf(void* ref) { return refIdOfGuarded(ref); }
 void* playerRef() { return *reinterpret_cast<void* const*>(kThePlayer); }
