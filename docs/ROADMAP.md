@@ -23,16 +23,18 @@ keep it true: update it in every release commit.
 | 0.1.9 | Quest stages only move forward (no ping-pong between players) |
 | 0.2.0 | Shared enemies (health, deaths, kill credit), enemies fight every player, opt-in PvP, weapons in hand |
 | 0.2.1 | Fast travel fixed, NPCs fire for everyone, every loaded cell outside, limbs/fire/poison, the host's old corpses for guests, companions' hits count |
-| **0.2.2** | **In progress:** a death in any player's world stands for everyone; shared doors and props |
+| 0.2.2 | A death in any player's world counts for everyone at once, shared doors (Vault gear doors too) and props, patrolling eyebots and travelling NPCs shared outside |
 
-## 0.2.2 — in progress
+## 0.2.2
 
 - [x] Deaths are a union of every world: each player announces a corpse the moment they see it
       (`ActorDead` world events, with who landed the last hit), everyone kills it in their own
       world on the next frame (or once it loads) and the killer keeps the XP, late joiners get
       them in catch-up, nothing is resurrected, your own companion is spared (protocol 12)
-- [ ] In game: an NPC killed in the guest's world falls at once in the host's; Jonas dead in one
-      save is dead in the other
+- [x] Outside, persistent references (patrolling eyebots, travelling NPCs) are read from the
+      worldspace's persistent cell too, so the host drives them and their deaths count
+- [ ] In game: an NPC killed in the guest's world falls at once in the host's (an enemy did, in
+      6 ms); an eyebot too; Jonas dead in one save is dead in the other
 - [x] Doors: a door someone opens or closes moves the same way in every world as it starts to
       move (`DoorOpen` world events, the latest wins), the way `SetOpenState` does; the Vault
       gear doors count (protocol 12)
