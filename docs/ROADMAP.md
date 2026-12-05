@@ -6,6 +6,37 @@ later milestone starts while an earlier one has open bugs of the "weird" kind.
 
 Rough sizes assume evenings and weekends; reverse engineering is the unknown.
 
+The milestones below are the long-term plan. What actually ships goes by versions, in the order
+players asked for things, so a version often takes items from several milestones. Each item
+carries the version that shipped it. The Overseer bot shows this file in the Discord server, so
+keep it true: update it in every release commit.
+
+## Where we are
+
+| Version | What it brought |
+|---|---|
+| 0.1.4 | First public alpha: launcher with Auto Setup, teammates in the world (appearance, gear, walk/run/sneak), Pip-Boy DATA → Online (party, quest sharing, fast travel to a teammate), compass markers and nametags, the host's NPCs move the same for everyone in its cell |
+| 0.1.5 | Controller support in the Online tab; Linux and Steam Deck (Proton) with a native dedicated server |
+| 0.1.6 | Trade, Stimpak healing, party invites and waving face to face; NPCs look up and down for everyone; safe cutscenes (Metro, Anchorage pod, Zeta, Tranquility Lane, Vault 101 intro) |
+| 0.1.7 | Nametags locked on heads, teammates' conversations in a native dialogue box, Vault 101 fixes, marker colors, FOMOD installer |
+| 0.1.8 | New Game in co-op; teammates in other cells listed and reachable by fast travel |
+| 0.1.9 | Quest stages only move forward (no ping-pong between players) |
+| 0.2.0 | Shared enemies (health, deaths, kill credit), enemies fight every player, opt-in PvP, weapons in hand |
+| 0.2.1 | Fast travel fixed, NPCs fire for everyone, every loaded cell outside, limbs/fire/poison, the host's old corpses for guests, companions' hits count |
+| **0.2.2** | **In progress:** a death in any player's world stands for everyone; doors; props and dragged corpses |
+
+## 0.2.2 — in progress
+
+- [x] Deaths are a union of every world: each player announces the corpses around them
+      (`ActorDead` world events), everyone kills them in their own world once loaded, late
+      joiners get them in catch-up, nothing is resurrected, your own companion is spared
+      (protocol 11)
+- [ ] In game: an NPC killed in the guest's world falls in the host's within ~4 s; Jonas dead in
+      one save is dead in the other
+- [ ] Doors: open/close shared (`DoorOpen` world events), Vault 101's door included
+- [ ] Props: objects players push or drag (corpses, carts, tires…) settle in the same place for
+      everyone
+
 ---
 
 ## M0 — Spine (foundation)  ·  ~1–2 weeks
@@ -31,7 +62,7 @@ The pipe from game to game, with nothing visible yet beyond notifications.
 - [x] Two instances on one PC (`scripts\two-instances.ps1`): both Live after loading a save, each
       log shows the other's position (2026-12-02, same cell, rtt 1 ms)
 - [ ] Same with a save that has a `.fose` cosave (exercises the `LoadGame` fix)
-- [ ] Two PCs: host and guest connect through LAN / VPN; each sees "X joined" in game
+- [x] Two PCs: host and guest connect through LAN / VPN; each sees "X joined" in game (0.1.4)
 - [ ] Compat gate: a guest without one DLC gets a clear rejection naming it
 
 ## M1 — Ghosts  ·  ~3–5 weeks (RE heavy)
@@ -40,7 +71,7 @@ See each other walk around the Capital Wasteland.
 
 - [x] RE: main-loop hook (replaces the timer tick; timer kept as fallback), save hook before the
       write, actor create/delete, `SetPos`/`SetAngle`, restrain/ghost (RE-NOTES "Puppets")
-- [ ] RE: cell attach/detach, movement flags → animation, equip/unequip
+- [x] RE: cell attach/detach, movement flags → animation, equip/unequip (0.1.4)
 - [x] Puppet actor: chargen preset NPC (no script, no AI) placed at the player, restrained and
       ghosted; removed before every save, recreated on the next frame; leftovers purged after loads
 - [x] `PlayerState` 20 Hz → interpolation buffer (100 ms, sender's clock, drift-tolerant) →
@@ -55,6 +86,9 @@ See each other walk around the Capital Wasteland.
       floating, no T-pose, no puppet in the host's save afterwards
 
 ## M2 — One world  ·  ~4–6 weeks
+
+Not started. Today everyone plays their own save; the host shares its NPCs, and quests and
+deaths are shared from every world.
 
 Guests play in the host's world with their own persistent characters.
 
@@ -71,12 +105,16 @@ Guests play in the host's world with their own persistent characters.
 
 ## M3 — Fight together  ·  ~6–8 weeks (RE heavy)
 
-- [ ] Cell ownership live: owner runs AI, others drive actors from the stream; handoff on unload
-      and on pause carries the last full state
-- [ ] Hostiles target any player (puppets in the player faction)
-- [ ] Damage: attacker decides, victim applies; limb damage, crippling, knockdown
-- [ ] Death of NPCs (one authority), corpse position settles for everyone
-- [ ] Puppet fire animation + cosmetic projectiles; explosions and grenades
+- [x] The host runs the AI of the NPCs around it, guests drive theirs from the stream (0.1.4;
+      every loaded cell outside since 0.2.1)
+- [ ] Cell ownership per cell, with handoff on unload, on pause and when the host leaves
+- [x] Hostiles target any player (0.2.0)
+- [x] Damage: attacker decides, victim applies; limb damage and crippling (0.2.0, 0.2.1)
+- [ ] Knockdown
+- [x] Death of NPCs with kill credit, corpses where the host's lie (0.2.0, 0.2.1); deaths from
+      every world (0.2.2)
+- [x] Fire, reload and throw animations on teammates and NPCs (0.2.1)
+- [ ] Cosmetic projectiles; explosions and grenades
 - [ ] Player downed → get up next to a teammate
 - [ ] VATS disabled with a clear message
 - [ ] Checklist: clear Super-Duper Mart with 3 players; nobody sees an enemy alive that another
@@ -84,7 +122,8 @@ Guests play in the host's world with their own persistent characters.
 
 ## M4 — Shared world interaction  ·  ~4–6 weeks
 
-- [ ] Doors (open/close), locks and lockpicking, terminals unlocking things
+- [ ] Doors (open/close) (0.2.2)
+- [ ] Locks and lockpicking, terminals unlocking things
 - [ ] Items in the world: pick up (first request wins), drop, place
 - [ ] Containers and corpses: one player at a time ("in use by Pau"), full contents on close
 - [ ] Runtime-created refs with net ids (spawns, dropped items, placed mines)
@@ -94,7 +133,8 @@ Guests play in the host's world with their own persistent characters.
 
 ## M5 — Quests  ·  ~6–10 weeks
 
-- [ ] Stage / objective / completion replication, quest variables and globals by audit
+- [x] Quest start, stage, objective and completion replication, stages only forward (0.1.4, 0.1.9)
+- [ ] Quest variables and globals by audit
 - [ ] Dialogue: one player talks to an NPC at a time; others see the NPC busy
 - [ ] Shared rewards (each player gets the quest reward) — verify on 10 main quests
 - [ ] Policy per special sequence:
@@ -102,7 +142,8 @@ Guests play in the host's world with their own persistent characters.
       - Operation Anchorage — the simulation is entered by everyone at the pod or no one
       - Mothership Zeta — abduction pulls the whole group
       - Project Purity finale / Broken Steel continuation — host-led, guests follow
-- [ ] Fast travel per player; time/weather/sleep from the host
+- [x] Fast travel per player, to a teammate too (0.1.4, 0.2.1)
+- [ ] Time/weather/sleep from the host
 - [ ] Checklist: play the main quest from Megaton to Rivet City with two players; audits report
       zero repairs on main-quest items (each repair found becomes a hook)
 
