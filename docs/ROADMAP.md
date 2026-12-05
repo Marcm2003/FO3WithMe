@@ -46,7 +46,16 @@ keep it true: update it in every release commit.
 - [ ] In game: a tire the guest kicks lies in the same spot for the host; a blast's scattered
       clutter ends up alike
 - [ ] Dragged corpses: check in game whether a ragdoll's reference position follows it, then
-      share corpses like props
+      share corpses like props (moved to 0.2.3)
+
+## 0.2.3 (next)
+
+- [ ] Downed instead of dead: a player whose health would reach zero while a teammate is in the
+      session falls and stays down instead of dying; a teammate helps them up, or after a while
+      they get up next to a teammate. No load menu
+- [ ] Locks: a door, container or safe that someone unlocks (lockpick, key, terminal) is unlocked
+      in every world; what is inside stays each player's own
+- [ ] Dragged corpses (from 0.2.2)
 
 ---
 
@@ -133,14 +142,16 @@ Guests play in the host's world with their own persistent characters.
 
 ## M4 — Shared world interaction  ·  ~4–6 weeks
 
+Loot is personal (decided after 0.2.2): every player finds their own copy of each item, in the
+world, in containers and on corpses, so bobbleheads, unique weapons and skill books are there for
+everyone. The state of the world is what is shared: doors, locks, deaths, where things lie.
+
 - [x] Doors (open/close) (0.2.2)
 - [ ] Locks and lockpicking, terminals unlocking things
-- [ ] Items in the world: pick up (first request wins), drop, place
-- [ ] Containers and corpses: one player at a time ("in use by Pau"), full contents on close
 - [ ] Runtime-created refs with net ids (spawns, dropped items, placed mines)
 - [ ] Audits for cell state + repair
-- [ ] Checklist: two players loot the same room at once → no duplicated or vanished items over
-      100 tries (🤖 bot soak for the server side)
+- [ ] Checklist: two players loot the same room → each finds every item once; nothing a
+      teammate took is missing from your world
 
 ## M5 — Quests  ·  ~6–10 weeks
 
