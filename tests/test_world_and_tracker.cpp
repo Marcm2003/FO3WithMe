@@ -1,6 +1,7 @@
 #include <cstdint>
 
 #include <doctest/doctest.h>
+#include "fo3coop/death_sync.h"
 #include "fo3coop/quest_sync.h"
 #include "fo3coop/remote_tracker.h"
 #include "fo3coop/world_presence.h"
@@ -144,4 +145,58 @@ TEST_CASE("quest_sync: stages are strictly monotonic and never ping-pong") {
   // Reset (e.g. loading an earlier save) allows syncing from scratch again.
   q.reset();
   CHECK(q.shouldPublishLocal(kCG02, 10, 15));
+}
+
+TEST_CASE("death tracker: a corpse is announced once, after it has stayed dead") {
+  DeathTracker d;
+  constexpr uint32_t kJonas = 0x00004E6Fu;
+  CHECK_FALSE(d.observeDead(kJonas, 1000));         // first seen
+  CHECK_FALSE(d.observeDead(kJonas, 2000));         // not long enough
+  CHECK(d.observeDead(kJonas, 1000 + DeathTracker::kStableMs));
+  CHECK_FALSE(d.observeDead(kJonas, 9000));         // proposed, commit not back yet
+  CHECK(d.committed(kJonas, true));                 // our own announcement
+  CHECK(d.pending().empty());                       // dead here already
+  CHECK_FALSE(d.observeDead(kJonas, 20000));        // never again this session
+  CHECK_FALSE(d.committed(kJonas, false));          // a repeat is no news
+}
+
+TEST_CASE("death tracker: a stale read does not count") {
+  DeathTracker d;
+  CHECK_FALSE(d.observeDead(0x1234u, 0));
+  d.observeAlive(0x1234u);                          // it was alive after all
+  CHECK_FALSE(d.observeDead(0x1234u, DeathTracker::kStableMs));  // the clock starts over
+  CHECK(d.observeDead(0x1234u, 2 * DeathTracker::kStableMs));
+}
+
+TEST_CASE("death tracker: deaths from other worlds wait until they happen here") {
+  DeathTracker d;
+  CHECK(d.committed(0x1111u, false));
+  CHECK(d.committed(0x2222u, false));
+  CHECK(d.pending().size() == 2);
+  CHECK_FALSE(d.observeDead(0x1111u, 0));           // already known: nothing to announce
+  CHECK_FALSE(d.observeDead(0x1111u, 100000));
+  d.settle(0x1111u);
+  CHECK(d.pending().size() == 1);
+  CHECK(d.known(0x1111u));
+
+  // Loading another save: anything may be alive again, so every death applies again.
+  d.worldChanged();
+  CHECK(d.pending().size() == 2);
+
+  // A new session forgets everything.
+  d.reset();
+  CHECK(d.pending().empty());
+  CHECK_FALSE(d.known(0x1111u));
+}
+
+TEST_CASE("death tracker: only refs every world shares") {
+  DeathTracker d;
+  CHECK_FALSE(DeathTracker::shareable(0));
+  CHECK_FALSE(DeathTracker::shareable(0x14u));        // the player
+  CHECK_FALSE(DeathTracker::shareable(0xFF000ABCu));  // made at run time (puppets too)
+  CHECK(DeathTracker::shareable(0x00004E6Fu));
+  CHECK_FALSE(d.committed(0xFF000ABCu, false));
+  CHECK_FALSE(d.observeDead(0xFF000ABCu, 0));
+  CHECK_FALSE(d.observeDead(0xFF000ABCu, 100000));
+  CHECK(d.pending().empty());
 }

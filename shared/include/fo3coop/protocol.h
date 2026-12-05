@@ -128,6 +128,21 @@ struct QuestIdEvent {
   }
 };
 
+// EventKind::ActorDead: this NPC is dead in the proposer's world, so it is dead for everyone
+// (death_sync.h).
+struct ActorDeadEvent {
+  uint32_t refId = 0;
+  std::vector<uint8_t> encode() const {
+    ByteWriter w;
+    w.u32(refId);
+    return w.take();
+  }
+  static bool decode(const std::vector<uint8_t>& v, ActorDeadEvent& out) {
+    ByteReader r(v);
+    return r.u32(out.refId) && r.done();
+  }
+};
+
 enum class QuestObjectiveOp : uint8_t {
   Displayed = 0,
   Completed = 1,

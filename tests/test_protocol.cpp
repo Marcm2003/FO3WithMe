@@ -138,6 +138,13 @@ TEST_CASE("every message survives a round trip") {
   CHECK(qo2.op == QuestObjectiveOp::Completed);
   CHECK(qo2.value);
 
+  ActorDeadEvent ad{0x00004E6Fu};
+  ActorDeadEvent ad2;
+  REQUIRE(ActorDeadEvent::decode(ad.encode(), ad2));
+  CHECK(ad2.refId == 0x00004E6Fu);
+  CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3}, ad2));        // short
+  CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3, 4, 5}, ad2));  // trailing bytes
+
   NpcBatch nb;
   nb.timeMs = 12345;
   nb.worldspace = 0;

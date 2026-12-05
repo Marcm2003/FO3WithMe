@@ -17,6 +17,7 @@
 #include <string>
 
 #include "combat.h"
+#include "deaths.h"
 #include "dev_multi.h"
 #include "dialogue.h"
 #include "fo3coop/game_files.h"
@@ -263,6 +264,8 @@ public:
     puppets_.frame(now, active && puppetsEnabled_, p);
     npcs_.frame(now, active && puppetsEnabled_, session_.isHost(), inCutscene, p, game::activeDialogNpc(), session_.slot(),
                 [this](uint8_t slot) { return puppets_.refIdForSlot(slot); }, [this](const NpcBatch& batch) { session_.sendNpcBatch(batch); });
+    deaths_.frame(now, active && !inCutscene, p, game::activeDialogNpc(),
+                  [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
     combatActive_ = active && puppetsEnabled_;
     {
       combat::View cv;
@@ -446,6 +449,7 @@ public:
     NativeUI::reset();
     interact_.reset();
     npcs_.reset();
+    deaths_.worldChanged();
     puppets_.worldChanged();
     quests_.reset();
     dialogue_.reset();
@@ -546,6 +550,8 @@ public:
       puppets_.despawnAll("session not live");
       dialogue_.reset();
     }
+    // A new session starts from nothing; catch-up then replays the deaths already announced.
+    if (phase == Phase::Handshake || phase == Phase::Ended) deaths_.reset();
     if (phase == Phase::Ended) {
       remote_.clear();
       parties_.clear();
@@ -644,6 +650,11 @@ public:
   }
 
   void onEvent(const EventCommit& e) override {
+    // Deaths are everyone's, whatever the party or the quest setting.
+    if (e.kind == static_cast<uint16_t>(EventKind::ActorDead)) {
+      deaths_.onEvent(e, session_.slot());
+      return;
+    }
     if (!questSyncEnabled_) return;
     // Party-scoped quest sharing: players in a party only share quests with their own party;
     // solo players only share with other solo players (unless Quest Sync is turned Off).
@@ -742,6 +753,7 @@ private:
   uint64_t frames_ = 0;
   Puppets puppets_;
   NpcSync npcs_;
+  SharedDeaths deaths_;
   Quests quests_;
   Dialogue dialogue_;
   Interact interact_;
