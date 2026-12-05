@@ -232,6 +232,19 @@ RE, 2026-12-05. `GetOpenState` eval `0x00511BD0` and `Cmd_SetOpenState_Execute` 
 
 The Vault 101 gear door is an activator (`VaultGearDoor` `0x000201E6`, model `VGearDoor01.NIF`, script `VaultDoorSCRIPT` `0x000685E6`: `Activate` unless the action ref is the player), so it has an open state and `SetOpenState` opens it.
 
+### Shared props (`client/src/props.cpp`)
+
+RE, 2026-12-05.
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| Form type names | `0x00F4A74C`, 12-byte entries by type (`+0` name) | data | RE: `TESObjectREFR::Activate` prints `"'%s' activated %s '%s'"` with `[type*12 + 0x00F4A74C]`. `0x1D` `INGR`, `0x1E` `LIGH`, `0x1F` `MISC`, `0x20` `STAT`, `0x22` `MSTT`, `0x2E` `KEYM`, `0x31` `NOTE` |
+| `SetPosAxis` and the physics body | `0x00522910` | cdecl | RE: `TESObjectREFR::SetPos` (`0x004EEAE0`) with the new vector, then the 3D root (`vtbl+0x1D0`) gets the translation at `+0x58`, `0x008DA3B0(node, 1)` moves its havok body, and `0x008264C0` updates the node. So `SetPos`/`SetAngle` put a loose object, body included, where they say |
+| `MoveTo` core | `0x00528730` | cdecl | RE: `Cmd_MoveTo_Execute` (`0x00528A60`). Not used: it needs a target reference |
+| Enable / cancel a queued disable | `0x00518FF0` / `0x00519040` | cdecl `(ref)` | RE: `Cmd_Enable_Execute` (`0x00523BD0`) calls `0x00519040` (takes the ref out of the disable and delete queues at `0x01071BAC`, `0x01071BBC`, `0x01071BC8`, `0x01071BF0`), then `0x00518FF0` when flag `0x800` is set |
+
+Pushable clutter is `MSTT` (`Tire01` `0x0001D0DD`, `ShoppingCart01` `0x0001D357`, `Barrel01` `0x00014E7E`, `TrafficCone01` `0x00020564`); the `STAT` look-alikes (`Tire01Static`, `TireStack01`) never move.
+
 ## Known from FOSE, not used yet
 
 | Symbol | Address | Source |

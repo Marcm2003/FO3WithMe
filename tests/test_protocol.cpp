@@ -156,6 +156,33 @@ TEST_CASE("every message survives a round trip") {
   CHECK_FALSE(DoorOpenEvent::decode({1, 2, 3, 4, 2}, door2));        // neither open nor closed
   CHECK_FALSE(DoorOpenEvent::decode({1, 2, 3, 4, 1, 0}, door2));     // trailing bytes
 
+  PropRestEvent prop;
+  prop.refId = 0x0001D0DDu;  // Tire01
+  prop.place.cell = 0x0000A1B2u;
+  prop.place.worldspace = 0x0000003Cu;
+  prop.place.pos[0] = 1024.5f;
+  prop.place.pos[1] = -2048.25f;
+  prop.place.pos[2] = 7.0f;
+  prop.place.rot[0] = 1.5f;
+  prop.place.rot[2] = -3.0f;
+  PropRestEvent prop2;
+  const auto propBytes = prop.encode();
+  CHECK(propBytes.size() == 36);
+  REQUIRE(PropRestEvent::decode(propBytes, prop2));
+  CHECK(prop2.refId == 0x0001D0DDu);
+  CHECK(prop2.place.cell == 0x0000A1B2u);
+  CHECK(prop2.place.worldspace == 0x0000003Cu);
+  CHECK(prop2.place.pos[1] == -2048.25f);
+  CHECK(prop2.place.rot[0] == 1.5f);
+  CHECK(prop2.place.rot[2] == -3.0f);
+  CHECK_FALSE(PropRestEvent::decode({propBytes.begin(), propBytes.end() - 1}, prop2));  // short
+  auto longer = propBytes;
+  longer.push_back(0);
+  CHECK_FALSE(PropRestEvent::decode(longer, prop2));  // trailing bytes
+  auto nan = propBytes;
+  nan[12] = 0x00; nan[13] = 0x00; nan[14] = 0xC0; nan[15] = 0x7F;  // pos[0] = NaN
+  CHECK_FALSE(PropRestEvent::decode(nan, prop2));
+
   NpcBatch nb;
   nb.timeMs = 12345;
   nb.worldspace = 0;

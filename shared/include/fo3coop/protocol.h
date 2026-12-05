@@ -6,6 +6,7 @@
 
 #include "fo3coop/bytes.h"
 #include "fo3coop/compat.h"
+#include "fo3coop/prop_sync.h"
 #include "fo3coop/version.h"
 
 /*
@@ -96,8 +97,9 @@ enum class EventKind : uint16_t {
   QuestStart = 9,
   QuestComplete = 10,
   QuestObjective = 11,
+  PropRest = 12,
 };
-inline constexpr uint16_t kMaxEventKind = static_cast<uint16_t>(EventKind::QuestObjective);
+inline constexpr uint16_t kMaxEventKind = static_cast<uint16_t>(EventKind::PropRest);
 
 // Compact payloads for quest events (carried inside EventPropose/EventCommit).
 struct QuestStageEvent {
@@ -160,6 +162,31 @@ struct DoorOpenEvent {
     if (!(r.u32(out.refId) && r.u8(open) && r.done()) || open > 1) return false;
     out.open = open != 0;
     return true;
+  }
+};
+
+// EventKind::PropRest: a loose object came to rest here after someone moved it, and lies here for
+// everyone (prop_sync.h).
+struct PropRestEvent {
+  uint32_t refId = 0;
+  PropPlace place;
+  std::vector<uint8_t> encode() const {
+    ByteWriter w;
+    w.u32(refId);
+    w.u32(place.cell);
+    w.u32(place.worldspace);
+    for (float v : place.pos) w.f32(v);
+    for (float v : place.rot) w.f32(v);
+    return w.take();
+  }
+  static bool decode(const std::vector<uint8_t>& v, PropRestEvent& out) {
+    ByteReader r(v);
+    if (!(r.u32(out.refId) && r.u32(out.place.cell) && r.u32(out.place.worldspace))) return false;
+    for (float& f : out.place.pos)
+      if (!r.f32(f)) return false;  // finite only
+    for (float& f : out.place.rot)
+      if (!r.f32(f)) return false;
+    return r.done();
   }
 };
 

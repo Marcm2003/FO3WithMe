@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include "fo3coop/death_sync.h"
 #include "fo3coop/door_sync.h"
+#include "fo3coop/prop_sync.h"
 #include "fo3coop/quest_sync.h"
 #include "fo3coop/remote_tracker.h"
 #include "fo3coop/world_presence.h"
@@ -295,4 +296,130 @@ TEST_CASE("door tracker: another save, a new session, and refs every world share
   CHECK_FALSE(scanOne(t, 0xFF000ABCu, kClosed, 0));
   CHECK_FALSE(scanOne(t, 0xFF000ABCu, kOpen, 500));
   CHECK_FALSE(scanOne(t, 0, kOpen, 500));
+}
+
+namespace {
+constexpr uint32_t kTire = 0x0001D0DDu;
+constexpr uint32_t kWasteland = 0x0000003Cu;
+
+PropPlace outside(float x, float y, float z = 0.0f) {
+  PropPlace p;
+  p.cell = 0x0000A1B2u;
+  p.worldspace = kWasteland;
+  p.pos[0] = x;
+  p.pos[1] = y;
+  p.pos[2] = z;
+  return p;
+}
+
+// One scan that sees only `refId`, at `place`.
+bool scanProp(PropTracker& t, uint32_t refId, const PropPlace& place, uint64_t nowMs) {
+  const bool announce = t.observe(refId, place, nowMs);
+  t.endScan();
+  return announce;
+}
+
+// Readings at the same place until it counts as at rest; true if any of them announced it.
+bool restProp(PropTracker& t, uint32_t refId, const PropPlace& place, uint64_t& nowMs) {
+  bool announced = false;
+  for (int i = 0; i <= PropTracker::kStillReadings; ++i) {
+    announced = scanProp(t, refId, place, nowMs) || announced;
+    nowMs += 500;
+  }
+  return announced;
+}
+}  // namespace
+
+TEST_CASE("prop tracker: an object pushed away is announced once it rests") {
+  PropTracker t;
+  uint64_t now = 0;
+  CHECK_FALSE(restProp(t, kTire, outside(100, 100), now));    // it loads: only noted
+  CHECK_FALSE(scanProp(t, kTire, outside(140, 100), now));    // rolling
+  now += 500;
+  CHECK_FALSE(scanProp(t, kTire, outside(180, 110), now));
+  now += 500;
+  CHECK(restProp(t, kTire, outside(200, 120), now));          // at rest, far off: announce
+  CHECK_FALSE(restProp(t, kTire, outside(200, 120), now));    // once
+  t.committed(kTire, outside(200, 120));                      // ours, back from the server
+  CHECK(t.pending().count(kTire) == 1);
+  CHECK_FALSE(restProp(t, kTire, outside(210, 125), now));    // a nudge is not a move
+}
+
+TEST_CASE("prop tracker: small nudges add up to a move") {
+  PropTracker t;
+  uint64_t now = 0;
+  CHECK_FALSE(restProp(t, kTire, outside(0, 0), now));
+  CHECK_FALSE(restProp(t, kTire, outside(15, 0), now));
+  CHECK(restProp(t, kTire, outside(30, 0), now));             // 30 units from where it rested
+}
+
+TEST_CASE("prop tracker: settling as it loads is not a move") {
+  PropTracker t;
+  uint64_t now = 0;
+  CHECK_FALSE(scanProp(t, kTire, outside(0, 0, 100), now));   // loads mid-air
+  now += 500;
+  CHECK_FALSE(scanProp(t, kTire, outside(0, 0, 60), now));    // falls
+  now += 500;
+  CHECK_FALSE(restProp(t, kTire, outside(0, 0, 0), now));     // lands: where it lies
+}
+
+TEST_CASE("prop tracker: where we put it, and where it rolls from there, is ours") {
+  PropTracker t;
+  uint64_t now = 0;
+  CHECK_FALSE(restProp(t, kTire, outside(0, 0), now));
+  t.committed(kTire, outside(300, 0));                        // moved in another world
+  t.moving(kTire, now);                                       // so we put it there
+  CHECK(t.ours(kTire));
+  CHECK_FALSE(restProp(t, kTire, outside(300, 0), now));      // resting there, inside our time
+  for (int i = 0; i < 4; ++i) {                               // past our time, rolling on
+    CHECK_FALSE(scanProp(t, kTire, outside(300.0f + 20.0f * static_cast<float>(i + 1), 0), now));
+    now += 500;
+  }
+  CHECK_FALSE(restProp(t, kTire, outside(400, 0), now));      // its first rest after our move
+  CHECK_FALSE(t.ours(kTire));
+  CHECK(restProp(t, kTire, outside(500, 0), now));            // a later push is news again
+}
+
+TEST_CASE("prop tracker: moving it to the shared place is not news") {
+  PropTracker t;
+  uint64_t now = 0;
+  CHECK_FALSE(restProp(t, kTire, outside(0, 0), now));
+  t.committed(kTire, outside(300, 0));
+  CHECK_FALSE(restProp(t, kTire, outside(305, 0), now));      // someone here pushed it there too
+}
+
+TEST_CASE("prop tracker: places apart, unloading, another save, a new session") {
+  PropPlace inside;
+  inside.cell = 0x1234u;
+  PropPlace otherRoom = inside;
+  otherRoom.cell = 0x5678u;
+  CHECK(PropTracker::apart(inside, otherRoom));               // another interior
+  CHECK_FALSE(PropTracker::apart(inside, inside));
+  PropPlace nextCell = outside(10, 0);
+  nextCell.cell = 0x0000A1B3u;
+  CHECK_FALSE(PropTracker::apart(outside(0, 0), nextCell));   // outside, the cell does not matter
+  CHECK(PropTracker::apart(outside(0, 0), inside));
+
+  PropTracker t;
+  uint64_t now = 0;
+  CHECK_FALSE(restProp(t, kTire, outside(0, 0), now));
+  t.endScan();                                                // unloaded (or picked up)
+  CHECK_FALSE(restProp(t, kTire, outside(500, 0), now));      // back elsewhere: only noted
+
+  t.keep(kTire);                                              // loaded but not read this scan
+  t.endScan();
+  CHECK(restProp(t, kTire, outside(900, 0), now));            // still tracked
+
+  t.committed(kTire, outside(900, 0));
+  t.committed(0x2222u, outside(0, 0));
+  t.settle(kTire);
+  t.settle(0x2222u);
+  t.worldChanged();
+  CHECK(t.pending().size() == 2);
+  t.reset();
+  CHECK(t.pending().empty());
+  PropPlace sh;
+  CHECK_FALSE(t.shared(kTire, sh));
+  t.committed(0xFF000ABCu, outside(0, 0));                    // made at run time: not shared
+  CHECK(t.pending().empty());
 }

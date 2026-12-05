@@ -23,7 +23,7 @@ keep it true: update it in every release commit.
 | 0.1.9 | Quest stages only move forward (no ping-pong between players) |
 | 0.2.0 | Shared enemies (health, deaths, kill credit), enemies fight every player, opt-in PvP, weapons in hand |
 | 0.2.1 | Fast travel fixed, NPCs fire for everyone, every loaded cell outside, limbs/fire/poison, the host's old corpses for guests, companions' hits count |
-| **0.2.2** | **In progress:** a death in any player's world stands for everyone; doors; props and dragged corpses |
+| **0.2.2** | **In progress:** a death in any player's world stands for everyone; shared doors and props |
 
 ## 0.2.2 — in progress
 
@@ -38,8 +38,13 @@ keep it true: update it in every release commit.
       Vault gear doors count (protocol 12)
 - [ ] In game: a door the guest opens opens for the host; the Vault 101 gear door opens for
       everyone
-- [ ] Props: objects players push or drag (corpses, carts, tires…) settle in the same place for
-      everyone
+- [x] Props: a loose object (anything you can pick up, and the moveable statics: tires, carts,
+      barrels, cones) that comes to rest away from where it lay is announced (`PropRest` world
+      events, the latest wins) and put in the same place in every world (protocol 12)
+- [ ] In game: a tire the guest kicks lies in the same spot for the host; a blast's scattered
+      clutter ends up alike
+- [ ] Dragged corpses: check in game whether a ragdoll's reference position follows it, then
+      share corpses like props
 
 ---
 

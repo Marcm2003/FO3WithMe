@@ -130,8 +130,11 @@ constexpr uint8_t kFormType_Armor = 0x18;
 constexpr uint8_t kFormType_Book = 0x19;
 constexpr uint8_t kFormType_Clothing = 0x1A;
 constexpr uint8_t kFormType_Door = 0x1C;
-constexpr uint8_t kFormType_Ingredient = 0x1E;
+constexpr uint8_t kFormType_Ingredient = 0x1D;  // 0x1E is LIGH (the engine's type table at 0x00F4A74C)
 constexpr uint8_t kFormType_Misc = 0x1F;
+constexpr uint8_t kFormType_MoveableStatic = 0x22;
+constexpr uint8_t kFormType_Key = 0x2E;
+constexpr uint8_t kFormType_Note = 0x31;
 constexpr uint8_t kFormType_Weapon = 0x28;
 constexpr uint8_t kFormType_Ammo = 0x29;
 constexpr uint8_t kFormType_NPC = 0x2A;
@@ -683,6 +686,65 @@ size_t readCellDoorsUnsafe(DoorReading* out, size_t cap) {
   size_t n = 0;
   for (size_t i = 0; i < count && n < cap; ++i) n = readDoorsOfCell(cells[i], out, n, cap);
   return n;
+}
+
+// Loose objects that the physics moves: the things a player picks up, and the moveable statics
+// (tires, carts, barrels, cones). Statics never move, and actors are not props.
+bool isPropType(uint8_t t) {
+  return t == kFormType_MoveableStatic || t == kFormType_Misc || t == kFormType_Weapon || t == kFormType_Armor ||
+         t == kFormType_Clothing || t == kFormType_Book || t == kFormType_Ammo || t == kFormType_Alchemy ||
+         t == kFormType_Ingredient || t == kFormType_Key || t == kFormType_Note;
+}
+
+// Appends the loaded props of one cell to out[n..cap).
+size_t readPropsOfCell(uintptr_t cell, PropReading* out, size_t n, size_t cap) {
+  size_t visited = 0;
+  for (uintptr_t node = cell + kCellObjectList; node && n < cap && visited < 16384; node = at<uintptr_t>(node, 4)) {
+    ++visited;
+    const auto r = at<uintptr_t>(node, 0);
+    if (!r) continue;
+    const uint32_t id = at<uint32_t>(r, kFormRefId);
+    if (id == 0 || id == 0x00000014u || id >= 0xFF000000u) continue;
+    if (at<uint32_t>(r, kFormFlags) & (kFlagDeleted | kFlagDisabled)) continue;
+    const auto base = at<uintptr_t>(r, kRefBaseForm);
+    if (!base || !isPropType(at<uint8_t>(base, kFormTypeID))) continue;
+    const auto loaded = at<uintptr_t>(r, kRefLoadedData);
+    if (!loaded || !at<uintptr_t>(loaded, 0x14)) continue;  // no 3D, no physics
+    PropReading& p = out[n++];
+    p.refId = id;
+    placeOf(r, p.cellId, p.worldspaceId);
+    for (int i = 0; i < 3; ++i) {
+      p.pos[i] = at<float>(r, kRefPos + 4 * i);
+      p.rot[i] = at<float>(r, kRefRot + 4 * i);
+    }
+  }
+  return n;
+}
+
+size_t readCellPropsUnsafe(PropReading* out, size_t cap) {
+  uintptr_t cells[kMaxLoadedCells];
+  const size_t count = loadedCellsUnsafe(cells);
+  size_t n = 0;
+  for (size_t i = 0; i < count && n < cap; ++i) n = readPropsOfCell(cells[i], out, n, cap);
+  return n;
+}
+
+// SetPos and SetAngle on every axis that is off: each moves the 3D and its physics body (SetPosAxis
+// 0x00522910 hands the node to 0x008DA3B0).
+bool placeRefUnsafe(void* ref, const float* pos, const float* rot) {
+  const auto r = reinterpret_cast<uintptr_t>(ref);
+  const auto setPos = reinterpret_cast<AxisFn>(kSetPosAxis);
+  const auto setAngle = reinterpret_cast<AxisFn>(kSetAngleAxis);
+  static const char kAxes[3] = {'X', 'Y', 'Z'};
+  for (int i = 0; i < 3; ++i)
+    if (std::fabs(at<float>(r, kRefPos + 4 * i) - pos[i]) > 0.05f) setPos(ref, kAxes[i], pos[i]);
+  for (int i = 0; i < 3; ++i) {
+    float delta = at<float>(r, kRefRot + 4 * i) - rot[i];
+    while (delta > 3.14159265f) delta -= 6.28318531f;
+    while (delta < -3.14159265f) delta += 6.28318531f;
+    if (std::fabs(delta) > 0.002f) setAngle(ref, kAxes[i], rot[i] * kRadToDeg);
+  }
+  return true;
 }
 
 uint8_t doorOpenStateUnsafe(void* ref) {
@@ -1689,6 +1751,8 @@ size_t readCellNpcsGuarded(fo3coop::NpcPose* out, size_t cap) { GUARDED(readCell
 size_t readCellDoorsGuarded(DoorReading* out, size_t cap) { GUARDED(readCellDoorsUnsafe(out, cap), size_t{0}) }
 uint8_t doorOpenStateGuarded(void* ref) { GUARDED(doorOpenStateUnsafe(ref), uint8_t{0}) }
 bool setDoorOpenGuarded(void* ref, bool open) { GUARDED(setDoorOpenUnsafe(ref, open), false) }
+size_t readCellPropsGuarded(PropReading* out, size_t cap) { GUARDED(readCellPropsUnsafe(out, cap), size_t{0}) }
+bool placeRefGuarded(void* ref, const float* pos, const float* rot) { GUARDED(placeRefUnsafe(ref, pos, rot), false) }
 bool worldToScreenGuarded(const float* pt, float& x, float& y) { GUARDED(worldToScreenUnsafe(pt, x, y), false) }
 void* getD3D9DeviceGuarded() { GUARDED(getD3D9DeviceUnsafe(), nullptr) }
 bool readHudCompassRectGuarded(float& x, float& y, float& w, float& h) { GUARDED(readHudCompassRectUnsafe(x, y, w, h), false) }
@@ -1922,6 +1986,8 @@ size_t refsInPlayerCell(uint32_t baseFormId, uint32_t* refIds, size_t capacity) 
 size_t readCellDoors(DoorReading* out, size_t maxCount) { return out && maxCount ? readCellDoorsGuarded(out, maxCount) : 0; }
 uint8_t doorOpenState(void* ref) { return ref ? doorOpenStateGuarded(ref) : uint8_t{0}; }
 bool setDoorOpen(void* ref, bool open) { return ref && setDoorOpenGuarded(ref, open); }
+size_t readCellProps(PropReading* out, size_t maxCount) { return out && maxCount ? readCellPropsGuarded(out, maxCount) : 0; }
+bool placeRef(void* ref, const float pos[3], const float rot[3]) { return ref && pos && rot && placeRefGuarded(ref, pos, rot); }
 
 size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxCount) {
   if (!out || maxCount == 0) return 0;

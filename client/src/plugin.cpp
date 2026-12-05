@@ -18,9 +18,9 @@
 
 #include "combat.h"
 #include "deaths.h"
-#include "doors.h"
 #include "dev_multi.h"
 #include "dialogue.h"
+#include "doors.h"
 #include "fo3coop/game_files.h"
 #include "fo3coop/log.h"
 #include "fo3coop/net_client.h"
@@ -34,6 +34,7 @@
 #include "npcs.h"
 #include "overlay.h"
 #include "patch.h"
+#include "props.h"
 #include "puppets.h"
 #include "quests.h"
 #include "visuals.h"
@@ -269,6 +270,8 @@ public:
                   [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
     doors_.frame(now, active && !inCutscene,
                  [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
+    props_.frame(now, active && !inCutscene,
+                 [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
     combatActive_ = active && puppetsEnabled_;
     {
       combat::View cv;
@@ -454,6 +457,7 @@ public:
     npcs_.reset();
     deaths_.worldChanged();
     doors_.worldChanged();
+    props_.worldChanged();
     puppets_.worldChanged();
     quests_.reset();
     dialogue_.reset();
@@ -554,10 +558,11 @@ public:
       puppets_.despawnAll("session not live");
       dialogue_.reset();
     }
-    // A new session starts from nothing; catch-up then replays the deaths and doors already announced.
+    // A new session starts from nothing; catch-up then replays the deaths, doors and props already announced.
     if (phase == Phase::Handshake || phase == Phase::Ended) {
       deaths_.reset();
       doors_.reset();
+      props_.reset();
     }
     if (phase == Phase::Ended) {
       remote_.clear();
@@ -657,13 +662,17 @@ public:
   }
 
   void onEvent(const EventCommit& e) override {
-    // Deaths and doors are everyone's, whatever the party or the quest setting.
+    // Deaths, doors and props are everyone's, whatever the party or the quest setting.
     if (e.kind == static_cast<uint16_t>(EventKind::ActorDead)) {
       deaths_.onEvent(e, session_.slot());
       return;
     }
     if (e.kind == static_cast<uint16_t>(EventKind::DoorOpen)) {
       doors_.onEvent(e, session_.slot());
+      return;
+    }
+    if (e.kind == static_cast<uint16_t>(EventKind::PropRest)) {
+      props_.onEvent(e, session_.slot());
       return;
     }
     if (!questSyncEnabled_) return;
@@ -766,6 +775,7 @@ private:
   NpcSync npcs_;
   SharedDeaths deaths_;
   SharedDoors doors_;
+  SharedProps props_;
   Quests quests_;
   Dialogue dialogue_;
   Interact interact_;

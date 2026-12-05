@@ -154,6 +154,20 @@ uint8_t doorOpenState(void* ref);
 // way. Only for a loaded door.
 bool setDoorOpen(void* ref, bool open);
 
+// ——— Props ———
+struct PropReading {
+  uint32_t refId = 0;
+  uint32_t cellId = 0;
+  uint32_t worldspaceId = 0;  // 0 inside
+  float pos[3] = {0, 0, 0};
+  float rot[3] = {0, 0, 0};   // radians
+};
+// The non-dynamic loose objects with their 3D in the loaded cells around the player: the things
+// a player picks up, and the moveable statics (tires, carts, barrels). Returns how many were written.
+size_t readCellProps(PropReading* out, size_t maxCount);
+// Puts a loaded object (and its physics body) at `pos`, rotated `rot` radians on X, Y and Z.
+bool placeRef(void* ref, const float pos[3], const float rot[3]);
+
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.
 std::string weaponDiag(void* ref);
 

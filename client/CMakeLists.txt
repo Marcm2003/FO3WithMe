@@ -2,9 +2,9 @@
 add_library(fo3coop_fose SHARED
   src/combat.cpp
   src/deaths.cpp
-  src/doors.cpp
   src/dev_multi.cpp
   src/dialogue.cpp
+  src/doors.cpp
   src/game.cpp
   src/interact.cpp
   src/native_ui.cpp
@@ -12,6 +12,7 @@ add_library(fo3coop_fose SHARED
   src/overlay.cpp
   src/patch.cpp
   src/plugin.cpp
+  src/props.cpp
   src/puppets.cpp
   src/quests.cpp
   src/visuals.cpp
