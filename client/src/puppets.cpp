@@ -13,7 +13,8 @@ constexpr uint64_t kRetryMs = 2000;          // after a failed spawn
 constexpr uint64_t kAnimRefreshMs = 1800;    // keep looping locomotion/talking animations alive
 constexpr uint64_t kAnimCheckMs = 400;       // how often to check the engine still plays ours
 constexpr uint64_t kAnimRetryMs = 250;       // after the engine refused an animation (no 3D yet)
-constexpr uint64_t kWeaponDiagMs = 1500;     // after a draw, log what the engine made of it
+constexpr uint64_t kWeaponDiagMs = 1500;     // after a draw, check (and log) what the engine made of it
+constexpr uint8_t kMaxWeaponFixes = 2;
 constexpr float kPi = 3.14159265358979f;
 
 bool bodyLookEqual(const PlayerLook& a, const PlayerLook& b) {
@@ -224,6 +225,7 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     const bool ok = game::playAnimGroup(ref, p.appliedAlert ? game::anim::kEquip : game::anim::kUnequip, 2);
     if (weaponChanged || ok)
       LOG_INFO("puppet %s: %s weapon (%s)", p.name.c_str(), p.appliedAlert ? "drawing" : "holstering", ok ? "animated" : "no animation yet");
+    if (weaponChanged) p.weaponFixes = 0;
     p.weaponAnimPending = !ok;  // no 3D yet, right after a spawn: again shortly
     p.weaponRetryAt = nowMs + kAnimRetryMs;
     if (ok && p.appliedAlert) p.weaponDiagAt = nowMs + kWeaponDiagMs;
@@ -231,6 +233,18 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
   if (p.weaponDiagAt && nowMs >= p.weaponDiagAt) {
     p.weaponDiagAt = 0;
     LOG_INFO("puppet %s: weapon after draw: %s", p.name.c_str(), game::weaponDiag(ref).c_str());
+    // A draw can leave the process without its weapon: the model still shows in the hand, but the
+    // unarmed animations play, so the weapon sits wrong. Equip it again and draw again.
+    uint32_t weapon = 0;
+    for (uint32_t item : p.appliedEquipped)
+      if (game::isWeaponForm(item)) weapon = item;
+    if (p.appliedAlert && weapon && game::actorWeaponInHand(ref) != weapon && p.weaponFixes < kMaxWeaponFixes) {
+      ++p.weaponFixes;
+      LOG_INFO("puppet %s: %08X not in hand after the draw: equipping it again", p.name.c_str(), weapon);
+      game::equipActorItem(ref, weapon);
+      p.weaponAnimPending = true;
+      p.weaponRetryAt = nowMs;
+    }
   }
 
   // Firing, reloading, a jam: what the player's weapon just did, once per start, weapon in hand.
@@ -274,6 +288,7 @@ void Puppets::resetApplied(Puppet& p) {
   p.playedMoveSeq = nullptr;
   p.lastAnimCheckAt = 0;
   p.weaponDiagAt = 0;
+  p.weaponFixes = 0;
   p.weaponAnimPending = false;
   p.actionSeqKnown = false;
   p.playedAction = fo3coop::kNoWeaponAction;
