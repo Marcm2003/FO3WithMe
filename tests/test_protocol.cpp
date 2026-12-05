@@ -145,6 +145,17 @@ TEST_CASE("every message survives a round trip") {
   CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3}, ad2));        // short
   CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3, 4, 5}, ad2));  // trailing bytes
 
+  DoorOpenEvent door{0x0002A1B3u, true};
+  DoorOpenEvent door2;
+  REQUIRE(DoorOpenEvent::decode(door.encode(), door2));
+  CHECK(door2.refId == 0x0002A1B3u);
+  CHECK(door2.open);
+  REQUIRE(DoorOpenEvent::decode(DoorOpenEvent{0x0002A1B3u, false}.encode(), door2));
+  CHECK_FALSE(door2.open);
+  CHECK_FALSE(DoorOpenEvent::decode({1, 2, 3, 4}, door2));           // short
+  CHECK_FALSE(DoorOpenEvent::decode({1, 2, 3, 4, 2}, door2));        // neither open nor closed
+  CHECK_FALSE(DoorOpenEvent::decode({1, 2, 3, 4, 1, 0}, door2));     // trailing bytes
+
   NpcBatch nb;
   nb.timeMs = 12345;
   nb.worldspace = 0;

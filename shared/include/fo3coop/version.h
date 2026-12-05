@@ -4,7 +4,7 @@
 namespace fo3coop {
 
 // Bump on ANY change to what goes on the wire. Mismatched versions are refused at the handshake.
-inline constexpr uint16_t kProtocolVersion = 11;  // 11: deaths shared from every world (ActorDead events)
+inline constexpr uint16_t kProtocolVersion = 12;  // 12: doors shared (DoorOpen events)
 inline constexpr const char* kModVersion = FO3COOP_VERSION;
 
 inline constexpr uint16_t kDefaultPort = 7850;

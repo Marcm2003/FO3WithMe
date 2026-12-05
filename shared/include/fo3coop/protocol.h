@@ -143,6 +143,26 @@ struct ActorDeadEvent {
   }
 };
 
+// EventKind::DoorOpen: a player moved this door, and it now rests open (or closed) for everyone
+// (door_sync.h).
+struct DoorOpenEvent {
+  uint32_t refId = 0;
+  bool open = false;
+  std::vector<uint8_t> encode() const {
+    ByteWriter w;
+    w.u32(refId);
+    w.u8(open ? 1 : 0);
+    return w.take();
+  }
+  static bool decode(const std::vector<uint8_t>& v, DoorOpenEvent& out) {
+    ByteReader r(v);
+    uint8_t open = 0;
+    if (!(r.u32(out.refId) && r.u8(open) && r.done()) || open > 1) return false;
+    out.open = open != 0;
+    return true;
+  }
+};
+
 enum class QuestObjectiveOp : uint8_t {
   Displayed = 0,
   Completed = 1,

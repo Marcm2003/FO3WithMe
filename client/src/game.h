@@ -138,6 +138,22 @@ size_t refsInPlayerCell(uint32_t baseFormId, uint32_t* refIds, size_t capacity);
 // dead / in-combat flags. Living actors come first, closest first; then the dead, closest first.
 size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxCount);
 
+// ——— Doors ———
+// GetOpenState: 1 open, 2 opening, 3 closed, 4 closing.
+struct DoorReading {
+  uint32_t refId = 0;
+  uint8_t state = 0;
+};
+// The non-dynamic doors in the loaded cells around the player, and the activators that open like
+// one (the Vault gear doors). Returns how many were written.
+size_t readCellDoors(DoorReading* out, size_t maxCount);
+// GetOpenState of a reference, or 0 when it has none.
+uint8_t doorOpenState(void* ref);
+// What the SetOpenState command does: activates it with no action ref when it is the other way
+// (it plays its animation and runs its OnActivate block, as for any script), and has it load that
+// way. Only for a loaded door.
+bool setDoorOpen(void* ref, bool open);
+
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.
 std::string weaponDiag(void* ref);
 

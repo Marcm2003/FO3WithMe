@@ -2,6 +2,7 @@
 add_library(fo3coop_fose SHARED
   src/combat.cpp
   src/deaths.cpp
+  src/doors.cpp
   src/dev_multi.cpp
   src/dialogue.cpp
   src/game.cpp

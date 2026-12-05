@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 #include "fo3coop/death_sync.h"
+#include "fo3coop/door_sync.h"
 #include "fo3coop/quest_sync.h"
 #include "fo3coop/remote_tracker.h"
 #include "fo3coop/world_presence.h"
@@ -199,4 +200,99 @@ TEST_CASE("death tracker: only refs every world shares") {
   CHECK_FALSE(d.observeDead(0xFF000ABCu, 0));
   CHECK_FALSE(d.observeDead(0xFF000ABCu, 100000));
   CHECK(d.pending().empty());
+}
+
+namespace {
+constexpr uint8_t kOpen = DoorTracker::kOpen;
+constexpr uint8_t kOpening = DoorTracker::kOpening;
+constexpr uint8_t kClosed = DoorTracker::kClosed;
+constexpr uint8_t kClosing = DoorTracker::kClosing;
+constexpr uint32_t kDoor = 0x0002A1B3u;
+
+// One scan that sees only `refId`, in `state`.
+bool scanOne(DoorTracker& t, uint32_t refId, uint8_t state, uint64_t nowMs) {
+  const bool announce = t.observe(refId, state, nowMs);
+  t.endScan();
+  return announce;
+}
+}  // namespace
+
+TEST_CASE("door tracker: a door someone moves here is announced once it rests") {
+  DoorTracker t;
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 0));      // it loads: only noted
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 500));
+  CHECK_FALSE(scanOne(t, kDoor, kOpening, 1000));  // still moving
+  CHECK(scanOne(t, kDoor, kOpen, 1500));            // rests open: announce
+  CHECK_FALSE(scanOne(t, kDoor, kOpen, 2000));      // once
+  t.committed(kDoor, true);                         // our own, back from the server
+  CHECK(t.pending().count(kDoor) == 1);             // checked once, settles at once here
+  CHECK_FALSE(scanOne(t, kDoor, kClosing, 2500));
+  CHECK(scanOne(t, kDoor, kClosed, 3000));          // and shut again
+}
+
+TEST_CASE("door tracker: a door that loads the other way is not anyone's doing") {
+  DoorTracker t;
+  t.committed(kDoor, true);                         // someone opened it
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 0));       // it loads closed here: noted, not announced
+  bool open = false;
+  REQUIRE(t.shared(kDoor, open));
+  CHECK(open);
+  CHECK(t.pending().count(kDoor) == 1);             // it still has to open here
+}
+
+TEST_CASE("door tracker: what a door does while we move it is ours") {
+  DoorTracker t;
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 0));
+  t.committed(kDoor, true);                         // another player opened it
+  t.moving(kDoor, 1000);                            // so we open it here
+  CHECK(t.busy(kDoor, 1000));
+  CHECK_FALSE(scanOne(t, kDoor, kOpening, 1200));
+  CHECK_FALSE(scanOne(t, kDoor, kOpen, 2000));      // our doing, and the shared state anyway
+  t.settle(kDoor);
+
+  // A door a script keeps shut here: it springs back while we move it, which is not news either.
+  t.committed(kDoor, false);
+  CHECK_FALSE(scanOne(t, kDoor, kOpen, 5000));
+  t.committed(kDoor, true);
+  t.moving(kDoor, 6000);
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 6500));
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 6000 + DoorTracker::kOursMs + 1));  // after: still how it rests
+  CHECK_FALSE(t.busy(kDoor, 6000 + DoorTracker::kOursMs));
+}
+
+TEST_CASE("door tracker: moving a door to the shared state is not news") {
+  DoorTracker t;
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 0));
+  t.committed(kDoor, true);                         // announced open elsewhere; not moved here yet
+  CHECK_FALSE(scanOne(t, kDoor, kOpen, 500));       // someone here opened it too: nothing to add
+  CHECK(scanOne(t, kDoor, kClosed, 1000));          // closing it is news
+}
+
+TEST_CASE("door tracker: an unloaded door starts over when it loads again") {
+  DoorTracker t;
+  CHECK_FALSE(scanOne(t, kDoor, kOpen, 0));
+  t.endScan();                                      // a scan without it: its cell unloaded
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 1000));    // a cell reset shut it: no player did
+  CHECK(scanOne(t, kDoor, kOpen, 1500));
+}
+
+TEST_CASE("door tracker: another save, a new session, and refs every world shares") {
+  DoorTracker t;
+  t.committed(kDoor, true);
+  t.committed(0x1111u, false);
+  t.settle(kDoor);
+  t.settle(0x1111u);
+  CHECK(t.pending().empty());
+  t.worldChanged();                                 // another save: every door applies again
+  CHECK(t.pending().size() == 2);
+  t.reset();                                        // a new session forgets them
+  CHECK(t.pending().empty());
+  bool open = false;
+  CHECK_FALSE(t.shared(kDoor, open));
+
+  t.committed(0xFF000ABCu, true);                   // made at run time: not shared
+  CHECK(t.pending().empty());
+  CHECK_FALSE(scanOne(t, 0xFF000ABCu, kClosed, 0));
+  CHECK_FALSE(scanOne(t, 0xFF000ABCu, kOpen, 500));
+  CHECK_FALSE(scanOne(t, 0, kOpen, 500));
 }

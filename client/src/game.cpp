@@ -77,6 +77,13 @@ constexpr uintptr_t kExtraSetLookTarget = 0x00410250;    // thiscall void (Extra
 constexpr uintptr_t kActorClearLook = 0x006F8E10;        // thiscall void (Actor*)
 constexpr uintptr_t kDisableRef = 0x00518F70;            // void (ref, bool fadeOut)
 constexpr uintptr_t kCmdMarkForDelete = 0x00539E80;      // Cmd_MarkForDelete_Execute: uses only thisObj
+// Doors: what GetOpenState / SetOpenState do (RE-NOTES "Doors").
+constexpr uintptr_t kGetOpenState = 0x0044DF30;          // cdecl uint32_t (ref): 0 none, 1 open, 2 opening, 3 closed, 4 closing
+constexpr uintptr_t kRefActivate = 0x004EE000;           // thiscall bool (ref, actionRef, u32, u32, u32)
+constexpr uintptr_t kRefSetStartAnim = 0x004E8E80;       // thiscall void (ref, const char* sequence): the pose it loads in
+constexpr uintptr_t kExtraClearAnimNote = 0x0040DF20;    // thiscall void (ExtraDataList*): drops extra 0x42
+constexpr uintptr_t kStrOpen = 0x00DB379C;               // "Open"
+constexpr uintptr_t kStrClose = 0x00DBB710;              // "Close"
 constexpr uintptr_t kQuestSetRunning = 0x0055C690;       // thiscall void (TESQuest*, bool)
 constexpr uintptr_t kQuestSetStage = 0x0055C9C0;         // thiscall bool (TESQuest*, uint16_t)
 constexpr uintptr_t kQuestSetCompleted = 0x0055C6B0;     // thiscall void (TESQuest*, bool)
@@ -118,9 +125,11 @@ constexpr uint32_t kPlayerFactionId = 0x0001B2A4;
 constexpr uint32_t kCapsFormId = 0x0000000F;
 
 // Form type IDs (FOSE GameForms.h).
+constexpr uint8_t kFormType_Activator = 0x15;
 constexpr uint8_t kFormType_Armor = 0x18;
 constexpr uint8_t kFormType_Book = 0x19;
 constexpr uint8_t kFormType_Clothing = 0x1A;
+constexpr uint8_t kFormType_Door = 0x1C;
 constexpr uint8_t kFormType_Ingredient = 0x1E;
 constexpr uint8_t kFormType_Misc = 0x1F;
 constexpr uint8_t kFormType_Weapon = 0x28;
@@ -265,6 +274,10 @@ using ProcessSetWeaponOutFn = void(__thiscall*)(void* proc, void* actor, bool we
 using ActorMoverGetFlagsFn = uint32_t(__thiscall*)(void* mover);
 using ExtraSetLookFn = void(__thiscall*)(void* extraList, void* target);
 using DisableRefFn = void(__cdecl*)(void* ref, bool fadeOut);
+using GetOpenStateFn = uint32_t(__cdecl*)(void* ref);
+using RefActivateFn = bool(__thiscall*)(void* ref, void* actionRef, uint32_t a, uint32_t b, uint32_t c);
+using RefSetStartAnimFn = void(__thiscall*)(void* ref, const char* sequence);
+using ExtraListFn = void(__thiscall*)(void* extraList);
 using CmdExecuteFn = bool(__cdecl*)(void* paramInfo, void* scriptData, void* thisObj, void* containingObj, void* scriptObj, void* eventList,
                                     double* result, uint32_t* opcodeOffsetPtr);
 using QuestBoolFn = void(__thiscall*)(void* quest, bool value);
@@ -604,12 +617,15 @@ size_t readNpcsOfCell(uintptr_t cell, fo3coop::NpcPose* out, size_t n, size_t ca
   return n;
 }
 
-size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
+constexpr size_t kMaxLoadedCells = 13 * 13;
+
+// The cells the game keeps loaded around the player: outside, every cell of the grid, not only
+// the one under them; inside (or while the grid is not around us yet, mid-load), their own cell.
+size_t loadedCellsUnsafe(uintptr_t* out) {
   const auto p = *reinterpret_cast<const uintptr_t*>(kThePlayer);
   if (!p) return 0;
   const auto cell = at<uintptr_t>(p, kRefParentCell);
   if (!cell) return 0;
-  // Outside, every cell the game keeps loaded around the player, not only the one under them.
   const auto tes = *reinterpret_cast<const uintptr_t*>(kTES);
   const auto grid = tes ? at<uintptr_t>(tes, kTesGridCells) : 0;
   if (at<uintptr_t>(cell, kCellWorldSpace) && grid) {
@@ -618,17 +634,71 @@ size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
     if (cells && size > 0 && size <= 13) {
       size_t n = 0;
       bool sawOwn = false;
-      for (uint32_t i = 0; i < size * size && n < cap; ++i) {
+      for (uint32_t i = 0; i < size * size; ++i) {
         const auto c = at<uintptr_t>(cells, 4 * i);
         if (!c) continue;
         sawOwn = sawOwn || c == cell;
-        n = readNpcsOfCell(c, out, n, cap);
+        out[n++] = c;
       }
       if (sawOwn) return n;
-      // The grid is not around us yet (mid-load): only our own cell.
     }
   }
-  return readNpcsOfCell(cell, out, 0, cap);
+  out[0] = cell;
+  return 1;
+}
+
+size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
+  uintptr_t cells[kMaxLoadedCells];
+  const size_t count = loadedCellsUnsafe(cells);
+  size_t n = 0;
+  for (size_t i = 0; i < count && n < cap; ++i) n = readNpcsOfCell(cells[i], out, n, cap);
+  return n;
+}
+
+// Appends the doors of one cell, and the activators that open like one, to out[n..cap).
+size_t readDoorsOfCell(uintptr_t cell, DoorReading* out, size_t n, size_t cap) {
+  size_t visited = 0;
+  for (uintptr_t node = cell + kCellObjectList; node && n < cap && visited < 16384; node = at<uintptr_t>(node, 4)) {
+    ++visited;
+    const auto r = at<uintptr_t>(node, 0);
+    if (!r) continue;
+    const uint32_t id = at<uint32_t>(r, kFormRefId);
+    if (id == 0 || id == 0x00000014u || id >= 0xFF000000u) continue;
+    if (at<uint32_t>(r, kFormFlags) & (kFlagDeleted | kFlagDisabled)) continue;
+    const auto base = at<uintptr_t>(r, kRefBaseForm);
+    if (!base) continue;
+    const uint8_t type = at<uint8_t>(base, kFormTypeID);
+    if (type != kFormType_Door && type != kFormType_Activator) continue;
+    // An activator only ever leaves 3 (closed) when its model has Open and Close animations.
+    const uint32_t state = reinterpret_cast<GetOpenStateFn>(kGetOpenState)(reinterpret_cast<void*>(r));
+    if (state == 0 || state > 4) continue;
+    out[n++] = DoorReading{id, static_cast<uint8_t>(state)};
+  }
+  return n;
+}
+
+size_t readCellDoorsUnsafe(DoorReading* out, size_t cap) {
+  uintptr_t cells[kMaxLoadedCells];
+  const size_t count = loadedCellsUnsafe(cells);
+  size_t n = 0;
+  for (size_t i = 0; i < count && n < cap; ++i) n = readDoorsOfCell(cells[i], out, n, cap);
+  return n;
+}
+
+uint8_t doorOpenStateUnsafe(void* ref) {
+  const uint32_t state = reinterpret_cast<GetOpenStateFn>(kGetOpenState)(ref);
+  return state <= 4 ? static_cast<uint8_t>(state) : 0;
+}
+
+// Cmd_SetOpenState_Execute (0x0052A0F0) without the script argument: activate it with no action
+// ref when it rests or moves the other way, then have it load in that pose.
+bool setDoorOpenUnsafe(void* ref, bool open) {
+  const uint32_t state = reinterpret_cast<GetOpenStateFn>(kGetOpenState)(ref);
+  if (state == 0) return false;
+  if (open ? state > 2 : state < 3) reinterpret_cast<RefActivateFn>(kRefActivate)(ref, nullptr, 0, 0, 1);
+  reinterpret_cast<RefSetStartAnimFn>(kRefSetStartAnim)(ref, reinterpret_cast<const char*>(open ? kStrOpen : kStrClose));
+  reinterpret_cast<ExtraListFn>(kExtraClearAnimNote)(reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(ref) + kRefExtraList));
+  return true;
 }
 
 bool moveRefUnsafe(void* ref, const float* pos, float yaw, float pitch) {
@@ -1616,6 +1686,9 @@ bool actorLookAtGuarded(void* ref, void* tgt) { GUARDED(actorLookAtUnsafe(ref, t
 bool actorStopLookGuarded(void* ref) { GUARDED(actorStopLookUnsafe(ref), false) }
 size_t refsInPlayerCellGuarded(uint32_t base, uint32_t* ids, size_t cap) { GUARDED(refsInPlayerCellUnsafe(base, ids, cap), size_t{0}) }
 size_t readCellNpcsGuarded(fo3coop::NpcPose* out, size_t cap) { GUARDED(readCellNpcsUnsafe(out, cap), size_t{0}) }
+size_t readCellDoorsGuarded(DoorReading* out, size_t cap) { GUARDED(readCellDoorsUnsafe(out, cap), size_t{0}) }
+uint8_t doorOpenStateGuarded(void* ref) { GUARDED(doorOpenStateUnsafe(ref), uint8_t{0}) }
+bool setDoorOpenGuarded(void* ref, bool open) { GUARDED(setDoorOpenUnsafe(ref, open), false) }
 bool worldToScreenGuarded(const float* pt, float& x, float& y) { GUARDED(worldToScreenUnsafe(pt, x, y), false) }
 void* getD3D9DeviceGuarded() { GUARDED(getD3D9DeviceUnsafe(), nullptr) }
 bool readHudCompassRectGuarded(float& x, float& y, float& w, float& h) { GUARDED(readHudCompassRectUnsafe(x, y, w, h), false) }
@@ -1846,6 +1919,9 @@ bool playAnimGroup(void* ref, uint32_t groupId, uint32_t flags) { return ref && 
 bool actorLookAt(void* ref, void* targetRef) { return ref && targetRef && actorLookAtGuarded(ref, targetRef); }
 bool actorStopLook(void* ref) { return ref && actorStopLookGuarded(ref); }
 size_t refsInPlayerCell(uint32_t baseFormId, uint32_t* refIds, size_t capacity) { return refsInPlayerCellGuarded(baseFormId, refIds, capacity); }
+size_t readCellDoors(DoorReading* out, size_t maxCount) { return out && maxCount ? readCellDoorsGuarded(out, maxCount) : 0; }
+uint8_t doorOpenState(void* ref) { return ref ? doorOpenStateGuarded(ref) : uint8_t{0}; }
+bool setDoorOpen(void* ref, bool open) { return ref && setDoorOpenGuarded(ref, open); }
 
 size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxCount) {
   if (!out || maxCount == 0) return 0;

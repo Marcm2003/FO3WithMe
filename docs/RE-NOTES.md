@@ -218,6 +218,20 @@ RE, 2026-12-02:
 | `Tile::SetString(traitId, str, propagate)` | `0x00BF11A0` (caller `0x0063E88C`) | thiscall | RE: `DialogMenu::ShowResponse` (`0x0063E88C`) sets subtitle tile (`[dialog+0x38]`, trait `0xFC4`) to exact NPC line |
 | `DialogMenu::Close` helper | `0x0063D0A0` | cdecl | RE: `DialogMenu::Update` (`0x0063F09E`), followed by `dialog->stage = 4` |
 
+### Shared doors (`client/src/doors.cpp`)
+
+RE, 2026-12-05. `GetOpenState` eval `0x00511BD0` and `Cmd_SetOpenState_Execute` `0x0052A0F0` (from the command table, `tools/re/cmdtable.py`).
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `GetOpenState(TESObjectREFR*)` | `0x0044DF30` | cdecl, `u32` | RE: the eval's only call. `0` unless the base has an open state (`0x0044DBA0`: `ACTI` `0x15`, `TERM` `0x17`, `CONT` `0x1B`, `DOOR` `0x1C`); else `1` open or `3` closed from extra flag `4` (`ref+0x40`, `0x0040BAF0`), and `2` opening or `4` closing while the 3D plays its `Open` or `Close` sequence |
+| `TESObjectREFR::Activate(actionRef, u32, u32, u32)` | `0x004EE000` | thiscall, `ret 0x10`, bool | RE: `SetOpenState` calls it with `(nullptr, 0, 0, 1)`. With no action ref the player checks are skipped; the ref's script runs its `OnActivate` block, then the base's `vtbl+0x124` activates it (`TESObjectDOOR` `0x004B92B0`, `TESObjectACTI` `0x004B3AA0`) |
+| Open/close toggle | `0x0044E120` | cdecl `(ref, actionRef)` | RE: called by `TESObjectACTI::Activate` (`0x004B3D65`); does nothing unless the 3D has both `Open` and `Close` sequences, so a plain activator's open state never leaves `3` |
+| `SetOpenState` body | `0x0052A131..0x0052A1A2` | code | RE: `GetOpenState`; to open, `Activate` when it is `> 2`; to close, when it is `< 3`; then `0x004E8E80(ref, "Open"` `0x00DB379C` / `"Close"` `0x00DBB710)` (thiscall, `ret 4`: the sequence it loads in) and `0x0040DF20(ref+0x40)` (thiscall: removes extra `0x42`). The plugin does the same without the script argument |
+| `TESObjectDOOR` / `TESObjectACTI` type descriptors | `0x00F49650` / `0x00F496C0` | RTTI | RE: vtables `0x00DCA1FC` / `0x00DC900C` |
+
+The Vault 101 gear door is an activator (`VaultGearDoor` `0x000201E6`, model `VGearDoor01.NIF`, script `VaultDoorSCRIPT` `0x000685E6`: `Activate` unless the action ref is the player), so it has an open state and `SetOpenState` opens it.
+
 ## Known from FOSE, not used yet
 
 | Symbol | Address | Source |

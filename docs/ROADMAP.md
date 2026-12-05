@@ -33,7 +33,11 @@ keep it true: update it in every release commit.
       (protocol 11)
 - [ ] In game: an NPC killed in the guest's world falls in the host's within ~4 s; Jonas dead in
       one save is dead in the other
-- [ ] Doors: open/close shared (`DoorOpen` world events), Vault 101's door included
+- [x] Doors: a door someone opens or closes rests the same way in every world (`DoorOpen`
+      world events, the latest wins), moved the way `SetOpenState` does once it is loaded; the
+      Vault gear doors count (protocol 12)
+- [ ] In game: a door the guest opens opens for the host; the Vault 101 gear door opens for
+      everyone
 - [ ] Props: objects players push or drag (corpses, carts, tires…) settle in the same place for
       everyone
 
@@ -122,7 +126,7 @@ Guests play in the host's world with their own persistent characters.
 
 ## M4 — Shared world interaction  ·  ~4–6 weeks
 
-- [ ] Doors (open/close) (0.2.2)
+- [x] Doors (open/close) (0.2.2)
 - [ ] Locks and lockpicking, terminals unlocking things
 - [ ] Items in the world: pick up (first request wins), drop, place
 - [ ] Containers and corpses: one player at a time ("in use by Pau"), full contents on close
