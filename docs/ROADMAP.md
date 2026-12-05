@@ -27,15 +27,15 @@ keep it true: update it in every release commit.
 
 ## 0.2.2 — in progress
 
-- [x] Deaths are a union of every world: each player announces the corpses around them
-      (`ActorDead` world events), everyone kills them in their own world once loaded, late
-      joiners get them in catch-up, nothing is resurrected, your own companion is spared
-      (protocol 11)
-- [ ] In game: an NPC killed in the guest's world falls in the host's within ~4 s; Jonas dead in
-      one save is dead in the other
-- [x] Doors: a door someone opens or closes rests the same way in every world (`DoorOpen`
-      world events, the latest wins), moved the way `SetOpenState` does once it is loaded; the
-      Vault gear doors count (protocol 12)
+- [x] Deaths are a union of every world: each player announces a corpse the moment they see it
+      (`ActorDead` world events, with who landed the last hit), everyone kills it in their own
+      world on the next frame (or once it loads) and the killer keeps the XP, late joiners get
+      them in catch-up, nothing is resurrected, your own companion is spared (protocol 12)
+- [ ] In game: an NPC killed in the guest's world falls at once in the host's; Jonas dead in one
+      save is dead in the other
+- [x] Doors: a door someone opens or closes moves the same way in every world as it starts to
+      move (`DoorOpen` world events, the latest wins), the way `SetOpenState` does; the Vault
+      gear doors count (protocol 12)
 - [ ] In game: a door the guest opens opens for the host; the Vault 101 gear door opens for
       everyone
 - [x] Props: a loose object (anything you can pick up, and the moveable statics: tires, carts,

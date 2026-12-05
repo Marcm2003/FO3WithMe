@@ -168,6 +168,10 @@ size_t readCellProps(PropReading* out, size_t maxCount);
 // Puts a loaded object (and its physics body) at `pos`, rotated `rot` radians on X, Y and Z.
 bool placeRef(void* ref, const float pos[3], const float rot[3]);
 
+// The non-dynamic dead actors in the loaded cells around the player (ids only, cheap). Returns how
+// many were written.
+size_t readCellDead(uint32_t* refIds, size_t maxCount);
+
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.
 std::string weaponDiag(void* ref);
 

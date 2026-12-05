@@ -9,12 +9,13 @@
 
 // Doors shared between every world (0.2.2).
 //
-// Each player reads the doors loaded around them twice a second. A door that a player or an NPC
-// moved there, to a resting state that is not the shared one, is announced as a DoorOpen world
-// event. The server orders the announcements and keeps them for players who join later. The
-// latest one for a door is how it rests for everyone: each world opens or closes its copy, the
-// way the SetOpenState command does, as soon as it is loaded and not moving. The activators that
-// open like a door (the Vault 101 gear door) count as doors.
+// Each player reads the doors loaded around them several times a second. A door that a player or
+// an NPC sets opening or closing there, the other way from the shared state, is announced as a
+// DoorOpen world event the moment it starts to move. The server orders the announcements and
+// keeps them for players who join later. The latest one for a door is how it is for everyone:
+// each world opens or closes its copy, the way the SetOpenState command does, on the next frame
+// if it is loaded, or as soon as it loads. The activators that open like a door (the Vault 101
+// gear door) count as doors.
 class SharedDoors {
 public:
   using ProposeFn = std::function<void(fo3coop::EventKind, std::vector<uint8_t>)>;
@@ -35,5 +36,4 @@ private:
   fo3coop::DoorTracker tracker_;
   std::map<uint32_t, uint8_t> tries_;
   uint64_t lastScanAt_ = 0;
-  uint64_t lastEnforceAt_ = 0;
 };

@@ -266,7 +266,8 @@ public:
     puppets_.frame(now, active && puppetsEnabled_, p);
     npcs_.frame(now, active && puppetsEnabled_, session_.isHost(), inCutscene, p, game::activeDialogNpc(), session_.slot(),
                 [this](uint8_t slot) { return puppets_.refIdForSlot(slot); }, [this](const NpcBatch& batch) { session_.sendNpcBatch(batch); });
-    deaths_.frame(now, active && !inCutscene, p, game::activeDialogNpc(),
+    deaths_.frame(now, active && !inCutscene, session_.slot(), game::activeDialogNpc(),
+                  [this](uint8_t slot) { return puppets_.refIdForSlot(slot); },
                   [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
     doors_.frame(now, active && !inCutscene,
                  [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });

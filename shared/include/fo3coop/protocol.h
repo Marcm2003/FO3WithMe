@@ -134,14 +134,16 @@ struct QuestIdEvent {
 // (death_sync.h).
 struct ActorDeadEvent {
   uint32_t refId = 0;
+  uint8_t killer = 0;  // the player who landed the last hit (kNoSlot: none, or not known)
   std::vector<uint8_t> encode() const {
     ByteWriter w;
     w.u32(refId);
+    w.u8(killer);
     return w.take();
   }
   static bool decode(const std::vector<uint8_t>& v, ActorDeadEvent& out) {
     ByteReader r(v);
-    return r.u32(out.refId) && r.done();
+    return r.u32(out.refId) && r.u8(out.killer) && r.done();
   }
 };
 

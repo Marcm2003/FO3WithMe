@@ -9,8 +9,9 @@ using namespace fo3coop;
 
 namespace {
 
-constexpr uint64_t kScanIntervalMs = 500;
-constexpr uint64_t kEnforceIntervalMs = 250;
+// An object counts as at rest after PropTracker::kStillReadings scans without moving (half a
+// second); an announced one moves here on the next frame.
+constexpr uint64_t kScanIntervalMs = 250;
 constexpr uint8_t kMaxTries = 2;
 constexpr size_t kScanMax = 2048;
 // A blast can scatter a room: the rest are announced over the next scans.
@@ -35,10 +36,7 @@ void SharedProps::frame(uint64_t nowMs, bool active, const ProposeFn& propose) {
     lastScanAt_ = nowMs;
     scan(nowMs, propose);
   }
-  if (nowMs - lastEnforceAt_ >= kEnforceIntervalMs) {
-    lastEnforceAt_ = nowMs;
-    enforce(nowMs);
-  }
+  if (!tracker_.pending().empty()) enforce(nowMs);
 }
 
 void SharedProps::scan(uint64_t nowMs, const ProposeFn& propose) {
@@ -119,5 +117,4 @@ void SharedProps::reset() {
   tracker_.reset();
   tries_.clear();
   lastScanAt_ = 0;
-  lastEnforceAt_ = 0;
 }

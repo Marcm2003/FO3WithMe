@@ -138,12 +138,13 @@ TEST_CASE("every message survives a round trip") {
   CHECK(qo2.op == QuestObjectiveOp::Completed);
   CHECK(qo2.value);
 
-  ActorDeadEvent ad{0x00004E6Fu};
+  ActorDeadEvent ad{0x00004E6Fu, 2};
   ActorDeadEvent ad2;
   REQUIRE(ActorDeadEvent::decode(ad.encode(), ad2));
   CHECK(ad2.refId == 0x00004E6Fu);
-  CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3}, ad2));        // short
-  CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3, 4, 5}, ad2));  // trailing bytes
+  CHECK(ad2.killer == 2);
+  CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3, 4}, ad2));        // short
+  CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3, 4, 5, 6}, ad2));  // trailing bytes
 
   DoorOpenEvent door{0x0002A1B3u, true};
   DoorOpenEvent door2;

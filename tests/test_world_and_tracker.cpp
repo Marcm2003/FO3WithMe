@@ -149,34 +149,27 @@ TEST_CASE("quest_sync: stages are strictly monotonic and never ping-pong") {
   CHECK(q.shouldPublishLocal(kCG02, 10, 15));
 }
 
-TEST_CASE("death tracker: a corpse is announced once, after it has stayed dead") {
+TEST_CASE("death tracker: a corpse is announced the moment it is seen, once") {
   DeathTracker d;
   constexpr uint32_t kJonas = 0x00004E6Fu;
-  CHECK_FALSE(d.observeDead(kJonas, 1000));         // first seen
-  CHECK_FALSE(d.observeDead(kJonas, 2000));         // not long enough
-  CHECK(d.observeDead(kJonas, 1000 + DeathTracker::kStableMs));
-  CHECK_FALSE(d.observeDead(kJonas, 9000));         // proposed, commit not back yet
-  CHECK(d.committed(kJonas, true));                 // our own announcement
+  CHECK(d.observeDead(kJonas));                     // first seen dead: announce
+  CHECK_FALSE(d.observeDead(kJonas));               // proposed, commit not back yet
+  CHECK(d.committed(kJonas, true, 1));              // our own announcement
   CHECK(d.pending().empty());                       // dead here already
-  CHECK_FALSE(d.observeDead(kJonas, 20000));        // never again this session
-  CHECK_FALSE(d.committed(kJonas, false));          // a repeat is no news
-}
-
-TEST_CASE("death tracker: a stale read does not count") {
-  DeathTracker d;
-  CHECK_FALSE(d.observeDead(0x1234u, 0));
-  d.observeAlive(0x1234u);                          // it was alive after all
-  CHECK_FALSE(d.observeDead(0x1234u, DeathTracker::kStableMs));  // the clock starts over
-  CHECK(d.observeDead(0x1234u, 2 * DeathTracker::kStableMs));
+  CHECK(d.killer(kJonas) == 1);
+  CHECK_FALSE(d.observeDead(kJonas));               // never again this session
+  CHECK_FALSE(d.committed(kJonas, false, 2));       // a repeat is no news, and keeps the first killer
+  CHECK(d.killer(kJonas) == 1);
 }
 
 TEST_CASE("death tracker: deaths from other worlds wait until they happen here") {
   DeathTracker d;
-  CHECK(d.committed(0x1111u, false));
+  CHECK(d.committed(0x1111u, false, 3));
   CHECK(d.committed(0x2222u, false));
   CHECK(d.pending().size() == 2);
-  CHECK_FALSE(d.observeDead(0x1111u, 0));           // already known: nothing to announce
-  CHECK_FALSE(d.observeDead(0x1111u, 100000));
+  CHECK(d.killer(0x1111u) == 3);
+  CHECK(d.killer(0x2222u) == DeathTracker::kNoKiller);
+  CHECK_FALSE(d.observeDead(0x1111u));              // already known: nothing to announce
   d.settle(0x1111u);
   CHECK(d.pending().size() == 1);
   CHECK(d.known(0x1111u));
@@ -198,8 +191,7 @@ TEST_CASE("death tracker: only refs every world shares") {
   CHECK_FALSE(DeathTracker::shareable(0xFF000ABCu));  // made at run time (puppets too)
   CHECK(DeathTracker::shareable(0x00004E6Fu));
   CHECK_FALSE(d.committed(0xFF000ABCu, false));
-  CHECK_FALSE(d.observeDead(0xFF000ABCu, 0));
-  CHECK_FALSE(d.observeDead(0xFF000ABCu, 100000));
+  CHECK_FALSE(d.observeDead(0xFF000ABCu));
   CHECK(d.pending().empty());
 }
 
@@ -218,17 +210,17 @@ bool scanOne(DoorTracker& t, uint32_t refId, uint8_t state, uint64_t nowMs) {
 }
 }  // namespace
 
-TEST_CASE("door tracker: a door someone moves here is announced once it rests") {
+TEST_CASE("door tracker: a door someone moves here is announced as it starts to move") {
   DoorTracker t;
   CHECK_FALSE(scanOne(t, kDoor, kClosed, 0));      // it loads: only noted
-  CHECK_FALSE(scanOne(t, kDoor, kClosed, 500));
-  CHECK_FALSE(scanOne(t, kDoor, kOpening, 1000));  // still moving
-  CHECK(scanOne(t, kDoor, kOpen, 1500));            // rests open: announce
-  CHECK_FALSE(scanOne(t, kDoor, kOpen, 2000));      // once
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 150));
+  CHECK(scanOne(t, kDoor, kOpening, 300));          // starts opening: announce
+  CHECK_FALSE(scanOne(t, kDoor, kOpening, 450));    // once
+  CHECK_FALSE(scanOne(t, kDoor, kOpen, 600));
   t.committed(kDoor, true);                         // our own, back from the server
   CHECK(t.pending().count(kDoor) == 1);             // checked once, settles at once here
-  CHECK_FALSE(scanOne(t, kDoor, kClosing, 2500));
-  CHECK(scanOne(t, kDoor, kClosed, 3000));          // and shut again
+  CHECK(scanOne(t, kDoor, kClosing, 900));          // and shut again
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 1200));
 }
 
 TEST_CASE("door tracker: a door that loads the other way is not anyone's doing") {
@@ -247,8 +239,8 @@ TEST_CASE("door tracker: what a door does while we move it is ours") {
   t.committed(kDoor, true);                         // another player opened it
   t.moving(kDoor, 1000);                            // so we open it here
   CHECK(t.busy(kDoor, 1000));
-  CHECK_FALSE(scanOne(t, kDoor, kOpening, 1200));
-  CHECK_FALSE(scanOne(t, kDoor, kOpen, 2000));      // our doing, and the shared state anyway
+  CHECK_FALSE(scanOne(t, kDoor, kOpening, 1050));   // our doing, and the shared state anyway
+  CHECK_FALSE(scanOne(t, kDoor, kOpen, 2000));
   t.settle(kDoor);
 
   // A door a script keeps shut here: it springs back while we move it, which is not news either.
@@ -256,8 +248,9 @@ TEST_CASE("door tracker: what a door does while we move it is ours") {
   CHECK_FALSE(scanOne(t, kDoor, kOpen, 5000));
   t.committed(kDoor, true);
   t.moving(kDoor, 6000);
-  CHECK_FALSE(scanOne(t, kDoor, kClosed, 6500));
-  CHECK_FALSE(scanOne(t, kDoor, kClosed, 6000 + DoorTracker::kOursMs + 1));  // after: still how it rests
+  CHECK_FALSE(scanOne(t, kDoor, kOpening, 6100));
+  CHECK_FALSE(scanOne(t, kDoor, kClosing, 6500));   // springs back: still ours
+  CHECK_FALSE(scanOne(t, kDoor, kClosed, 6000 + DoorTracker::kOursMs + 1));  // after: still how it is
   CHECK_FALSE(t.busy(kDoor, 6000 + DoorTracker::kOursMs));
 }
 
@@ -265,8 +258,8 @@ TEST_CASE("door tracker: moving a door to the shared state is not news") {
   DoorTracker t;
   CHECK_FALSE(scanOne(t, kDoor, kClosed, 0));
   t.committed(kDoor, true);                         // announced open elsewhere; not moved here yet
-  CHECK_FALSE(scanOne(t, kDoor, kOpen, 500));       // someone here opened it too: nothing to add
-  CHECK(scanOne(t, kDoor, kClosed, 1000));          // closing it is news
+  CHECK_FALSE(scanOne(t, kDoor, kOpening, 500));    // someone here opened it too: nothing to add
+  CHECK(scanOne(t, kDoor, kClosing, 1000));         // closing it is news
 }
 
 TEST_CASE("door tracker: an unloaded door starts over when it loads again") {

@@ -138,6 +138,7 @@ constexpr uint8_t kFormType_Note = 0x31;
 constexpr uint8_t kFormType_Weapon = 0x28;
 constexpr uint8_t kFormType_Ammo = 0x29;
 constexpr uint8_t kFormType_NPC = 0x2A;
+constexpr uint8_t kFormType_LeveledNpc = 0x2D;
 constexpr uint8_t kFormType_Alchemy = 0x2F;
 constexpr uint8_t kFormType_Quest = 0x47;
 
@@ -655,6 +656,36 @@ size_t readCellNpcsUnsafe(fo3coop::NpcPose* out, size_t cap) {
   const size_t count = loadedCellsUnsafe(cells);
   size_t n = 0;
   for (size_t i = 0; i < count && n < cap; ++i) n = readNpcsOfCell(cells[i], out, n, cap);
+  return n;
+}
+
+// Appends the dead actors of one cell to out[n..cap): only their ids, so it is cheap enough to run
+// several times a second.
+size_t readDeadOfCell(uintptr_t cell, uint32_t* out, size_t n, size_t cap) {
+  size_t visited = 0;
+  for (uintptr_t node = cell + kCellObjectList; node && n < cap && visited < 16384; node = at<uintptr_t>(node, 4)) {
+    ++visited;
+    const auto r = at<uintptr_t>(node, 0);
+    if (!r) continue;
+    const uint32_t id = at<uint32_t>(r, kFormRefId);
+    if (id == 0 || id == 0x00000014u || id >= 0xFF000000u) continue;
+    if (at<uint32_t>(r, kFormFlags) & (kFlagDeleted | kFlagDisabled)) continue;
+    const auto base = at<uintptr_t>(r, kRefBaseForm);
+    if (!base) continue;
+    // NPC_, CREA, and the leveled LVLC / LVLN, in case a placed actor keeps its leveled base.
+    const uint8_t type = at<uint8_t>(base, kFormTypeID);
+    if (type < kFormType_NPC || type > kFormType_LeveledNpc) continue;
+    void* actor = cast(reinterpret_cast<void*>(r), kTD_TESObjectREFR, kTD_Actor);
+    if (actor && isDeadActor(actor)) out[n++] = id;
+  }
+  return n;
+}
+
+size_t readCellDeadUnsafe(uint32_t* out, size_t cap) {
+  uintptr_t cells[kMaxLoadedCells];
+  const size_t count = loadedCellsUnsafe(cells);
+  size_t n = 0;
+  for (size_t i = 0; i < count && n < cap; ++i) n = readDeadOfCell(cells[i], out, n, cap);
   return n;
 }
 
@@ -1748,6 +1779,7 @@ bool actorLookAtGuarded(void* ref, void* tgt) { GUARDED(actorLookAtUnsafe(ref, t
 bool actorStopLookGuarded(void* ref) { GUARDED(actorStopLookUnsafe(ref), false) }
 size_t refsInPlayerCellGuarded(uint32_t base, uint32_t* ids, size_t cap) { GUARDED(refsInPlayerCellUnsafe(base, ids, cap), size_t{0}) }
 size_t readCellNpcsGuarded(fo3coop::NpcPose* out, size_t cap) { GUARDED(readCellNpcsUnsafe(out, cap), size_t{0}) }
+size_t readCellDeadGuarded(uint32_t* out, size_t cap) { GUARDED(readCellDeadUnsafe(out, cap), size_t{0}) }
 size_t readCellDoorsGuarded(DoorReading* out, size_t cap) { GUARDED(readCellDoorsUnsafe(out, cap), size_t{0}) }
 uint8_t doorOpenStateGuarded(void* ref) { GUARDED(doorOpenStateUnsafe(ref), uint8_t{0}) }
 bool setDoorOpenGuarded(void* ref, bool open) { GUARDED(setDoorOpenUnsafe(ref, open), false) }
@@ -1983,6 +2015,7 @@ bool playAnimGroup(void* ref, uint32_t groupId, uint32_t flags) { return ref && 
 bool actorLookAt(void* ref, void* targetRef) { return ref && targetRef && actorLookAtGuarded(ref, targetRef); }
 bool actorStopLook(void* ref) { return ref && actorStopLookGuarded(ref); }
 size_t refsInPlayerCell(uint32_t baseFormId, uint32_t* refIds, size_t capacity) { return refsInPlayerCellGuarded(baseFormId, refIds, capacity); }
+size_t readCellDead(uint32_t* refIds, size_t maxCount) { return refIds && maxCount ? readCellDeadGuarded(refIds, maxCount) : 0; }
 size_t readCellDoors(DoorReading* out, size_t maxCount) { return out && maxCount ? readCellDoorsGuarded(out, maxCount) : 0; }
 uint8_t doorOpenState(void* ref) { return ref ? doorOpenStateGuarded(ref) : uint8_t{0}; }
 bool setDoorOpen(void* ref, bool open) { return ref && setDoorOpenGuarded(ref, open); }

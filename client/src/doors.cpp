@@ -7,8 +7,9 @@ using namespace fo3coop;
 
 namespace {
 
-constexpr uint64_t kScanIntervalMs = 500;
-constexpr uint64_t kEnforceIntervalMs = 250;
+// A door is announced within this long of starting to move; an announced one moves here on the
+// next frame.
+constexpr uint64_t kScanIntervalMs = 150;
 // A door that will not move (a script keeps it shut here) is left alone after this many tries.
 constexpr uint8_t kMaxTries = 2;
 constexpr size_t kScanMax = 1024;
@@ -21,10 +22,7 @@ void SharedDoors::frame(uint64_t nowMs, bool active, const ProposeFn& propose) {
     lastScanAt_ = nowMs;
     scan(nowMs, propose);
   }
-  if (nowMs - lastEnforceAt_ >= kEnforceIntervalMs) {
-    lastEnforceAt_ = nowMs;
-    enforce(nowMs);
-  }
+  if (!tracker_.pending().empty()) enforce(nowMs);
 }
 
 void SharedDoors::scan(uint64_t nowMs, const ProposeFn& propose) {
@@ -32,8 +30,8 @@ void SharedDoors::scan(uint64_t nowMs, const ProposeFn& propose) {
   const size_t found = game::readCellDoors(doors, kScanMax);
   for (size_t i = 0; i < found; ++i) {
     if (!tracker_.observe(doors[i].refId, doors[i].state, nowMs)) continue;
-    const bool open = doors[i].state == DoorTracker::kOpen;
-    LOG_INFO("doors: %08X %s here: announcing it", doors[i].refId, open ? "opened" : "closed");
+    const bool open = DoorTracker::isOpen(doors[i].state);
+    LOG_INFO("doors: %08X %s here: announcing it", doors[i].refId, open ? "opening" : "closing");
     if (propose) propose(EventKind::DoorOpen, DoorOpenEvent{doors[i].refId, open}.encode());
   }
   tracker_.endScan();
@@ -57,13 +55,12 @@ void SharedDoors::enforce(uint64_t nowMs) {
       tries_.erase(refId);
       continue;
     }
-    if (state == DoorTracker::kOpening || state == DoorTracker::kClosing) continue;  // when it rests
-    if ((state == DoorTracker::kOpen) == open) {
+    if (DoorTracker::isOpen(state) == open) {
       tracker_.settle(refId);
       tries_.erase(refId);
       continue;
     }
-    if (tracker_.busy(refId, nowMs)) continue;  // ours, still on its way
+    if (tracker_.busy(refId, nowMs)) continue;  // ours, and it would not move: wait before trying again
     uint8_t& tries = tries_[refId];
     if (tries >= kMaxTries) {
       LOG_INFO("doors: %08X will not %s here: left as it is", refId, open ? "open" : "close");
@@ -96,5 +93,4 @@ void SharedDoors::reset() {
   tracker_.reset();
   tries_.clear();
   lastScanAt_ = 0;
-  lastEnforceAt_ = 0;
 }
