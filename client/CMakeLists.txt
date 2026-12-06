@@ -5,6 +5,7 @@ add_library(fo3coop_fose SHARED
   src/dev_multi.cpp
   src/dialogue.cpp
   src/doors.cpp
+  src/downed.cpp
   src/game.cpp
   src/interact.cpp
   src/native_ui.cpp

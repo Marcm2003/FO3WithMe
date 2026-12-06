@@ -16,8 +16,9 @@
 // moment they see it, with the player who landed the last hit. The server orders the
 // announcements and keeps them (so whoever joins later gets them too), and everyone kills the
 // announced NPCs still alive in their world on the next frame if they are loaded, or as soon as
-// they load, crediting that player (XP, karma). Deaths only add up: nothing is ever resurrected.
-// Our own living companion is left alone.
+// they load, crediting that player (XP, karma), where it fell in the world that announced it
+// (0.2.3), so the corpse lies in the same place for everyone. Deaths only add up: nothing is ever
+// resurrected. Our own living companion is left alone.
 class SharedDeaths {
 public:
   using ProposeFn = std::function<void(fo3coop::EventKind, std::vector<uint8_t>)>;
@@ -44,5 +45,6 @@ private:
 
   fo3coop::DeathTracker tracker_;
   std::map<uint32_t, Attempt> attempts_;
+  std::map<uint32_t, fo3coop::PropPlace> fellAt_;  // where it fell in the world that announced it
   uint64_t lastScanAt_ = 0;
 };

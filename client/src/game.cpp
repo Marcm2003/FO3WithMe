@@ -67,6 +67,12 @@ constexpr uintptr_t kActorMoverGetFlagsFn = 0x007DDAD0;
 constexpr uintptr_t kActorIsWeaponOut = 0x006F6C70;      // thiscall bool (Actor*)
 constexpr uintptr_t kActorSetAlert = 0x006F6F90;         // thiscall void (Actor*, bool)
 constexpr uintptr_t kActorRestoreAV = 0x006F6120;        // thiscall void (Actor*, uint32_t avIndex, float amount)
+// Downed players (0.2.3; RE-NOTES "Downed players").
+constexpr uintptr_t kActorSetLifeState = 0x006FD990;     // thiscall void (Actor*, uint32_t state)
+constexpr uintptr_t kActorSetUnconscious = 0x00701080;   // thiscall void (Actor*, bool): life state 3, or back to 0 from 3
+constexpr uintptr_t kActorHealthFloor = 0x006F6A80;      // thiscall void (Actor*): health back up to 1 if it fell to 0 or below
+constexpr uintptr_t kProcSetDownTimeFn = 0x0073AEB0;     // HighProcess vtbl+0xE8: thiscall void (proc, float seconds)
+constexpr uintptr_t kProcGetDownTimeFn = 0x0073AEA0;     // HighProcess vtbl+0xE4: thiscall float (proc)
 constexpr uintptr_t kActorEquipItem = 0x007198E0;        // thiscall void (Actor*, TESForm*, u32, ExtraDataList*, u32, bool, u32)
 constexpr uintptr_t kActorUnequipItem = 0x007133E0;      // thiscall void (Actor*, TESForm*, u32, ExtraDataList*, u32, bool, u32)
 constexpr uintptr_t kActorGetAnimGroup = 0x006FCB20;     // thiscall uint16_t (Actor*, u32 group, u32, u32, u32)
@@ -102,6 +108,8 @@ constexpr uintptr_t kAnimDataSequences = 0xE0;           // AnimData: BSAnimGrou
 constexpr uintptr_t kVtIsDead = 0x22C;   // Actor vtbl: thiscall bool (Actor*, bool dyingOnly)
 constexpr uintptr_t kVtModAV = 0x3A8;    // Actor vtbl: thiscall void (Actor*, uint32_t av, float delta, Actor* attacker)
 constexpr uintptr_t kActorTeammate = 0x181;  // uint8_t: SetPlayerTeammate (RE: GetPlayerTeammate eval 0x005135E0)
+constexpr uintptr_t kActorLifeState = 0xFC;  // uint32_t: 0 alive, 1 dying, 2 dead, 3 unconscious, 5 restrained, 6 essential down
+constexpr uint32_t kNpcFlagEssential = 0x2;  // TESActorBaseData flags (TESNPC+0x34), what SetEssential sets (0x00528EA0)
 constexpr uintptr_t kRefLoadedData = 0x5C;   // TESObjectREFR: loaded-state data, +0x14 its 3D root (RE: ResurrectActor 0x00531AA0)
 constexpr uint32_t kAvLimbFirst = 0x19;      // PerceptionCondition .. BrainCondition (0x1F)
 // AnimData::ApplySequence: every animation an actor starts goes through these four calls.
@@ -296,6 +304,9 @@ using AvGetIntFn = int32_t(__thiscall*)(void* avOwner, uint32_t av);
 using AvGetFloatFn = float(__thiscall*)(void* avOwner, uint32_t av);
 using ActorIsDeadFn = bool(__thiscall*)(void* actor, bool dyingOnly);
 using ActorModAVFn = void(__thiscall*)(void* actor, uint32_t av, float delta, void* attacker);
+using ActorSetLifeStateFn = void(__thiscall*)(void* actor, uint32_t state);
+using ProcSetFloatFn = void(__thiscall*)(void* proc, float value);
+using ProcGetFloatFn = float(__thiscall*)(void* proc);
 
 template <class T>
 T at(uintptr_t base, uintptr_t offset) {
@@ -616,16 +627,55 @@ bool has3D(uintptr_t ref) {
   return loaded && at<uintptr_t>(loaded, 0x14) != 0;
 }
 
+// The game's process manager (RE: Cmd_KillAllActors_Execute 0x00531A10 walks it): the actors it
+// runs AI for, by process level, wherever their reference is kept.
+constexpr uintptr_t kProcessManager = 0x0107C0A0;
+constexpr uintptr_t kPmObjects = 0x08;  // MobileObject** (an NiTArray's data)
+constexpr uintptr_t kPmBegin = 0x14;    // uint32_t[4]: first index of high, middle-high, middle-low, low
+constexpr uintptr_t kPmEnd = 0x24;      // uint32_t[4]: one past the last
+constexpr size_t kMaxProcessActors = 512;
+
+// The actors last found in the process lists and in no cell list: what the cell walk alone misses.
+uint32_t gOutsideCells[8];
+size_t gOutsideCellsCount = 0;
+
+bool walkable(uintptr_t r, uint32_t id) {
+  if (id == 0 || id == 0x00000014u || id >= 0xFF000000u) return false;
+  return (at<uint32_t>(r, kFormFlags) & (kFlagDeleted | kFlagDisabled)) == 0;
+}
+
 // Calls fn(ref, id) for every reference around the player that is not deleted, not disabled, not
-// the player and not made at run time, until fn returns false. Outside, that is every cell of the
-// grid plus the worldspace's persistent cell, which holds the persistent references of the whole
-// world (patrolling eyebots, travelling NPCs, load doors): of those, only the ones with their 3D,
-// which are the ones around us.
+// the player and not made at run time, until fn returns false. First the actors the game runs AI
+// for near the player (high and middle-high process), wherever their reference is kept; then, once
+// each, every cell's references: outside, every cell of the grid plus the worldspace's persistent
+// cell, which holds the persistent references of the whole world (patrolling eyebots, travelling
+// NPCs, load doors): of those, only the ones with their 3D, which are the ones around us.
 template <class Fn>
 void forEachLoadedRef(Fn&& fn) {
   uintptr_t cells[kMaxLoadedCells + 1];
   size_t count = loadedCellsUnsafe(cells);
   if (count == 0) return;
+
+  uint32_t actors[kMaxProcessActors];
+  bool inCells[kMaxProcessActors] = {};
+  size_t actorCount = 0;
+  if (const auto objects = at<uintptr_t>(kProcessManager, kPmObjects)) {
+    for (uintptr_t level = 0; level < 2; ++level) {
+      const uint32_t begin = at<uint32_t>(kProcessManager, kPmBegin + 4 * level);
+      const uint32_t end = at<uint32_t>(kProcessManager, kPmEnd + 4 * level);
+      if (end <= begin || end - begin > 4096) continue;
+      for (uint32_t i = begin; i < end && actorCount < kMaxProcessActors; ++i) {
+        const auto r = at<uintptr_t>(objects, 4 * i);
+        if (!r || !cast(reinterpret_cast<void*>(r), kTD_TESObjectREFR, kTD_Actor)) continue;
+        const uint32_t id = at<uint32_t>(r, kFormRefId);
+        if (!walkable(r, id) || std::find(actors, actors + actorCount, id) != actors + actorCount) continue;
+        actors[actorCount++] = id;
+        if (!fn(r, id)) return;
+      }
+    }
+  }
+  std::sort(actors, actors + actorCount);  // looked up for every reference of every cell below
+
   const auto ws = at<uintptr_t>(cells[0], kCellWorldSpace);
   const auto persistent = ws ? at<uintptr_t>(ws, kWorldPersistentCell) : 0;
   if (persistent && std::find(cells, cells + count, persistent) == cells + count) cells[count++] = persistent;
@@ -637,12 +687,19 @@ void forEachLoadedRef(Fn&& fn) {
       const auto r = at<uintptr_t>(node, 0);
       if (!r) continue;
       const uint32_t id = at<uint32_t>(r, kFormRefId);
-      if (id == 0 || id == 0x00000014u || id >= 0xFF000000u) continue;
-      if (at<uint32_t>(r, kFormFlags) & (kFlagDeleted | kFlagDisabled)) continue;
+      if (!walkable(r, id)) continue;
+      if (const auto it = std::lower_bound(actors, actors + actorCount, id); it != actors + actorCount && *it == id) {
+        inCells[it - actors] = true;  // visited already
+        continue;
+      }
       if (onlyWith3D && !has3D(r)) continue;
       if (!fn(r, id)) return;
     }
   }
+
+  gOutsideCellsCount = 0;
+  for (size_t i = 0; i < actorCount && gOutsideCellsCount < std::size(gOutsideCells); ++i)
+    if (!inCells[i]) gOutsideCells[gOutsideCellsCount++] = actors[i];
 }
 
 // The living and dead actors around the player.
@@ -1074,6 +1131,98 @@ bool killActorUnsafe(void* ref, void* killerRef) {
   const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
   reinterpret_cast<ActorModAVFn>(vtbl[kVtModAV / 4])(actor, kAvHealth, -(cur + max + 100.0f), killer);
   return isDeadActor(actor);
+}
+
+// ——— Downed players ———
+
+uint32_t lifeStateUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  return actor ? at<uint32_t>(reinterpret_cast<uintptr_t>(actor), kActorLifeState) : kNoLifeState;
+}
+
+int playerEssentialUnsafe() {
+  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (!player) return -1;
+  const auto npc = at<uintptr_t>(player, kRefBaseForm);
+  if (!npc) return -1;
+  return (at<uint32_t>(npc, kNpcBaseFlags) & kNpcFlagEssential) ? 1 : 0;
+}
+
+// The bit itself, as SetEssential would set it but without marking the form changed: the save
+// hook clears it again before every save, so it never reaches a .fos.
+bool setPlayerEssentialUnsafe(bool on) {
+  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  if (!player) return false;
+  const auto npc = at<uintptr_t>(player, kRefBaseForm);
+  if (!npc) return false;
+  uint32_t& flags = refAt<uint32_t>(npc, kNpcBaseFlags);
+  flags = on ? (flags | kNpcFlagEssential) : (flags & ~kNpcFlagEssential);
+  return true;
+}
+
+// The essential down timer lives on HighProcess; any other process class has other functions in
+// those vtable slots, so the slot must hold the known function.
+void* downTimerProcess(void* actor, uintptr_t slot, uintptr_t fn) {
+  const auto proc = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kActorProcess);
+  if (!proc) return nullptr;
+  const auto vtbl = *reinterpret_cast<const uintptr_t* const*>(proc);
+  return vtbl && vtbl[slot / 4] == fn ? reinterpret_cast<void*>(proc) : nullptr;
+}
+
+bool setDownTimeUnsafe(void* ref, float seconds) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  void* proc = downTimerProcess(actor, 0xE8, kProcSetDownTimeFn);
+  if (!proc) return false;
+  reinterpret_cast<ProcSetFloatFn>(kProcSetDownTimeFn)(proc, seconds);
+  return true;
+}
+
+float downTimeUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return -1.0f;
+  void* proc = downTimerProcess(actor, 0xE4, kProcGetDownTimeFn);
+  return proc ? reinterpret_cast<ProcGetFloatFn>(kProcGetDownTimeFn)(proc) : -1.0f;
+}
+
+// What the game does when an essential actor's down timer runs out (0x007120B2): alive again,
+// health back above zero. The knocked-down state then gets up by itself.
+bool wakeEssentialUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  if (at<uint32_t>(reinterpret_cast<uintptr_t>(actor), kActorLifeState) != kLifeEssentialDown) return false;
+  reinterpret_cast<ActorSetLifeStateFn>(kActorSetLifeState)(actor, kLifeAlive);
+  if (void* proc = downTimerProcess(actor, 0xE8, kProcSetDownTimeFn)) reinterpret_cast<ProcSetFloatFn>(kProcSetDownTimeFn)(proc, 0.0f);
+  reinterpret_cast<ActorFn>(kActorHealthFloor)(actor);
+  return true;
+}
+
+// What the SetUnconscious command does (0x00534FE0).
+bool setUnconsciousUnsafe(void* ref, bool on) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  const auto a = reinterpret_cast<uintptr_t>(actor);
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
+  const uint32_t state = at<uint32_t>(a, kActorLifeState);
+  const auto proc = at<uintptr_t>(a, kActorProcess);
+  const auto procVt = proc ? *reinterpret_cast<uintptr_t* const*>(proc) : nullptr;
+  if (on) {
+    reinterpret_cast<ActorBoolFn>(vtbl[0x428 / 4])(actor, false);
+    if (state != kLifeUnconscious && procVt) {
+      reinterpret_cast<ProcessU32ArgFn>(procVt[0x60C / 4])(reinterpret_cast<void*>(proc), 0x800);
+      reinterpret_cast<ProcessU32ArgFn>(procVt[0x710 / 4])(reinterpret_cast<void*>(proc), 0);
+    }
+    reinterpret_cast<ActorBoolFn>(kActorSetUnconscious)(actor, true);
+    reinterpret_cast<ActorFn>(kActorStopMoving)(actor);
+    if (procVt) reinterpret_cast<ProcSetFloatFn>(procVt[0x334 / 4])(reinterpret_cast<void*>(proc), -1.0f);
+  } else {
+    if (state == kLifeUnconscious && procVt) {
+      reinterpret_cast<ProcessU32ArgFn>(procVt[0x60C / 4])(reinterpret_cast<void*>(proc), 0x800);
+      reinterpret_cast<ProcessU32ArgFn>(procVt[0x710 / 4])(reinterpret_cast<void*>(proc), 0);
+    }
+    reinterpret_cast<ActorBoolFn>(kActorSetUnconscious)(actor, false);
+  }
+  return true;
 }
 
 uint32_t actorWeaponInHandUnsafe(void* ref) {
@@ -1679,6 +1828,13 @@ float playerHealthPctGuarded() { GUARDED(playerHealthPctUnsafe(), -1.0f) }
 bool setActorHealthPctGuarded(void* ref, float pct) { GUARDED(setActorHealthPctUnsafe(ref, pct), false) }
 bool isActorDeadGuarded(void* ref) { GUARDED(isActorDeadUnsafe(ref), false) }
 bool killActorGuarded(void* ref, void* killer) { GUARDED(killActorUnsafe(ref, killer), false) }
+uint32_t lifeStateGuarded(void* ref) { GUARDED(lifeStateUnsafe(ref), kNoLifeState) }
+int playerEssentialGuarded() { GUARDED(playerEssentialUnsafe(), -1) }
+bool setPlayerEssentialGuarded(bool on) { GUARDED(setPlayerEssentialUnsafe(on), false) }
+bool setDownTimeGuarded(void* ref, float seconds) { GUARDED(setDownTimeUnsafe(ref, seconds), false) }
+float downTimeGuarded(void* ref) { GUARDED(downTimeUnsafe(ref), -1.0f) }
+bool wakeEssentialGuarded(void* ref) { GUARDED(wakeEssentialUnsafe(ref), false) }
+bool setUnconsciousGuarded(void* ref, bool on) { GUARDED(setUnconsciousUnsafe(ref, on), false) }
 size_t weaponDiagGuarded(void* ref, char* buf, size_t cap) { GUARDED(weaponDiagUnsafe(ref, buf, cap), size_t{0}) }
 uint32_t actorWeaponInHandGuarded(void* ref) { GUARDED(actorWeaponInHandUnsafe(ref), 0u) }
 bool isWeaponFormGuarded(uint32_t formId) { GUARDED(isWeaponFormUnsafe(formId), false) }
@@ -2107,6 +2263,18 @@ float playerHealthPct() { return playerHealthPctGuarded(); }
 bool setActorHealthPct(void* ref, float pct) { return ref && std::isfinite(pct) && setActorHealthPctGuarded(ref, pct); }
 bool isActorDead(void* ref) { return ref && isActorDeadGuarded(ref); }
 bool killActor(void* ref, void* killerRef) { return ref && killActorGuarded(ref, killerRef); }
+size_t actorsOutsideCells(uint32_t* out, size_t cap) {
+  const size_t n = (std::min)(cap, gOutsideCellsCount);
+  std::copy(gOutsideCells, gOutsideCells + n, out);
+  return n;
+}
+uint32_t lifeState(void* ref) { return ref ? lifeStateGuarded(ref) : kNoLifeState; }
+int playerEssential() { return playerEssentialGuarded(); }
+bool setPlayerEssential(bool on) { return setPlayerEssentialGuarded(on); }
+bool setDownTime(void* ref, float seconds) { return ref && std::isfinite(seconds) && setDownTimeGuarded(ref, seconds); }
+float downTime(void* ref) { return ref ? downTimeGuarded(ref) : -1.0f; }
+bool wakeEssential(void* ref) { return ref && wakeEssentialGuarded(ref); }
+bool setUnconscious(void* ref, bool on) { return ref && setUnconsciousGuarded(ref, on); }
 
 bool worldToScreen(const float worldPos[3], float& normX, float& normY) { return worldToScreenGuarded(worldPos, normX, normY); }
 void* getD3D9Device() { return getD3D9DeviceGuarded(); }

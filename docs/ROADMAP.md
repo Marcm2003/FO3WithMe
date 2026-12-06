@@ -56,6 +56,14 @@ keep it true: update it in every release commit.
 - [ ] Locks: a door, container or safe that someone unlocks (lockpick, key, terminal) is unlocked
       in every world; what is inside stays each player's own
 - [ ] Dragged corpses (from 0.2.2)
+- [ ] A death from another world happens where the NPC fell there (`ActorDead` carries the place,
+      protocol 13), so corpses lie in the same spot; seen in 0.2.2: two raiders the host killed
+      fell elsewhere for the guest
+- [ ] The Megaton eyebot (persistent) still died for one player only in 0.2.2: the scans also walk
+      the game's process lists (the actors with AI around the player), and the log names the actors
+      found only there
+- [ ] Leveled NPCs look different in each save (each save picked its own raider): the host's pick
+      for everyone
 
 ---
 

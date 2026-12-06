@@ -56,6 +56,9 @@ void Puppets::onState(const PlayerState& s, uint64_t nowMs) {
   const bool pvp = (s.flags & pstate::kPvp) != 0;
   if (pvp != p.pvp) LOG_INFO("puppet %u (%s): PvP %s", s.slot, p.name.c_str(), pvp ? "on" : "off");
   p.pvp = pvp;
+  const bool down = (s.flags & pstate::kDowned) != 0;
+  if (down != p.down) LOG_INFO("puppet %u (%s): %s", s.slot, p.name.c_str(), down ? "down" : "up again");
+  p.down = down;
   p.health = s.health;
   p.weaponAction = s.weaponAction;
   p.weaponActionSeq = s.weaponActionSeq;
@@ -294,6 +297,7 @@ void Puppets::resetApplied(Puppet& p) {
   p.playedAction = fo3coop::kNoWeaponAction;
   p.hasPrevPos = false;
   p.hasHeadPos = false;
+  p.appliedDown = false;
 }
 
 void Puppets::despawnAll(const char* why) {
@@ -409,6 +413,26 @@ void Puppets::frame(uint64_t nowMs, bool inWorld, const game::PlayerSnapshot& me
           p.npcLookingRefId = p.talkingNpcId;
         }
       }
+    }
+
+    // Down (0.2.3): collapsed where they fell until they are up, not moved or animated meanwhile.
+    if (p.down != p.appliedDown) {
+      if (p.down) {
+        game::moveRef(ref, f.pos, yaw, 0.0f);
+        const bool ok = game::setUnconscious(ref, true);
+        LOG_INFO("puppet %u (%s): collapsed%s, life state %u", slot, p.name.c_str(), ok ? "" : " FAILED", game::lifeState(ref));
+      } else {
+        const bool ok = game::setUnconscious(ref, false) && game::freezeActor(ref);
+        resetApplied(p);  // animations and gear start over from standing
+        p.equipmentDirty = p.hasLook;
+        LOG_INFO("puppet %u (%s): up again%s, life state %u", slot, p.name.c_str(), ok ? "" : " FAILED", game::lifeState(ref));
+      }
+      p.appliedDown = p.down;
+    }
+    if (p.down) {
+      p.hasHeadPos = game::readRefHeadPos(ref, p.headPos);
+      p.shown = f;
+      continue;
     }
 
     if (!game::moveRef(ref, f.pos, yaw, pitch)) LOG_WARN("puppet %u: move failed", slot);

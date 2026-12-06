@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 #include "fo3coop/death_sync.h"
 #include "fo3coop/door_sync.h"
+#include "fo3coop/downed.h"
 #include "fo3coop/prop_sync.h"
 #include "fo3coop/quest_sync.h"
 #include "fo3coop/remote_tracker.h"
@@ -415,4 +416,91 @@ TEST_CASE("prop tracker: places apart, unloading, another save, a new session") 
   CHECK_FALSE(t.shared(kTire, sh));
   t.committed(0xFF000ABCu, outside(0, 0));                    // made at run time: not shared
   CHECK(t.pending().empty());
+}
+
+// ——— Downed players (0.2.3) ———
+
+namespace {
+
+DownedMate mate(uint8_t slot, float distance, bool crouching = false, bool down = false, bool sameSpace = true) {
+  DownedMate m;
+  m.slot = slot;
+  m.distance = distance;
+  m.crouching = crouching;
+  m.down = down;
+  m.sameSpace = sameSpace;
+  return m;
+}
+
+}  // namespace
+
+TEST_CASE("downed: only with a teammate up to help") {
+  CHECK_FALSE(DownedRules::mayGoDown({}));
+  CHECK(DownedRules::mayGoDown({mate(2, 5000)}));
+  CHECK_FALSE(DownedRules::mayGoDown({mate(2, 100, false, true)}));
+  CHECK(DownedRules::mayGoDown({mate(2, 100, false, true), mate(3, 9000, false, false, false)}));
+}
+
+TEST_CASE("downed: a teammate crouching next to you helps you up") {
+  DownedRules r;
+  CHECK(r.update(0, false, {mate(2, 100)}).action == DownedRules::Action::None);
+  CHECK(r.update(1000, true, {mate(2, 100)}).action == DownedRules::Action::WentDown);
+  CHECK(r.down());
+  CHECK(r.update(1100, true, {mate(2, 100)}).action == DownedRules::Action::None);   // standing next to you is not helping
+  auto s = r.update(1200, true, {mate(2, 100, true)});
+  CHECK(s.action == DownedRules::Action::Helping);
+  CHECK(s.slot == 2);
+  CHECK(r.update(1200 + DownedRules::kHelpMs - 1, true, {mate(2, 100, true)}).action == DownedRules::Action::None);
+  s = r.update(1200 + DownedRules::kHelpMs, true, {mate(2, 100, true)});
+  CHECK(s.action == DownedRules::Action::HelpedUp);
+  CHECK(s.slot == 2);
+  CHECK_FALSE(r.down());
+  CHECK(r.update(5000, false, {mate(2, 100, true)}).action == DownedRules::Action::None);
+}
+
+TEST_CASE("downed: helping starts over when the helper stops") {
+  DownedRules r;
+  r.update(0, true, {});
+  CHECK(r.update(100, true, {mate(2, 100, true)}).action == DownedRules::Action::Helping);
+  CHECK(r.update(1500, true, {mate(2, 100, false)}).action == DownedRules::Action::None);   // stood up
+  CHECK(r.update(1600, true, {mate(2, 100, true)}).action == DownedRules::Action::Helping);
+  CHECK(r.update(1600 + DownedRules::kHelpMs - 1, true, {mate(2, 100, true)}).action == DownedRules::Action::None);
+  // Too far, down themselves, or elsewhere: not helping.
+  DownedRules q;
+  q.update(0, true, {});
+  CHECK(q.update(100, true, {mate(2, DownedRules::kHelpUnits + 1, true)}).action == DownedRules::Action::None);
+  CHECK(q.update(200, true, {mate(2, 50, true, true)}).action == DownedRules::Action::None);
+  CHECK(q.update(300, true, {mate(2, 50, true, false, false)}).action == DownedRules::Action::None);
+  // The one helping keeps the progress when another joins.
+  CHECK(q.update(400, true, {mate(3, 80, true)}).action == DownedRules::Action::Helping);
+  CHECK(q.update(500, true, {mate(2, 60, true), mate(3, 80, true)}).action == DownedRules::Action::None);
+  CHECK(q.update(400 + DownedRules::kHelpMs, true, {mate(2, 60, true), mate(3, 80, true)}).slot == 3);
+}
+
+TEST_CASE("downed: nobody helps: up after a while, next to a teammate if none is around") {
+  DownedRules r;
+  r.update(0, true, {mate(2, 400)});
+  CHECK(r.update(DownedRules::kDownMs - 1, true, {mate(2, 400)}).action == DownedRules::Action::None);
+  CHECK(r.update(DownedRules::kDownMs, true, {mate(2, 400)}).action == DownedRules::Action::GotUp);   // a teammate around
+  CHECK_FALSE(r.down());
+
+  DownedRules far;
+  far.update(0, true, {});
+  auto s = far.update(DownedRules::kDownMs, true, {mate(2, 400, false, true), mate(3, 0, false, false, false)});
+  CHECK(s.action == DownedRules::Action::GotUpNextTo);
+  CHECK(s.slot == 3);
+
+  DownedRules alone;
+  alone.update(0, true, {});
+  CHECK(alone.update(DownedRules::kDownMs, true, {mate(2, 400, false, true)}).action == DownedRules::Action::GotUp);
+}
+
+TEST_CASE("downed: the game getting the player up ends it") {
+  DownedRules r;
+  r.update(0, true, {});
+  CHECK(r.update(100, false, {}).action == DownedRules::Action::UpByGame);
+  CHECK_FALSE(r.down());
+  r.update(200, true, {});
+  r.reset();
+  CHECK_FALSE(r.down());
 }

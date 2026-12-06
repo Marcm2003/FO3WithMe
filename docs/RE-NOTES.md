@@ -172,6 +172,7 @@ RE, 2026-12-05. Vtables found by RTTI type descriptor: `Character` `0x00E1447C` 
 | `Actor::isPlayerTeammate` | `actor + 0x181` (`u8`) | field | RE: `GetPlayerTeammate` eval (`0x005135E0`) |
 | `g_TES` & the loaded exterior grid | `0x0107A0D8` (`TES**`); `tes+0x08` `GridCellArray*`: `+0x0C` size (`uGridsToLoad`), `+0x10` `TESObjectCELL*[size*size]` | data/field | RE: `GridCellArray::GetCell(x, y)` `0x0047B220` (`cells[x*size + y]`), called by `TES` `0x004332E0` (`ecx` from `[0x0107A0D8]` at `0x006E7E97`) |
 | `TESWorldSpace::persistentCell` | `worldspace + 0x34` (`TESObjectCELL*`), made on first use by `0x005013B0` | field | RE: `0x00501FE0(ws, ref)` puts a persistent ref of an exterior cell there (`0x004E6B78`: cell → `0x004D3780` its worldspace → `0x00501FE0`). So outside, persistent refs (patrolling eyebots, travelling NPCs, load doors) are in that cell's object list, not in the grid cells; the plugin walks it too, keeping the refs with their 3D |
+| `ProcessManager` (actors with AI around the player) | `0x0107C0A0`: `+0x08` `MobileObject**` (an `NiTArray`'s data), `+0x14` `uint32_t[4]` first index of the high, middle-high, middle-low and low process actors, `+0x24` `uint32_t[4]` one past the last | data | RE: `Cmd_KillAllActors_Execute` (`0x00531A10`) kills `data[0 .. end[0])` that pass `vtbl+0x100` (is an actor); `0x00647A46` walks `begin[0]..end[0]`, `0x006B8A41` `begin[1]..end[1]`. The plugin walks the high and middle-high ranges before the cells: the Megaton eyebot (`0002F006`, persistent, `CrEyebotEnclave`) died in 0.2.2 without either world seeing it in the cell lists |
 | `Cmd_StartCombat` | `0x00522FC0` | command | RE: no single native: `process->vtbl[0x338]` with 13 args, after in-conversation (`0x00766EF0`) and already-targeting (`0x00798820`) checks. Not used: a dealt hit with an attacker already starts combat |
 
 `TESNPC` layout (`FOSE GameForms.h` + RE `TESNPC::SaveForm` `0x005582A0..0x005584B1`):
@@ -232,6 +233,22 @@ RE, 2026-12-05. `GetOpenState` eval `0x00511BD0` and `Cmd_SetOpenState_Execute` 
 | `TESObjectDOOR` / `TESObjectACTI` type descriptors | `0x00F49650` / `0x00F496C0` | RTTI | RE: vtables `0x00DCA1FC` / `0x00DC900C` |
 
 The Vault 101 gear door is an activator (`VaultGearDoor` `0x000201E6`, model `VGearDoor01.NIF`, script `VaultDoorSCRIPT` `0x000685E6`: `Activate` unless the action ref is the player), so it has an open state and `SetOpenState` opens it.
+
+### Downed players (`client/src/downed.cpp`)
+
+RE, 2026-12-06. Not checked in game yet.
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `Actor::Kill(Actor* killer, float damage)` | `0x0071AC50` | thiscall, `ret 8` | RE: returns at once when `IsDead(0)` (so nothing kills an actor that is down). With `bEssentialTakeNoDamage:GamePlay` (`0x0107BB1C`, default 1) and the base's essential flag: unless the life state is already 3 or 5, sets the down timer to `fEssentialDeathTime` (`0x00F61E68`, 10 s) with `process->vtbl+0xE8`, knocks it down (`0x006FD7A0(1)`), `SetLifeState(6)`, and shows `"%s %s"` with `sEssentialCharacterDown` ("is unconscious."); no death |
+| `Actor::OnHealthDamage` | `vtbl+0x4A8` (`0x0071C320`) | thiscall | RE: below 1 health calls `Kill`, so every killing blow (hits, falls, explosions, `DamageActorValue`) goes through it |
+| `Actor::IsEssential` | `0x006F4A10` | thiscall | RE: `TESActorBaseData` flags (`base+0x34`) bit `0x2`, of the base or its leveled original; inlined in `SetLifeState` and `0x00716D90` too, so the player is made essential with the bit itself |
+| `Cmd_SetEssential` | `0x00528EA0` | command | RE: `0x0044F750(base+0x30, 2, value, 1)`: sets the flag and marks the form changed. The plugin writes the bit without marking it, and takes it off around every save |
+| `Actor::SetLifeState(state)` | `0x006FD990` | thiscall | RE: an essential actor asked for 1 or 2 gets 6. 6 needs `0x006F5830` (can be unconscious): false when `IsDead(1)`, when `vtbl+0x4A4` (player: `PlayerCharacter+0x5DC & 1`, movement controls disabled), base flag bit 26, `process->vtbl+0x3E0() == 9`, … ; otherwise the state becomes 0 |
+| Life states | `actor+0xFC` | field | 0 alive, 1 dying, 2 dead, 3 unconscious (`SetUnconscious`), 5 restrained, 6 essential down. `IsDead(0)` counts 1, 2 and 6, so the AI takes a downed actor for dead |
+| Down timer | `HighProcess+0xA4` (`float`): get `vtbl+0xE4` (`0x0073AEA0`), set `vtbl+0xE8` (`0x0073AEB0`), tick `vtbl+0xE0` (`0x00749FB0`, minus the frame time `0x01090BAC`) | field | RE: `0x00711D60` ticks it only while the knocked state (`process->vtbl+0x408`) is 3 (down); at 0 or below: `SetLifeState(0)`, then `0x006F6A80` (health back up to 1 when it fell to 0 or below) |
+| `Actor::SetUnconscious(bool)` | `0x00701080` | thiscall | RE: `SetLifeState(3)`, or `SetLifeState(0)` from 3. `Cmd_SetUnconscious` (`0x00534FE0`) also calls `vtbl+0x428(0)`, `process->vtbl+0x60C(0x800)`, `+0x710(0)`, `StopMoving`, `process->vtbl+0x334(-1.0f)`; puppets of downed players use it |
+| Player death reload | `fPlayerDeathReloadTime` (`0x00F5EC10`, 5 s) | setting | RE: `PlayerCharacter` update (`0x0078B1A7`): only life states 1 and 2 start the timer at `0x00F6EA20`, then the load menu; a player down (6) never gets there |
 
 ### Shared props (`client/src/props.cpp`)
 

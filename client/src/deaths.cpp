@@ -14,6 +14,13 @@ constexpr uint64_t kScanIntervalMs = 100;
 constexpr uint64_t kRetryMs = 1000;
 constexpr uint8_t kMaxTries = 3;
 constexpr size_t kScanMax = 512;
+// A copy this close to where the corpse fell elsewhere is left where it is.
+constexpr float kMoveUnits = 64.0f;
+
+bool samePlace(const game::RefState& here, const PropPlace& there) {
+  if (here.worldspaceId != there.worldspace) return false;
+  return here.worldspaceId != 0 || here.cellId == there.cell;  // outside, the cell does not matter
+}
 
 }  // namespace
 
@@ -33,9 +40,19 @@ void SharedDeaths::scan(const ProposeFn& propose) {
   for (size_t i = 0; i < found; ++i) {
     if (!tracker_.observeDead(dead[i])) continue;
     // The host knows who landed the last hit on the NPCs it drives; elsewhere nobody is credited.
-    const uint8_t killer = combat::lastAttacker(dead[i]);
-    LOG_INFO("deaths: %08X is dead here (killer: slot %u): announcing it", dead[i], killer);
-    if (propose) propose(EventKind::ActorDead, ActorDeadEvent{dead[i], killer}.encode());
+    ActorDeadEvent ev{dead[i], combat::lastAttacker(dead[i])};
+    game::RefState st;
+    if (void* ref = game::findRef(dead[i]); ref && game::readRef(ref, st)) {
+      ev.hasPlace = true;
+      ev.place.cell = st.cellId;
+      ev.place.worldspace = st.worldspaceId;
+      for (int k = 0; k < 3; ++k) ev.place.pos[k] = st.pos[k];
+      ev.place.rot[0] = st.rotX;
+      ev.place.rot[2] = st.rotZ;
+    }
+    LOG_INFO("deaths: %08X is dead here (killer: slot %u) at (%.0f, %.0f, %.0f): announcing it", dead[i], ev.killer, ev.place.pos[0],
+             ev.place.pos[1], ev.place.pos[2]);
+    if (propose) propose(EventKind::ActorDead, ev.encode());
   }
 }
 
@@ -68,11 +85,18 @@ void SharedDeaths::enforce(uint64_t nowMs, uint8_t mySlot, uint32_t localDialogN
       killer = game::playerRef();
     else if (killerSlot != kNoSlot && puppetRefOf)
       killer = game::findRef(puppetRefOf(killerSlot));
+    // It falls where it fell in the world that announced it, when that is here too.
+    bool moved = false;
+    if (const auto f = fellAt_.find(refId); f != fellAt_.end() && samePlace(cur, f->second)) {
+      const float dx = f->second.pos[0] - cur.pos[0], dy = f->second.pos[1] - cur.pos[1], dz = f->second.pos[2] - cur.pos[2];
+      if (dx * dx + dy * dy + dz * dz > kMoveUnits * kMoveUnits) moved = game::moveRef(ref, f->second.pos, f->second.rot[2], 0.0f);
+    }
     const bool killed = game::killActor(ref, killer);
     if (killed || a.tries >= kMaxTries) {
       tracker_.settle(refId);
       attempts_.erase(refId);
     }
+    if (moved) LOG_INFO("deaths: %08X moved to where it fell in the other world", refId);
     LOG_INFO("deaths: %08X is dead in another world (killer: %s): %s", refId,
              killerSlot == kNoSlot ? "nobody" : (killerSlot == mySlot ? "us" : (killer ? "a teammate" : "a teammate not here")),
              killed ? "dead here too" : (a.tries >= kMaxTries ? "could not kill it here, giving up" : "could not kill it here yet"));
@@ -82,8 +106,10 @@ void SharedDeaths::enforce(uint64_t nowMs, uint8_t mySlot, uint32_t localDialogN
 void SharedDeaths::onEvent(const EventCommit& e, uint8_t mySlot) {
   ActorDeadEvent d;
   if (!ActorDeadEvent::decode(e.payload, d)) return;
-  if (tracker_.committed(d.refId, e.origin == mySlot, d.killer) && e.origin != mySlot)
+  if (tracker_.committed(d.refId, e.origin == mySlot, d.killer) && e.origin != mySlot) {
+    if (d.hasPlace) fellAt_[d.refId] = d.place;
     LOG_INFO("deaths: %08X died in slot %u's world", d.refId, e.origin);
+  }
 }
 
 void SharedDeaths::worldChanged() {
@@ -94,5 +120,6 @@ void SharedDeaths::worldChanged() {
 void SharedDeaths::reset() {
   tracker_.reset();
   attempts_.clear();
+  fellAt_.clear();
   lastScanAt_ = 0;
 }

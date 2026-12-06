@@ -135,15 +135,37 @@ struct QuestIdEvent {
 struct ActorDeadEvent {
   uint32_t refId = 0;
   uint8_t killer = 0;  // the player who landed the last hit (kNoSlot: none, or not known)
+  // Where it fell in the proposer's world (protocol 13): the other worlds kill their copy there,
+  // so the corpse lies in the same place for everyone.
+  bool hasPlace = false;
+  PropPlace place;
   std::vector<uint8_t> encode() const {
     ByteWriter w;
     w.u32(refId);
     w.u8(killer);
+    w.u8(hasPlace ? 1 : 0);
+    if (hasPlace) {
+      w.u32(place.cell);
+      w.u32(place.worldspace);
+      for (float v : place.pos) w.f32(v);
+      for (float v : place.rot) w.f32(v);
+    }
     return w.take();
   }
   static bool decode(const std::vector<uint8_t>& v, ActorDeadEvent& out) {
     ByteReader r(v);
-    return r.u32(out.refId) && r.u8(out.killer) && r.done();
+    uint8_t has = 0;
+    if (!(r.u32(out.refId) && r.u8(out.killer) && r.u8(has)) || has > 1) return false;
+    out.hasPlace = has != 0;
+    out.place = PropPlace{};
+    if (out.hasPlace) {
+      if (!(r.u32(out.place.cell) && r.u32(out.place.worldspace))) return false;
+      for (float& f : out.place.pos)
+        if (!r.f32(f)) return false;  // finite only
+      for (float& f : out.place.rot)
+        if (!r.f32(f)) return false;
+    }
+    return r.done();
   }
 };
 
@@ -425,6 +447,7 @@ inline constexpr uint16_t kSwimming = 0x0800;
 // PlayerState::flags.
 namespace pstate {
 inline constexpr uint8_t kPvp = 0x01;  // this player accepts PvP damage (and deals it to others who do)
+inline constexpr uint8_t kDowned = 0x02;  // down instead of dead (0.2.3): a teammate can help them up
 }  // namespace pstate
 
 // No weapon action (PlayerState / NpcPose ::weaponAction): otherwise an animation group index

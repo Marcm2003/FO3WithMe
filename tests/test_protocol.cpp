@@ -143,8 +143,29 @@ TEST_CASE("every message survives a round trip") {
   REQUIRE(ActorDeadEvent::decode(ad.encode(), ad2));
   CHECK(ad2.refId == 0x00004E6Fu);
   CHECK(ad2.killer == 2);
+  CHECK_FALSE(ad2.hasPlace);
   CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3, 4}, ad2));        // short
-  CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3, 4, 5, 6}, ad2));  // trailing bytes
+  CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3, 4, 5, 6}, ad2));  // not a place flag
+  CHECK_FALSE(ActorDeadEvent::decode({1, 2, 3, 4, 5, 0, 7}, ad2));  // trailing bytes
+
+  ActorDeadEvent fell{0x000B0732u, 1};
+  fell.hasPlace = true;
+  fell.place.worldspace = 0x0000003Cu;
+  fell.place.cell = 0x00001243u;
+  fell.place.pos[0] = -4339.5f;
+  fell.place.pos[2] = 12128.0f;
+  fell.place.rot[2] = 1.5f;
+  ActorDeadEvent fell2;
+  REQUIRE(ActorDeadEvent::decode(fell.encode(), fell2));
+  CHECK(fell2.hasPlace);
+  CHECK(fell2.place.worldspace == 0x0000003Cu);
+  CHECK(fell2.place.cell == 0x00001243u);
+  CHECK(fell2.place.pos[0] == -4339.5f);
+  CHECK(fell2.place.pos[2] == 12128.0f);
+  CHECK(fell2.place.rot[2] == 1.5f);
+  auto cut = fell.encode();
+  cut.pop_back();
+  CHECK_FALSE(ActorDeadEvent::decode(cut, fell2));
 
   DoorOpenEvent door{0x0002A1B3u, true};
   DoorOpenEvent door2;

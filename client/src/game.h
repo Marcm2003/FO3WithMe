@@ -218,6 +218,32 @@ bool restoreActor(void* ref);
 // True for the player's companions (SetPlayerTeammate).
 bool isPlayerTeammate(void* ref);
 
+// The actors the game runs AI for near the player that the last scan found in no cell's list
+// (a diagnostic: the scans reach them through the process lists).
+size_t actorsOutsideCells(uint32_t* out, size_t cap);
+
+// ——— Downed players (0.2.3) ———
+// An essential actor that would die goes down instead (Actor::Kill, life state 6) until its down
+// timer runs out; the AI takes it for dead meanwhile and nothing can kill it. A player marked
+// essential does the same, which is what a downed player is.
+inline constexpr uint32_t kLifeAlive = 0;
+inline constexpr uint32_t kLifeUnconscious = 3;    // SetUnconscious
+inline constexpr uint32_t kLifeRestrained = 5;     // SetRestrained (puppets)
+inline constexpr uint32_t kLifeEssentialDown = 6;  // an essential actor's "death"
+inline constexpr uint32_t kNoLifeState = 0xFFFFFFFFu;
+uint32_t lifeState(void* ref);
+// The local player's essential flag (on its TESNPC base): 1, 0, or -1 when there is no player.
+int playerEssential();
+// Never marks the form changed; the caller keeps it out of saves.
+bool setPlayerEssential(bool on);
+// Seconds left until an essential actor that is down gets up (-1 when it cannot be read).
+float downTime(void* ref);
+bool setDownTime(void* ref, float seconds);
+// Gets an essential actor that is down back up now, as its timer running out does.
+bool wakeEssential(void* ref);
+// What the SetUnconscious command does: collapses the actor (life state 3) or gets it up.
+bool setUnconscious(void* ref, bool on);
+
 // ——— Weapon actions ———
 // Whether a remote copy should play a weapon action it was told about: firing, reloading, a jam,
 // a throw; aiming only to end an automatic weapon's firing loop it is still playing.

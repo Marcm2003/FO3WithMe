@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <future>
 #include <map>
@@ -21,9 +22,11 @@
 #include "dev_multi.h"
 #include "dialogue.h"
 #include "doors.h"
+#include "downed.h"
 #include "fo3coop/game_files.h"
 #include "fo3coop/log.h"
 #include "fo3coop/net_client.h"
+#include "fo3coop/remote_tracker.h"
 #include "fo3coop/session.h"
 #include "fo3coop/version.h"
 #include "fo3coop/world_presence.h"
@@ -236,7 +239,7 @@ public:
       s.weaponState = p.weaponState;
       const float hp = game::playerHealthPct();
       s.health = hp < 0.0f ? uint8_t{255} : static_cast<uint8_t>(hp * 255.0f + 0.5f);
-      s.flags = pvpEnabled_ ? pstate::kPvp : uint8_t{0};
+      s.flags = static_cast<uint8_t>((pvpEnabled_ ? pstate::kPvp : 0) | (downed_.down() ? pstate::kDowned : 0));
       const auto action = game::lastWeaponAction(game::refIdOf(game::playerRef()));
       s.weaponAction = action.group;
       s.weaponActionSeq = action.seq;
@@ -273,6 +276,8 @@ public:
                  [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
     props_.frame(now, active && !inCutscene,
                  [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
+    downed_.frame(now, active, inCutscene, downedMates(p, inWorld), [this](uint8_t slot) { return teleportToTeammate(slot); },
+                  [this](uint8_t slot) { return playerNameOf(slot); }, [this](const std::string& text) { notify(text, 6.0f); });
     combatActive_ = active && puppetsEnabled_;
     {
       combat::View cv;
@@ -432,6 +437,18 @@ public:
                  s.cell, s.pos[0], s.pos[1], s.pos[2]);
       }
       puppets_.report();
+      {
+        uint32_t outside[8];
+        const size_t n = game::actorsOutsideCells(outside, 8);
+        std::string ids;
+        for (size_t i = 0; i < n; ++i) {
+          char buf[12];
+          std::snprintf(buf, sizeof buf, " %08X", outside[i]);
+          ids += buf;
+        }
+        if (ids != lastOutsideCells_) LOG_INFO("refs: actors near us in no cell list:%s", ids.empty() ? " none" : ids.c_str());
+        lastOutsideCells_ = ids;
+      }
       lastReport_ = now;
       frames_ = 0;
     }
@@ -440,12 +457,46 @@ public:
   // Puppets only with the save hook in place: without it they could be written into saves.
   void enablePuppets(bool on) { puppetsEnabled_ = on; }
 
-  // Right before the game writes a save (save hook): puppets must never end up in it.
+  // Right before the game writes a save (save hook): puppets must never end up in it, nor the
+  // essential flag that makes the player go down instead of dying.
   void beforeSave() {
     LOG_INFO("saving: removing puppets and releasing synced NPCs first");
     interact_.reset();
     npcs_.releaseAll();
     puppets_.despawnAll("saving");
+    downed_.beforeSave();
+  }
+  // Right after the save is written.
+  void afterSave() { downed_.afterSave(); }
+
+  // The other players as a downed player sees them (0.2.3).
+  std::vector<DownedMate> downedMates(const game::PlayerSnapshot& me, bool inWorld) const {
+    std::vector<DownedMate> mates;
+    for (const auto& [slot, s] : remote_) {
+      DownedMate m;
+      m.slot = slot;
+      m.down = (s.flags & pstate::kDowned) != 0;
+      m.crouching = (s.moveFlags & move::kSneaking) != 0;
+      MotionFrame f;
+      f.valid = true;
+      f.worldspace = s.worldspace;
+      f.cell = s.cell;
+      for (int i = 0; i < 3; ++i) f.pos[i] = s.pos[i];
+      m.sameSpace = inWorld && isSameSpace(f, me.worldspaceId, me.cellId, me.pos);
+      const float dx = s.pos[0] - me.pos[0], dy = s.pos[1] - me.pos[1], dz = s.pos[2] - me.pos[2];
+      m.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+      mates.push_back(m);
+    }
+    return mates;
+  }
+
+  bool teleportToTeammate(uint8_t slot) {
+    uint32_t worldspace = 0, cell = 0;
+    float pos[3] = {0, 0, 0};
+    float yaw = 0;
+    std::string name;
+    if (!puppets_.teleportTarget(slot, worldspace, cell, pos, yaw, name)) return false;
+    return game::teleportPlayerTo(worldspace, cell, pos, yaw);
   }
 
   void resetWorldState() {
@@ -459,6 +510,7 @@ public:
     deaths_.worldChanged();
     doors_.worldChanged();
     props_.worldChanged();
+    downed_.worldChanged();
     puppets_.worldChanged();
     quests_.reset();
     dialogue_.reset();
@@ -578,8 +630,11 @@ public:
     const auto prev = remote_.find(s.slot);
     if (prev == remote_.end()) {
       LOG_INFO("first state from slot %u", s.slot);
-    } else if ((prev->second.flags ^ s.flags) & pstate::kPvp) {
-      notify(playerNameOf(s.slot) + ((s.flags & pstate::kPvp) ? " turned PvP on." : " turned PvP off."));
+    } else {
+      if ((prev->second.flags ^ s.flags) & pstate::kPvp)
+        notify(playerNameOf(s.slot) + ((s.flags & pstate::kPvp) ? " turned PvP on." : " turned PvP off."));
+      if ((prev->second.flags ^ s.flags) & pstate::kDowned)
+        notify(playerNameOf(s.slot) + ((s.flags & pstate::kDowned) ? " is down! Crouch next to them to help them up." : " is back up."), 6.0f);
     }
     remote_[s.slot] = s;
     puppets_.onState(s, nowMs());
@@ -769,6 +824,7 @@ private:
   WorldPresence world_;
   game::PlayerSnapshot lastPlayer_;
   bool hasLastPlayer_ = false;
+  std::string lastOutsideCells_;
   std::optional<PendingTeleport> pendingTeleport_;
   ULONGLONG teleportDiagAt_ = 0;
   uint64_t frames_ = 0;
@@ -777,6 +833,7 @@ private:
   SharedDeaths deaths_;
   SharedDoors doors_;
   SharedProps props_;
+  Downed downed_;
   Quests quests_;
   Dialogue dialogue_;
   Interact interact_;
@@ -839,7 +896,15 @@ uint32_t __fastcall onSave(void* saveLoad, void* /*edx*/, void* name) {
       LOG_ERROR("before save: exception");
     }
   }
-  return gSaveNext(saveLoad, name);
+  const uint32_t result = gSaveNext(saveLoad, name);
+  if (gCoop && GetCurrentThreadId() == gMainThread) {
+    try {
+      gCoop->afterSave();
+    } catch (...) {
+      LOG_ERROR("after save: exception");
+    }
+  }
+  return result;
 }
 
 // Fallback while no frames run (minimised without bAlwaysActive, device lost, modal dialogs):

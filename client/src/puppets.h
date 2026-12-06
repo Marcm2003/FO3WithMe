@@ -114,6 +114,8 @@ private:
 
     // From PlayerState.
     bool pvp = false;
+    bool down = false;         // down instead of dead (pstate::kDowned)
+    bool appliedDown = false;  // the live actor is collapsed
     uint8_t health = 255;
 
     // Smoothed velocity fallback & live 3D head bone position.
