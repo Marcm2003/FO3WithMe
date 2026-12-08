@@ -4,7 +4,7 @@
 namespace fo3coop {
 
 // Bump on ANY change to what goes on the wire. Mismatched versions are refused at the handshake.
-inline constexpr uint16_t kProtocolVersion = 13;  // 13: downed players (PlayerState kDowned), ActorDead carries where it fell, PropMotion
+inline constexpr uint16_t kProtocolVersion = 14;  // 14: shared unlocks (EventKind::Lock)
 inline constexpr const char* kModVersion = FO3COOP_VERSION;
 
 inline constexpr uint16_t kDefaultPort = 7850;

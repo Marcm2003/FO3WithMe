@@ -178,6 +178,13 @@ TEST_CASE("every message survives a round trip") {
   CHECK_FALSE(DoorOpenEvent::decode({1, 2, 3, 4, 2}, door2));        // neither open nor closed
   CHECK_FALSE(DoorOpenEvent::decode({1, 2, 3, 4, 1, 0}, door2));     // trailing bytes
 
+  LockEvent lock{0x0001F0E3u};
+  LockEvent lock2;
+  REQUIRE(LockEvent::decode(lock.encode(), lock2));
+  CHECK(lock2.refId == 0x0001F0E3u);
+  CHECK_FALSE(LockEvent::decode({1, 2, 3}, lock2));                 // short
+  CHECK_FALSE(LockEvent::decode({1, 2, 3, 4, 0}, lock2));           // trailing bytes
+
   PropRestEvent prop;
   prop.refId = 0x0001D0DDu;  // Tire01
   prop.place.cell = 0x0000A1B2u;

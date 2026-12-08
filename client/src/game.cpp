@@ -93,6 +93,15 @@ constexpr uintptr_t kRefSetStartAnim = 0x004E8E80;       // thiscall void (ref, 
 constexpr uintptr_t kExtraClearAnimNote = 0x0040DF20;    // thiscall void (ExtraDataList*): drops extra 0x42
 constexpr uintptr_t kStrOpen = 0x00DB379C;               // "Open"
 constexpr uintptr_t kStrClose = 0x00DBB710;              // "Close"
+// Locks: what GetLocked / UnLock do (RE-NOTES "Locks").
+constexpr uintptr_t kRefGetLockData = 0x004E75F0;        // thiscall LockData* (ref): extra 0x2A, else the teleport door's (extra 0x2B)
+constexpr uintptr_t kLockSetLocked = 0x0041CD30;         // thiscall void (LockData*, bool): false also clears the forced-lock count
+constexpr uintptr_t kRefLockChanged = 0x004E8E10;        // thiscall void (ref): MarkAsModified(0x1000) on whichever ref holds the lock
+constexpr uintptr_t kTermIsUnlocked = 0x004A85A0;        // thiscall bool (BGSTerminal*, ref)
+constexpr uintptr_t kTermUnlock = 0x004A85E0;            // thiscall void (BGSTerminal*, ref)
+constexpr uintptr_t kTermResetTries = 0x004A8460;        // cdecl void (ref, bool)
+constexpr uintptr_t kLockFlags = 0x08;                   // LockData: bit 0 locked, bit 2 leveled
+constexpr uintptr_t kVtRefUpdateChanged = 0xC8;          // TESObjectREFR vtbl (0x004E6730), (1) after UnLock and SetScale
 constexpr uintptr_t kQuestSetRunning = 0x0055C690;       // thiscall void (TESQuest*, bool)
 constexpr uintptr_t kQuestSetStage = 0x0055C9C0;         // thiscall bool (TESQuest*, uint16_t)
 constexpr uintptr_t kQuestSetCompleted = 0x0055C6B0;     // thiscall void (TESQuest*, bool)
@@ -160,6 +169,8 @@ constexpr uint32_t kCapsFormId = 0x0000000F;
 
 // Form type IDs (FOSE GameForms.h).
 constexpr uint8_t kFormType_Activator = 0x15;
+constexpr uint8_t kFormType_Terminal = 0x17;
+constexpr uint8_t kFormType_Container = 0x1B;
 constexpr uint8_t kFormType_Armor = 0x18;
 constexpr uint8_t kFormType_Book = 0x19;
 constexpr uint8_t kFormType_Clothing = 0x1A;
@@ -323,6 +334,13 @@ using ExtraListFn = void(__thiscall*)(void* extraList);
 using CmdExecuteFn = bool(__cdecl*)(void* paramInfo, void* scriptData, void* thisObj, void* containingObj, void* scriptObj, void* eventList,
                                     double* result, uint32_t* opcodeOffsetPtr);
 using QuestBoolFn = void(__thiscall*)(void* quest, bool value);
+using RefPtrFn = void*(__thiscall*)(void* ref);
+using LockSetLockedFn = void(__thiscall*)(void* lock, bool locked);
+using RefVoidFn = void(__thiscall*)(void* ref);
+using RefU32Fn = void(__thiscall*)(void* ref, uint32_t value);
+using TermRefBoolFn = bool(__thiscall*)(void* terminal, void* ref);
+using TermRefFn = void(__thiscall*)(void* terminal, void* ref);
+using TermResetFn = void(__cdecl*)(void* ref, bool keep);
 using QuestSetStageFn = bool(__thiscall*)(void* quest, uint16_t stage);
 using QuestGetObjFn = void*(__thiscall*)(void* quest, uint32_t index);
 using ObjSetStatusFn = void(__thiscall*)(void* obj, uint32_t status);
@@ -795,6 +813,50 @@ size_t readCellDoorsUnsafe(DoorReading* out, size_t cap) {
     return n < cap;
   });
   return n;
+}
+
+// 1 locked, 0 unlocked, -1 no lock: GetLocked's reading, without its broken-lock and lockout cases
+// (a forced lock is still locked).
+int lockStateOf(uintptr_t r) {
+  const auto base = at<uintptr_t>(r, kRefBaseForm);
+  if (!base) return -1;
+  const uint8_t type = at<uint8_t>(base, kFormTypeID);
+  if (type != kFormType_Door && type != kFormType_Container && type != kFormType_Terminal) return -1;
+  if (const auto lock = reinterpret_cast<uintptr_t>(reinterpret_cast<RefPtrFn>(kRefGetLockData)(reinterpret_cast<void*>(r))))
+    return (at<uint8_t>(lock, kLockFlags) & 1) ? 1 : 0;
+  if (type != kFormType_Terminal) return -1;
+  return reinterpret_cast<TermRefBoolFn>(kTermIsUnlocked)(reinterpret_cast<void*>(base), reinterpret_cast<void*>(r)) ? 0 : 1;
+}
+
+size_t readCellLocksUnsafe(LockReading* out, size_t cap) {
+  size_t n = 0;
+  forEachLoadedRef([&](uintptr_t r, uint32_t id) {
+    const int state = lockStateOf(r);
+    if (state < 0) return true;
+    out[n++] = LockReading{id, state == 1};
+    return n < cap;
+  });
+  return n;
+}
+
+int lockStateUnsafe(void* ref) { return lockStateOf(reinterpret_cast<uintptr_t>(ref)); }
+
+// Cmd_UnLock_Execute (0x00527FB0) without its "as owner" argument.
+bool unlockRefUnsafe(void* ref) {
+  const auto r = reinterpret_cast<uintptr_t>(ref);
+  const auto base = at<uintptr_t>(r, kRefBaseForm);
+  if (!base) return false;
+  if (void* lock = reinterpret_cast<RefPtrFn>(kRefGetLockData)(ref)) {
+    reinterpret_cast<LockSetLockedFn>(kLockSetLocked)(lock, false);
+    reinterpret_cast<RefVoidFn>(kRefLockChanged)(ref);
+    auto** vtbl = *reinterpret_cast<void***>(ref);
+    reinterpret_cast<RefU32Fn>(vtbl[kVtRefUpdateChanged / 4])(ref, 1);
+    return true;
+  }
+  if (at<uint8_t>(base, kFormTypeID) != kFormType_Terminal) return false;
+  reinterpret_cast<TermRefFn>(kTermUnlock)(reinterpret_cast<void*>(base), ref);
+  reinterpret_cast<TermResetFn>(kTermResetTries)(ref, false);
+  return true;
 }
 
 // Loose objects that the physics moves: the things a player picks up, and the moveable statics
@@ -2263,6 +2325,9 @@ size_t readCellDeadGuarded(uint32_t* out, size_t cap) { GUARDED(readCellDeadUnsa
 size_t readCellDoorsGuarded(DoorReading* out, size_t cap) { GUARDED(readCellDoorsUnsafe(out, cap), size_t{0}) }
 uint8_t doorOpenStateGuarded(void* ref) { GUARDED(doorOpenStateUnsafe(ref), uint8_t{0}) }
 bool setDoorOpenGuarded(void* ref, bool open) { GUARDED(setDoorOpenUnsafe(ref, open), false) }
+size_t readCellLocksGuarded(LockReading* out, size_t cap) { GUARDED(readCellLocksUnsafe(out, cap), size_t{0}) }
+int lockStateGuarded(void* ref) { GUARDED(lockStateUnsafe(ref), -1) }
+bool unlockRefGuarded(void* ref) { GUARDED(unlockRefUnsafe(ref), false) }
 size_t readCellPropsGuarded(PropReading* out, size_t cap) { GUARDED(readCellPropsUnsafe(out, cap), size_t{0}) }
 bool placeRefGuarded(void* ref, const float* pos, const float* rot) { GUARDED(placeRefUnsafe(ref, pos, rot), false) }
 bool worldToScreenGuarded(const float* pt, float& x, float& y) { GUARDED(worldToScreenUnsafe(pt, x, y), false) }
@@ -2501,6 +2566,9 @@ size_t readCellDead(uint32_t* refIds, size_t maxCount) { return refIds && maxCou
 size_t readCellDoors(DoorReading* out, size_t maxCount) { return out && maxCount ? readCellDoorsGuarded(out, maxCount) : 0; }
 uint8_t doorOpenState(void* ref) { return ref ? doorOpenStateGuarded(ref) : uint8_t{0}; }
 bool setDoorOpen(void* ref, bool open) { return ref && setDoorOpenGuarded(ref, open); }
+size_t readCellLocks(LockReading* out, size_t maxCount) { return out && maxCount ? readCellLocksGuarded(out, maxCount) : 0; }
+int lockState(void* ref) { return ref ? lockStateGuarded(ref) : -1; }
+bool unlockRef(void* ref) { return ref && unlockRefGuarded(ref); }
 size_t readCellProps(PropReading* out, size_t maxCount) { return out && maxCount ? readCellPropsGuarded(out, maxCount) : 0; }
 bool placeRef(void* ref, const float pos[3], const float rot[3]) { return ref && pos && rot && placeRefGuarded(ref, pos, rot); }
 

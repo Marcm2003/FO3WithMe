@@ -8,6 +8,7 @@ add_library(fo3coop_fose SHARED
   src/downed.cpp
   src/game.cpp
   src/interact.cpp
+  src/locks.cpp
   src/native_ui.cpp
   src/npcs.cpp
   src/overlay.cpp

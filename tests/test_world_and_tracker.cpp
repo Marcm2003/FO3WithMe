@@ -4,6 +4,7 @@
 #include "fo3coop/death_sync.h"
 #include "fo3coop/door_sync.h"
 #include "fo3coop/downed.h"
+#include "fo3coop/lock_sync.h"
 #include "fo3coop/prop_sync.h"
 #include "fo3coop/quest_sync.h"
 #include "fo3coop/remote_tracker.h"
@@ -290,6 +291,69 @@ TEST_CASE("door tracker: another save, a new session, and refs every world share
   CHECK_FALSE(scanOne(t, 0xFF000ABCu, kClosed, 0));
   CHECK_FALSE(scanOne(t, 0xFF000ABCu, kOpen, 500));
   CHECK_FALSE(scanOne(t, 0, kOpen, 500));
+}
+
+namespace {
+constexpr uint32_t kSafe = 0x0001F0E3u;
+
+// One scan that sees only `refId`.
+bool scanLock(LockTracker& t, uint32_t refId, bool locked) {
+  const bool announce = t.observe(refId, locked);
+  t.endScan();
+  return announce;
+}
+}  // namespace
+
+TEST_CASE("lock tracker: a lock someone opens here is announced once") {
+  LockTracker t;
+  CHECK_FALSE(scanLock(t, kSafe, true));    // it loads locked: only noted
+  CHECK_FALSE(scanLock(t, kSafe, true));
+  CHECK(scanLock(t, kSafe, false));         // picked: announce
+  CHECK_FALSE(scanLock(t, kSafe, false));   // once
+  CHECK(t.committed(kSafe));                // our own, back from the server
+  CHECK(t.pending().count(kSafe) == 1);     // checked once, settles at once here
+  CHECK_FALSE(t.committed(kSafe));          // twice is no news
+  CHECK(t.unlocked(kSafe));
+}
+
+TEST_CASE("lock tracker: only unlocks travel") {
+  LockTracker t;
+  CHECK_FALSE(scanLock(t, kSafe, false));   // loads unlocked
+  CHECK_FALSE(scanLock(t, kSafe, true));    // a script locks it here: not announced
+  CHECK_FALSE(scanLock(t, kSafe, true));
+  CHECK(scanLock(t, kSafe, false));         // then someone opens it: announced
+}
+
+TEST_CASE("lock tracker: what loads unlocked, or we unlock for an event, is nobody's doing") {
+  LockTracker t;
+  CHECK(t.committed(kSafe));                // someone unlocked it elsewhere
+  CHECK_FALSE(scanLock(t, kSafe, true));    // it loads locked here: noted, still to open
+  CHECK(t.pending().count(kSafe) == 1);
+  t.settle(kSafe);                          // we unlocked it
+  CHECK_FALSE(scanLock(t, kSafe, false));   // our doing: not announced again
+  CHECK_FALSE(scanLock(t, 0x0003BEEFu, false));  // loads unlocked: never announced
+}
+
+TEST_CASE("lock tracker: a lock that unloads, another save, a new session") {
+  LockTracker t;
+  CHECK_FALSE(scanLock(t, kSafe, true));
+  t.endScan();                              // a scan without it: it unloaded
+  CHECK_FALSE(scanLock(t, kSafe, false));   // it loads unlocked (a cell reset, say): not announced
+
+  CHECK(t.committed(kSafe));
+  t.settle(kSafe);
+  t.worldChanged();                         // another save: it may be locked in it
+  CHECK(t.pending().count(kSafe) == 1);
+  CHECK(t.unlocked(kSafe));
+
+  t.reset();                                // a new session
+  CHECK(t.pending().empty());
+  CHECK_FALSE(t.unlocked(kSafe));
+
+  CHECK_FALSE(t.committed(0xFF000ABCu));    // made at run time: not every world has it
+  CHECK_FALSE(scanLock(t, 0xFF000ABCu, true));
+  CHECK_FALSE(scanLock(t, 0xFF000ABCu, false));
+  CHECK_FALSE(t.committed(0x14u));          // the player
 }
 
 namespace {

@@ -89,7 +89,7 @@ enum class EventKind : uint16_t {
   Test = 0,  // bots and tests
   QuestStage = 1,
   DoorOpen = 2,
-  Lock = 3,
+  Lock = 3,  // unlocked for good (LockEvent)
   RefEnabled = 4,
   Container = 5,
   RefCreated = 6,
@@ -187,6 +187,21 @@ struct DoorOpenEvent {
     if (!(r.u32(out.refId) && r.u8(open) && r.done()) || open > 1) return false;
     out.open = open != 0;
     return true;
+  }
+};
+
+// EventKind::Lock: this door, container or terminal was unlocked in the proposer's world, so it is
+// unlocked for everyone (lock_sync.h). Only unlocks travel: nothing is locked again.
+struct LockEvent {
+  uint32_t refId = 0;
+  std::vector<uint8_t> encode() const {
+    ByteWriter w;
+    w.u32(refId);
+    return w.take();
+  }
+  static bool decode(const std::vector<uint8_t>& v, LockEvent& out) {
+    ByteReader r(v);
+    return r.u32(out.refId) && r.done();
   }
 };
 

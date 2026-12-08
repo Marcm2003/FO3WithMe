@@ -164,6 +164,21 @@ uint8_t doorOpenState(void* ref);
 // way. Only for a loaded door.
 bool setDoorOpen(void* ref, bool open);
 
+// ——— Locks ———
+struct LockReading {
+  uint32_t refId = 0;
+  bool locked = false;
+};
+// The locks in the loaded cells around the player: doors and containers with a lock (a load door
+// without one of its own reads the door at the other end), and terminals (locked until hacked).
+// Returns how many were written.
+size_t readCellLocks(LockReading* out, size_t maxCount);
+// 1 locked, 0 unlocked, -1 no lock on this reference.
+int lockState(void* ref);
+// What the Unlock command does: clears the lock (or marks the terminal hacked) and records the
+// change for the save. False when the reference has no lock.
+bool unlockRef(void* ref);
+
 // ——— Props ———
 struct PropReading {
   uint32_t refId = 0;

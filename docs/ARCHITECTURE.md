@@ -156,7 +156,7 @@ with the grant, so the new owner starts from where the actor was.
 ### World events are idempotent state assignments
 
 Every replicated world change is written as *"X is now Y"*, never *"change X by Δ"*:
-`QuestStage(quest, stage)`, `DoorOpen(ref, true)`, `Lock(ref, level, locked)`,
+`QuestStage(quest, stage)`, `DoorOpen(ref, true)`, `Lock(ref)` (unlocked for good),
 `RefDisabled(ref)`, `Container(ref, full contents)`, `RefCreated(netId, base, cell, pos)`,
 `ActorDead(ref)`, `PropRest(ref, cell, pos, rot)`. Applying an event twice, or applying one the snapshot already contained, is
 harmless. That is what makes snapshot + replay safe with events still in flight, and what makes

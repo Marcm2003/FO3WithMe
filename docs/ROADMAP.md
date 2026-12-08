@@ -91,8 +91,12 @@ keep it true: update it in every release commit.
 
 ## 0.2.4 — in progress
 
-- [ ] Locks: a door, container or safe that someone unlocks (lockpick, key, terminal) is unlocked
-      in every world; what is inside stays each player's own
+- [x] Locks: a door, container, safe or terminal that someone unlocks (lockpick, key, hacking, a
+      terminal or script) is unlocked in every world as soon as it opens, the way the `Unlock`
+      command does (`Lock` world events, protocol 14); what is inside stays each player's own.
+      Only unlocks travel: nothing is locked again for a teammate
+- [ ] In game: a safe the guest picks opens for the host; a terminal the host hacks is open for
+      the guest; a door opened with a key
 - [ ] Dragged corpses (from 0.2.2): check in game whether a ragdoll's reference position follows
       it, then share corpses like props
 - [ ] Leveled NPCs look different in each save (each save picked its own raider): the host's pick
@@ -189,7 +193,7 @@ world, in containers and on corpses, so bobbleheads, unique weapons and skill bo
 everyone. The state of the world is what is shared: doors, locks, deaths, where things lie.
 
 - [x] Doors (open/close) (0.2.2)
-- [ ] Locks and lockpicking, terminals unlocking things
+- [x] Locks and lockpicking, terminals unlocking things (0.2.4)
 - [ ] Runtime-created refs with net ids (spawns, dropped items, placed mines)
 - [ ] Audits for cell state + repair
 - [ ] Checklist: two players loot the same room → each finds every item once; nothing a

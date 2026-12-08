@@ -234,6 +234,23 @@ RE, 2026-12-05. `GetOpenState` eval `0x00511BD0` and `Cmd_SetOpenState_Execute` 
 
 The Vault 101 gear door is an activator (`VaultGearDoor` `0x000201E6`, model `VGearDoor01.NIF`, script `VaultDoorSCRIPT` `0x000685E6`: `Activate` unless the action ref is the player), so it has an open state and `SetOpenState` opens it.
 
+### Shared locks (`client/src/locks.cpp`)
+
+RE, 2026-12-08. `GetLocked` eval `0x0050F380`, `GetLockLevel` eval `0x0050F430` and `Cmd_UnLock_Execute` `0x00527FB0` (from the command table, `tools/re/cmdtable.py`).
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `TESObjectREFR::GetLockData` | `0x004E75F0` | thiscall, `LockData*` | RE: extra `0x2A` (`0x0040A9F0`, `ExtraLock`, data at `+0x0C`); without one, the same on the door at the other end of extra `0x2B` (`0x0040AAC0`, `ExtraTeleport`, its data's `+0x00` is that door). So a load door can carry its lock on the far side |
+| `LockData` | | layout | RE: `+0x00` `u8` level (`0x0041CCC0` adds the leveled bonus when flag `4` is set, at most 99), `+0x04` key (FOSE), `+0x08` flags (`1` locked, `4` leveled), `+0x0C` forced attempts (`0x0041CD50`: broken once it reaches 1, or 2 with the perk entry point `0x20`) |
+| `LockData::SetLocked(bool)` | `0x0041CD30` | thiscall, `ret 4` | RE: true sets flag `1`; false clears it and the forced attempts |
+| Lock changed | `0x004E8E10` | thiscall `(ref)` | RE: `MarkAsModified(0x1000)` (`vtbl+0x48`) on whichever ref holds the lock, this one or the teleport door |
+| `TESObjectREFR` `vtbl+0xC8` | `0x004E6730` | thiscall `(ref, bool)` | RE: `UnLock` and `SetScale` call it with `1` after the change; it passes it on to the ref's parent and to `0x00455C50` |
+| `BGSTerminal` unlocked | `0x004A85A0` | thiscall `(terminal, ref)`, bool | RE: the ref's terminal state byte (`0x0040BC20`): `0xFE` unlocked, `0xFF` as the base says (flag `2` at `+0x99`), anything else locked |
+| `BGSTerminal` unlock | `0x004A85E0` | thiscall `(terminal, ref)` | RE: writes `0xFF` (when the base is unlocked) or `0xFE` through `0x004112D0`; `UnLock` follows it with `0x004A8460(ref, 0)` (cdecl: clears the hacking tries, `MarkAsModified(0x80000000)`) |
+| `UnLock` body | `0x00527FF5..0x00528053` | code | RE: `GetLockData`; with one, `SetLocked(false)`, `0x004E8E10`, the owner part when its argument is set, and `vtbl+0xC8(1)`; without one, a terminal (`TERM` `0x17`) is unlocked as above. The plugin does the same without the owner part |
+
+`GetLocked` also reads a broken lock as locked and, for a terminal, a lockout (`0x00774660(player, ref) == 2`). The plugin only shares the lock flag and the terminal's unlocked state: a lockout or a broken lock stays each player's own.
+
 ### Equipping puppets (`client/src/game.cpp`)
 
 RE, 2026-12-08, after the 0.2.2 session in Megaton: a puppet kept the bat in its hands for ten
