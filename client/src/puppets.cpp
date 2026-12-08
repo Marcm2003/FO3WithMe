@@ -21,6 +21,14 @@ constexpr uint64_t kDrawHoldMs = 1500;
 constexpr uint64_t kActionHoldMs = 4500;
 constexpr uint8_t kMaxAimLogs = 12;
 constexpr uint8_t kMaxActionLogs = 60;
+constexpr uint8_t kMaxShotLogs = 20;
+constexpr uint8_t kMaxLostLogs = 30;
+// An automatic weapon's player sends its firing loop once: its copy fires on its own meanwhile.
+constexpr uint64_t kLoopShotMs = 100;
+
+bool isAttackGroup(uint32_t g) { return g >= game::anim::kAttackFirst && g <= game::anim::kAttackLast; }
+bool isAttackLoop(uint32_t g) { return g >= game::anim::kAttackLoopFirst && g <= game::anim::kAttackLoopLast; }
+bool runningState(int state) { return state != -1 && state != 0 && state != 3; }
 constexpr uint8_t kMaxWeaponFixes = 3;
 // While the weapon is out, check it this often: a player who keeps it out never draws again, so a
 // weapon the engine puts away (a respawn, a 3D reload) would stay away. Fixes spent, try again after
@@ -225,6 +233,17 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     // The pose follows the weapon: an idle or walk started before a draw is the one without it, and
     // holds the weapon where its holster is (a pistol at the waist, a bat through the body) until it
     // is picked again. Not during the draw itself, and once per mismatch.
+    // Still ours but stopped: a hit can stop it, and with nothing else playing the body stands in its
+    // bind pose (arms out).
+    uint8_t slotGroup = 0xFF;
+    const int slotState = game::animSlotState(ref, game::animSlotOf(p.appliedAnim), slotGroup);
+    const bool stopped = !lost && seq != nullptr && seq == p.playedSeq && slotState == 0;
+    if (stopped) lost = true;
+    if (lost && p.lostLogs < kMaxLostLogs) {
+      ++p.lostLogs;
+      LOG_INFO("puppet %s: anim %u %s (its slot plays group %u, state %d): playing it again", p.name.c_str(), p.appliedAnim,
+               stopped ? "stopped" : "replaced", slotGroup, slotState);
+    }
     uint16_t playing = 0, wanted = 0;
     if (!lost && !p.weaponDiagAt && !p.weaponAnimPending && game::animVariantStale(ref, p.appliedAnim, playing, wanted)) {
       const uint32_t mismatch = (static_cast<uint32_t>(playing) << 16) | wanted;
@@ -343,13 +362,28 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     uint16_t slotId = 0xFFFF;
     const int state = game::weaponSlot(ref, slotId);
     const uint32_t group = slotId & 0xFFu;
-    const bool running = state != -1 && state != 0 && state != 3;
+    const bool running = runningState(state);
     const bool aiming = running && (group == game::anim::kAim || group == game::anim::kAimIS);
+    // Up and down: the aim's variants beside it, weighted by the pitch every frame below.
+    if (aiming) {
+      uint8_t up = 0xFF, down = 0xFF;
+      const int upState = game::animSlotState(ref, 5, up);
+      const int downState = game::animSlotState(ref, 6, down);
+      if (up != group + 1 || down != group + 2 || !runningState(upState) || !runningState(downState)) {
+        const int n = game::playAimVariants(ref, group);
+        if (p.aimLogs < kMaxAimLogs) {
+          ++p.aimLogs;
+          LOG_INFO("puppet %s: aim up/down were %u (state %d) and %u (state %d): %d played", p.name.c_str(), up, upState, down,
+                   downState, n);
+        }
+      }
+    }
     const bool drawing = running && group == game::anim::kEquip && nowMs - p.actionStartedAt < kDrawHoldMs;
     const bool acting = running && group >= game::anim::kAttackFirst && group <= game::anim::kWeaponActionLast &&
                         nowMs - p.actionStartedAt < kActionHoldMs;
     if (!aiming && !drawing && !acting) {
       const bool ok = game::playAnimGroup(ref, game::anim::kAim, 2);
+      if (ok) game::playAimVariants(ref, game::anim::kAim);
       if (p.aimLogs < kMaxAimLogs) {
         ++p.aimLogs;
         uint16_t nowId = 0xFFFF;
@@ -358,6 +392,16 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
                  state, game::animIdFor(ref, game::anim::kAim), ok ? "played" : "REFUSED", nowId, nowState);
       }
     }
+  }
+
+  // An automatic weapon keeps firing while its loop plays.
+  if (p.nextShotAt && nowMs >= p.nextShotAt) {
+    uint8_t g = 0xFF;
+    const int st = game::animSlotState(ref, 4, g);
+    if (p.appliedAlert && g == p.playedAction && isAttackLoop(g) && runningState(st) && game::fireWeapon(ref) == 1)
+      p.nextShotAt = nowMs + kLoopShotMs;
+    else
+      p.nextShotAt = 0;
   }
 
   // Firing, reloading, a jam: what the player's weapon just did, once per start, weapon in hand.
@@ -374,6 +418,17 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
       if (ok) {
         p.playedAction = p.weaponAction;
         p.actionStartedAt = nowMs;
+        game::playAimVariants(ref, p.weaponAction);
+        // The shot itself: bullet, tracer, muzzle flash. A puppet's shots hurt nobody (the hit
+        // filter drops them): what the player hit is decided in the player's own world.
+        if (isAttackGroup(p.weaponAction)) {
+          const int fired = game::fireWeapon(ref);
+          p.nextShotAt = fired == 1 && isAttackLoop(p.weaponAction) ? nowMs + kLoopShotMs : 0;
+          if (fired != 0 && p.shotLogs < kMaxShotLogs) {
+            ++p.shotLogs;
+            LOG_INFO("puppet %s: %s with %08X", p.name.c_str(), fired == 1 ? "fired" : "could not fire now", game::actorWeaponInHand(ref));
+          }
+        }
       }
     }
     if (wanted && p.actionLogs < kMaxActionLogs) {
@@ -385,6 +440,9 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
                state);
     }
   }
+
+  // Up or down with the player's look (the puppet's pitch), every frame, as the high process does.
+  if (p.appliedAlert && !p.weaponAnimPending && p.talkingNpcId == 0) game::updateAimBlend(ref);
 }
 
 void Puppets::despawn(uint8_t slot, Puppet& p, const char* why) {
@@ -423,6 +481,9 @@ void Puppets::resetApplied(Puppet& p) {
   p.drawnBone.clear();
   p.aimLogs = 0;
   p.actionLogs = 0;
+  p.nextShotAt = 0;
+  p.shotLogs = 0;
+  p.lostLogs = 0;
   p.weaponDiagAt = 0;
   p.weaponCheckAt = 0;
   p.weaponFixes = 0;

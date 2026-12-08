@@ -78,7 +78,13 @@ keep it true: update it in every release commit.
       equip action the idle's sequence, and no shot or reload was ever sent. Fixed, and a puppet
       with its weapon out now aims once a draw, shot or reload is over
 - [ ] A teammate's shots: the sound and the bullets (seen 2026-12-08: neither shows); the shot
-      animation is sent again since the fix above
+      animation is sent again since the fix above. The puppet now fires its gun for real with the
+      engine's own shot (`TESObjectWEAP::Fire`), automatic weapons again every 100 ms while their
+      loop plays; its bullets hurt nobody (the hit filter drops a puppet's hits). Not checked in game
+- [ ] A teammate aims up and down: the aim's Up and Down variants play beside it and are weighted by
+      the puppet's pitch, as the high process does. Not checked in game
+- [ ] A teammate under fire sometimes stood in a T-pose (2026-12-08): an animation of ours that
+      stops is now played again like one the engine replaces. Not checked in game
 - [ ] Objects move for everyone while they move: the world where someone carries, pushes or knocks
       an object over streams it about 20 times a second (`PropMotion`, protocol 13), and the other
       worlds show it following, instead of jumping once it rests

@@ -120,6 +120,17 @@ constexpr uintptr_t kFindNodeByCStr = 0x00AAB350;        // cdecl NiAVObject* (N
 constexpr uintptr_t kNiAVParent = 0x18;                  // NiAVObject: NiNode* parent
 constexpr uintptr_t kVtNiNodeAttachChild = 0xDC;         // NiNode vtbl: thiscall void (NiNode*, NiAVObject* child, bool firstFree); takes the child from its old parent
 constexpr uintptr_t kActorWeaponBoneMoved = 0x007092C0;  // thiscall void (Actor*): what the engine runs after moving the bone
+// Firing: what the FireWeapon command (0x0052F2B0) and an actor's attack "Hit" key (0x0071F05F, for
+// animation types 3..12) run. Projectile, muzzle flash; for an actor, aimed down its projectile node.
+constexpr uintptr_t kWeaponFire = 0x004BE1A0;            // thiscall void (TESObjectWEAP*, TESObjectREFR* shooter)
+constexpr uintptr_t kInTaskThread = 0x00724400;          // bool (): FireWeapon queues the shot instead when true
+constexpr uintptr_t kWeaponAnimType = 0xF4;              // TESObjectWEAP: u8 animation type (0 h2h, 1/2 melee, 3..9 guns, 10..12 thrown and mines)
+// Aiming up and down: HighProcess keeps the weapon slot's and the two after it's sequences (the
+// group's Up and Down variants, sequence types 5 and 6) and weights them by the actor's pitch
+// (rotX: up below 0) in vtbl+0x424 (0x007553C0), from its update (0x0075B7D1).
+constexpr uintptr_t kHighProcAimSeqs = 0x1C4;            // BSAnimGroupSequence*[3]: weapon slot, up, down
+constexpr uintptr_t kVtHighProcAimBlend = 0x424;
+constexpr uintptr_t kHighProcAimBlend = 0x007553C0;      // thiscall void (HighProcess*, Actor*)
 constexpr uintptr_t kVtIsDead = 0x22C;   // Actor vtbl: thiscall bool (Actor*, bool dyingOnly)
 constexpr uintptr_t kVtModAV = 0x3A8;    // Actor vtbl: thiscall void (Actor*, uint32_t av, float delta, Actor* attacker)
 constexpr uintptr_t kActorTeammate = 0x181;  // uint8_t: SetPlayerTeammate (RE: GetPlayerTeammate eval 0x005135E0)
@@ -1438,6 +1449,74 @@ bool moveWeaponBoneUnsafe(void* ref, const char* boneName) {
   return at<void*>(reinterpret_cast<uintptr_t>(bone), kNiAVParent) == parent;
 }
 
+int sequenceStateOf(uintptr_t seq) { return seq ? static_cast<int>(at<uint32_t>(seq, kSequenceState)) : -1; }
+
+// The state of what the group's slot plays (-1 nothing) and its group (0xFF nothing).
+int animSlotStateUnsafe(void* ref, uint32_t slot, uint8_t& group) {
+  group = 0xFF;
+  if (slot > 7 || !cast(ref, kTD_TESObjectREFR, kTD_Actor)) return -1;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  const auto animData = reinterpret_cast<uintptr_t>(reinterpret_cast<RefGetAnimDataFn>(vtbl[0x1E4 / 4])(ref));
+  if (!animData) return -1;
+  const auto seq = at<uintptr_t>(animData, kAnimDataSequences + 4 * slot);
+  if (!seq) return -1;
+  group = static_cast<uint8_t>(at<uint16_t>(animData, kAnimDataAnimIds + 2 * slot) & 0xFFu);
+  return sequenceStateOf(seq);
+}
+
+// Plays the group's Up and Down variants (the next two groups, sequence types 5 and 6), as aiming and
+// firing up or down blend them in. No anim action: they only shape the weapon slot's pose.
+int playAimVariantsUnsafe(void* ref, uint32_t groupId) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || groupId + 2 >= kAnimGroupCount) return 0;
+  if (animSequenceType(groupId) != kSeqTypeWeapon || animSequenceType(groupId + 1) != 5 || animSequenceType(groupId + 2) != 6) return 0;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  void* animData = reinterpret_cast<RefGetAnimDataFn>(vtbl[0x1E4 / 4])(ref);
+  if (!animData) return 0;
+  int played = 0;
+  for (uint32_t g = groupId + 1; g <= groupId + 2; ++g) {
+    const uint16_t animId = reinterpret_cast<ActorGetAnimGroupFn>(kActorGetAnimGroup)(actor, g, 0, 0, 0);
+    if (animId == 0xFF || (animId & 0xFFu) != g) continue;
+    reinterpret_cast<AnimDataPlayFn>(kAnimDataPlayAnim)(animData, animId, 2, -1, -1);
+    ++played;
+  }
+  return played;
+}
+
+// What the high process's update does last: hand it the weapon slot and its Up and Down variants,
+// then weight them by the pitch.
+bool updateAimBlendUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  const auto proc = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kActorProcess);
+  if (!proc) return false;
+  const auto procVtbl = *reinterpret_cast<uintptr_t* const*>(proc);
+  if (procVtbl[kVtHighProcAimBlend / 4] != kHighProcAimBlend) return false;  // not a high process
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  const auto animData = reinterpret_cast<uintptr_t>(reinterpret_cast<RefGetAnimDataFn>(vtbl[0x1E4 / 4])(ref));
+  if (!animData) return false;
+  for (uint32_t i = 0; i < 3; ++i)
+    refAt<uintptr_t>(proc, kHighProcAimSeqs + 4 * i) = at<uintptr_t>(animData, kAnimDataSequences + 4 * (kSeqTypeWeapon + i));
+  reinterpret_cast<void(__thiscall*)(void*, void*)>(kHighProcAimBlend)(reinterpret_cast<void*>(proc), actor);
+  return true;
+}
+
+// Fires the weapon in the actor's hands once, as its attack's "Hit" key does: guns only (no melee,
+// no grenades or mines). 1 fired, 0 not a gun, -1 not now.
+int fireWeaponUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return -1;
+  const auto proc = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kActorProcess);
+  const auto entry = proc ? at<uintptr_t>(proc, kProcWeaponEntry) : 0;
+  const auto weapon = entry ? at<uintptr_t>(entry, 0x08) : 0;
+  if (!weapon || at<uint8_t>(weapon, 4) != 0x28) return 0;
+  const uint8_t type = at<uint8_t>(weapon, kWeaponAnimType);
+  if (type < 3 || type > 9) return 0;
+  if (reinterpret_cast<bool(__cdecl*)()>(kInTaskThread)()) return -1;
+  reinterpret_cast<void(__thiscall*)(void*, void*)>(kWeaponFire)(reinterpret_cast<void*>(weapon), ref);
+  return 1;
+}
+
 // The anim the engine would play for the group now (the variant follows the weapon), 0xFFFF none.
 uint16_t animIdForUnsafe(void* ref, uint32_t groupId) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
@@ -2032,6 +2111,10 @@ bool weaponSlotBoneMoveGuarded(void* ref, char* bone, size_t cap, float& atSec) 
   GUARDED(weaponSlotBoneMoveUnsafe(ref, bone, cap, atSec), false)
 }
 bool moveWeaponBoneGuarded(void* ref, const char* bone) { GUARDED(moveWeaponBoneUnsafe(ref, bone), false) }
+int animSlotStateGuarded(void* ref, uint32_t slot, uint8_t& group) { GUARDED(animSlotStateUnsafe(ref, slot, group), -1) }
+int playAimVariantsGuarded(void* ref, uint32_t g) { GUARDED(playAimVariantsUnsafe(ref, g), 0) }
+bool updateAimBlendGuarded(void* ref) { GUARDED(updateAimBlendUnsafe(ref), false) }
+int fireWeaponGuarded(void* ref) { GUARDED(fireWeaponUnsafe(ref), -1) }
 bool animVariantStaleGuarded(void* ref, uint32_t g, uint16_t& playing, uint16_t& wanted) {
   GUARDED(animVariantStaleUnsafe(ref, g, playing, wanted), false)
 }
@@ -2411,6 +2494,14 @@ bool weaponSlotBoneMove(void* ref, std::string& bone, float& atSec) {
   return ok;
 }
 bool moveWeaponBone(void* ref, const std::string& bone) { return ref && !bone.empty() && moveWeaponBoneGuarded(ref, bone.c_str()); }
+int animSlotState(void* ref, uint32_t slot, uint8_t& group) {
+  group = 0xFF;
+  return ref ? animSlotStateGuarded(ref, slot, group) : -1;
+}
+uint32_t animSlotOf(uint32_t groupId) { return animSequenceType(groupId); }
+int playAimVariants(void* ref, uint32_t groupId) { return ref ? playAimVariantsGuarded(ref, groupId) : 0; }
+bool updateAimBlend(void* ref) { return ref && updateAimBlendGuarded(ref); }
+int fireWeapon(void* ref) { return ref ? fireWeaponGuarded(ref) : -1; }
 bool animVariantStale(void* ref, uint32_t groupId, uint16_t& playing, uint16_t& wanted) {
   playing = wanted = 0;
   return ref && animVariantStaleGuarded(ref, groupId, playing, wanted);

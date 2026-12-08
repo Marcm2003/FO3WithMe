@@ -30,6 +30,7 @@ inline constexpr uint32_t kUnequip = 25;
 inline constexpr uint32_t kAttackFirst = 26;  // AttackLeft; the weapon actions run to JamK (163)
 inline constexpr uint32_t kAttackLoopFirst = 74;  // AttackLoop .. AttackLoopISDown (79)
 inline constexpr uint32_t kAttackLoopLast = 79;
+inline constexpr uint32_t kAttackLast = 96;  // AttackRightPower; then mines (97) and throws (109)
 inline constexpr uint32_t kReloadA = 142;
 inline constexpr uint32_t kWeaponActionLast = 163;  // JamK
 inline constexpr uint32_t kTalking = 166;
@@ -204,6 +205,19 @@ bool weaponSlotBoneMove(void* ref, std::string& bone, float& atSec);
 bool moveWeaponBone(void* ref, const std::string& bone);
 // The bone the "Weapon" bone hangs from now, "" without 3D.
 std::string weaponBoneParent(void* ref);
+// The slot (sequence type) a group plays in: 0 idle, 1 movement, 4 weapon, 5 and 6 its Up and Down.
+uint32_t animSlotOf(uint32_t groupId);
+// What a slot plays: -1 nothing, else its state (0 inactive, 1 animating, 2 easing in, 3 easing
+// out), and its group in `group`.
+int animSlotState(void* ref, uint32_t slot, uint8_t& group);
+// Aiming and firing up or down: a weapon-slot group's Up and Down variants play beside it, and the
+// high process weights the three by the actor's pitch. Plays the variants (how many started).
+int playAimVariants(void* ref, uint32_t groupId);
+// Weights the weapon slot and its variants by the actor's pitch now, as the high process does.
+bool updateAimBlend(void* ref);
+// Fires the gun in the actor's hands once: the projectile and muzzle flash its attack's "Hit" key
+// makes. 1 fired, 0 not a gun (melee, grenades and mines are left out), -1 not now.
+int fireWeapon(void* ref);
 bool isWeaponForm(uint32_t formId);
 
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.

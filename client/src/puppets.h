@@ -111,6 +111,9 @@ private:
     uint64_t boneMoveAt = 0;
     std::string drawnBone;         // where a drawn weapon's bone belongs (the last draw's "prn:")
     uint8_t aimLogs = 0;           // aim lines logged since the spawn (capped)
+    uint64_t nextShotAt = 0;       // an automatic weapon's next shot while its firing loop plays
+    uint8_t shotLogs = 0;
+    uint8_t lostLogs = 0;
     uint8_t actionLogs = 0;        // weapon action lines logged since the spawn (capped)
     uint8_t weaponFixes = 0;     // draws again since the weapon was last seen right
     uint64_t weaponFixedAt = 0;
