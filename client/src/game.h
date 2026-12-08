@@ -78,6 +78,7 @@ struct RefState {
   uint32_t worldspaceId = 0;
   float pos[3] = {0, 0, 0};
   float rotX = 0;
+  float rotY = 0;
   float rotZ = 0;
   bool disabled = false;
   bool loaded = false;  // has its 3D: in a cell the game keeps loaded around us
@@ -112,7 +113,8 @@ bool unpreparePuppet(void* ref);
 // Disable + MarkForDelete: gone from view now, and from the world when its cell unloads.
 bool removeRef(void* ref);
 
-// Equipment on a puppet actor.
+// Equipment on a puppet actor, applied at once (not through the process's equip queue). A weapon
+// taken off also leaves the inventory.
 bool equipActorItem(void* ref, uint32_t itemFormId);
 bool unequipActorItem(void* ref, uint32_t itemFormId);
 
@@ -174,6 +176,8 @@ size_t readCellDead(uint32_t* refIds, size_t maxCount);
 
 // The weapon its high process holds (the one its animations follow), or 0. Puppets only.
 uint32_t actorWeaponInHand(void* ref);
+// Actor::IsWeaponOut: drawn, as the engine sees it.
+bool actorWeaponOut(void* ref);
 bool isWeaponForm(uint32_t formId);
 
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.

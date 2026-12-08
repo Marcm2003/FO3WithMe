@@ -84,6 +84,20 @@ TEST_CASE("motion: heading turns the short way across +-pi") {
   CHECK(std::fabs(std::fabs(f.yaw) - kPi) < 0.01f);  // through pi, not through 0
 }
 
+TEST_CASE("motion: roll turns the short way too (props)") {
+  MotionBuffer mb(100, 250);
+  MotionSample a = at(0, 0);
+  a.roll = kPi - 0.1f;
+  MotionSample b = at(100, 0);
+  b.roll = -kPi + 0.1f;
+  mb.push(a, 0);
+  mb.push(b, 100);
+  const MotionFrame f = mb.sample(150);  // sender 50: halfway
+  REQUIRE(f.valid);
+  CHECK(std::fabs(f.roll) == doctest::Approx(kPi).epsilon(0.001));
+  CHECK(at(0, 0).roll == 0.0f);  // players never set it
+}
+
 TEST_CASE("motion: teleports and cell changes snap instead of sliding") {
   MotionBuffer mb(0, 0);
   mb.push(at(0, 0), 0);

@@ -75,6 +75,8 @@ constexpr uintptr_t kProcSetDownTimeFn = 0x0073AEB0;     // HighProcess vtbl+0xE
 constexpr uintptr_t kProcGetDownTimeFn = 0x0073AEA0;     // HighProcess vtbl+0xE4: thiscall float (proc)
 constexpr uintptr_t kActorEquipItem = 0x007198E0;        // thiscall void (Actor*, TESForm*, u32, ExtraDataList*, u32, bool, u32)
 constexpr uintptr_t kActorUnequipItem = 0x007133E0;      // thiscall void (Actor*, TESForm*, u32, ExtraDataList*, u32, bool, u32)
+constexpr uintptr_t kActorEquipItemNow = 0x00713470;     // the two above, minus the high process's equip queue (0x0075DAC0)
+constexpr uintptr_t kActorUnequipItemNow = 0x0070DA60;
 constexpr uintptr_t kActorGetAnimGroup = 0x006FCB20;     // thiscall uint16_t (Actor*, u32 group, u32, u32, u32)
 constexpr uintptr_t kAnimDataPlayAnim = 0x00461690;      // thiscall void (AnimData*, u32 animId, u32 flags, i32, i32)
 constexpr uintptr_t kActorGetAnimAction = 0x006F7370;    // thiscall int32_t (Actor*)
@@ -562,6 +564,7 @@ bool readRefUnsafe(void* ref, RefState& out) {
   out.baseFormId = idOf(at<uintptr_t>(r, kRefBaseForm));
   for (int i = 0; i < 3; ++i) out.pos[i] = at<float>(r, kRefPos + 4 * i);
   out.rotX = at<float>(r, kRefRot);
+  out.rotY = at<float>(r, kRefRot + 4);
   out.rotZ = at<float>(r, kRefRot + 8);
   out.disabled = (at<uint32_t>(r, kFormFlags) & kFlagDisabled) != 0;
   const auto loaded = at<uintptr_t>(r, kRefLoadedData);
@@ -887,22 +890,41 @@ bool removeUnsafe(void* ref) {
   return true;
 }
 
+uint32_t refItemCountUnsafe(void* ref, uint32_t formId);
+bool removeActorItemUnsafe(void* ref, uint32_t formId, uint32_t count);
+
+// A puppet equips at once. Actor::EquipItem queues the change on a high process until the model
+// loads, and a puppet's queue can hold it for minutes: the old weapon stays in its hands, or the
+// queued equip lands after our draw and puts the weapon away again.
 bool equipItemUnsafe(void* ref, uint32_t itemFormId) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
   void* item = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(itemFormId);
   if (!actor || !item) return false;
-  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
-  reinterpret_cast<ActorAddItemFn>(vtbl[0x190 / 4])(actor, item, nullptr, 1);
-  reinterpret_cast<ActorEquipFn>(kActorEquipItem)(actor, item, 1, nullptr, 1, true, 1);
+  if (refItemCountUnsafe(actor, itemFormId) == 0) {
+    const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
+    reinterpret_cast<ActorAddItemFn>(vtbl[0x190 / 4])(actor, item, nullptr, 1);
+  }
+  reinterpret_cast<ActorEquipFn>(kActorEquipItemNow)(actor, item, 1, nullptr, 1, true, 1);
   return true;
 }
 
+// Unequips at once too, and a weapon leaves the puppet's inventory: one weapon on it, the one the
+// player holds, so the engine has nothing else to put in its hands.
 bool unequipItemUnsafe(void* ref, uint32_t itemFormId) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
   void* item = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(itemFormId);
   if (!actor || !item) return false;
-  reinterpret_cast<ActorEquipFn>(kActorUnequipItem)(actor, item, 1, nullptr, 1, false, 1);
+  reinterpret_cast<ActorEquipFn>(kActorUnequipItemNow)(actor, item, 1, nullptr, 1, false, 1);
+  if (at<uint8_t>(reinterpret_cast<uintptr_t>(item), kFormTypeID) == kFormType_Weapon) {
+    const uint32_t count = refItemCountUnsafe(actor, itemFormId);
+    if (count) removeActorItemUnsafe(actor, itemFormId, count);
+  }
   return true;
+}
+
+bool actorWeaponOutUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  return actor && reinterpret_cast<ActorRetBoolFn>(kActorIsWeaponOut)(actor);
 }
 
 bool setSneakUnsafe(void* ref, bool sneak) {
@@ -1704,9 +1726,13 @@ bool readPlayerInventoryUnsafe(RawInventory& out, bool includeEquipped) {
 }
 
 uint32_t getPlayerItemCountUnsafe(uint32_t formId) {
-  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
-  if (!player || !formId) return 0;
-  void* contData = reinterpret_cast<GetExtraContFn>(kGetExtraContChanges)(reinterpret_cast<void*>(player + kRefExtraList));
+  return refItemCountUnsafe(*reinterpret_cast<void* const*>(kThePlayer), formId);
+}
+
+uint32_t refItemCountUnsafe(void* ref, uint32_t formId) {
+  const auto r = reinterpret_cast<uintptr_t>(ref);
+  if (!r || !formId) return 0;
+  void* contData = reinterpret_cast<GetExtraContFn>(kGetExtraContChanges)(reinterpret_cast<void*>(r + kRefExtraList));
   if (!contData) return 0;
   const auto objList = at<uintptr_t>(reinterpret_cast<uintptr_t>(contData), 0x00);
   int32_t total = 0;
@@ -1837,6 +1863,7 @@ bool wakeEssentialGuarded(void* ref) { GUARDED(wakeEssentialUnsafe(ref), false) 
 bool setUnconsciousGuarded(void* ref, bool on) { GUARDED(setUnconsciousUnsafe(ref, on), false) }
 size_t weaponDiagGuarded(void* ref, char* buf, size_t cap) { GUARDED(weaponDiagUnsafe(ref, buf, cap), size_t{0}) }
 uint32_t actorWeaponInHandGuarded(void* ref) { GUARDED(actorWeaponInHandUnsafe(ref), 0u) }
+bool actorWeaponOutGuarded(void* ref) { GUARDED(actorWeaponOutUnsafe(ref), false) }
 bool isWeaponFormGuarded(uint32_t formId) { GUARDED(isWeaponFormUnsafe(formId), false) }
 void* animSequenceForGuarded(void* ref, uint32_t g) { GUARDED(animSequenceForUnsafe(ref, g), nullptr) }
 uint32_t refIdOfGuarded(void* ref) { GUARDED(ref ? at<uint32_t>(reinterpret_cast<uintptr_t>(ref), kFormRefId) : 0u, 0u) }
@@ -2193,6 +2220,7 @@ size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxC
   return n;
 }
 uint32_t actorWeaponInHand(void* ref) { return ref ? actorWeaponInHandGuarded(ref) : 0u; }
+bool actorWeaponOut(void* ref) { return ref && actorWeaponOutGuarded(ref); }
 bool isWeaponForm(uint32_t formId) { return formId && isWeaponFormGuarded(formId); }
 
 std::string weaponDiag(void* ref) {

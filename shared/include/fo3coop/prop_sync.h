@@ -35,6 +35,9 @@ public:
   // After we move an object ourselves, what it does is ours for at least this long, and until it
   // rests again (it may roll or fall a little).
   static constexpr uint64_t kOursMs = 2000;
+  // Moving this far from where it last rested, by something in this world, its motion is streamed
+  // to the others while it moves (PropMotion). Less is a cell settling after it loads.
+  static constexpr float kStreamUnits = 8.0f;
 
   // Only refs placed by the game's data files, which every world shares.
   static bool shareable(uint32_t refId) { return refId != 0 && refId != 0x14u && refId < 0xFF000000u; }
@@ -53,6 +56,7 @@ public:
     Seen& s = it->second;
     s.scan = scan_;
     const bool still = !first && !s.lastApart(place);
+    s.moved = !first && !still;
     s.last = place;
     s.still = still ? s.still + 1 : 0;
     if (s.still < kStillReadings) return false;  // moving, or not long enough
@@ -72,6 +76,16 @@ public:
     s.rest = place;
     const auto sh = shared_.find(refId);
     return sh == shared_.end() || apart(sh->second, place);
+  }
+
+  // Moved since the reading before, well away from where it last rested, and not by us placing it:
+  // someone carries, pushes or knocks it over in this world right now.
+  bool movingHere(uint32_t refId) const {
+    const auto it = seen_.find(refId);
+    if (it == seen_.end() || busy_.count(refId) != 0) return false;
+    const Seen& s = it->second;
+    return s.known && s.moved && (s.rest.worldspace != s.last.worldspace || s.rest.cell != s.last.cell ||
+                                  distSq(s.rest, s.last) > kStreamUnits * kStreamUnits);
   }
 
   // Still loaded, but not read this scan: nothing changes until it is.
@@ -143,6 +157,7 @@ private:
     PropPlace last;   // the previous reading
     PropPlace rest;   // where it last came to rest
     int still = 0;    // readings in a row without moving
+    bool moved = false;  // the last reading moved from the one before
     bool known = false;
     uint64_t scan = 0;
     bool lastApart(const PropPlace& p) const {

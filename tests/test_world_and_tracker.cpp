@@ -347,6 +347,30 @@ TEST_CASE("prop tracker: small nudges add up to a move") {
   CHECK(restProp(t, kTire, outside(30, 0), now));             // 30 units from where it rested
 }
 
+TEST_CASE("prop tracker: an object carried here is moving here, one we place is not") {
+  PropTracker t;
+  uint64_t now = 0;
+  CHECK_FALSE(scanProp(t, kTire, outside(0, 0, 100), now));   // loads mid-air
+  now += 250;
+  CHECK_FALSE(scanProp(t, kTire, outside(0, 0, 60), now));    // falls: not rested yet, not streamed
+  CHECK_FALSE(t.movingHere(kTire));
+  now += 250;
+  CHECK_FALSE(restProp(t, kTire, outside(0, 0, 0), now));
+  CHECK_FALSE(t.movingHere(kTire));
+  CHECK_FALSE(scanProp(t, kTire, outside(4, 0, 0), now));     // a nudge
+  CHECK_FALSE(t.movingHere(kTire));
+  now += 250;
+  CHECK_FALSE(scanProp(t, kTire, outside(20, 0, 30), now));   // picked up and carried
+  CHECK(t.movingHere(kTire));
+  now += 250;
+  CHECK_FALSE(scanProp(t, kTire, outside(20, 0, 30), now));   // held still in the air
+  CHECK_FALSE(t.movingHere(kTire));
+  now += 250;
+  t.moving(kTire, now);                                        // now we place it (another world moves it)
+  CHECK_FALSE(scanProp(t, kTire, outside(60, 0, 30), now));
+  CHECK_FALSE(t.movingHere(kTire));
+}
+
 TEST_CASE("prop tracker: settling as it loads is not a move") {
   PropTracker t;
   uint64_t now = 0;

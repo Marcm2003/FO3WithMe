@@ -13,6 +13,7 @@ struct MotionSample {
   float pos[3] = {0, 0, 0};
   float pitch = 0;  // radians
   float yaw = 0;    // radians
+  float roll = 0;   // radians; props only (a player's is always 0)
   uint16_t moveFlags = 0;
   uint8_t weaponState = 0;
 };
@@ -25,6 +26,7 @@ struct MotionFrame {
   float pos[3] = {0, 0, 0};
   float pitch = 0;
   float yaw = 0;
+  float roll = 0;
   uint16_t moveFlags = 0;
   uint8_t weaponState = 0;
   bool extrapolated = false;  // ahead of the newest sample (packets late)

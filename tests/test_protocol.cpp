@@ -318,6 +318,45 @@ TEST_CASE("every message survives a round trip") {
   CHECK(pm2.members[1].partyId == 1);
 }
 
+TEST_CASE("prop motion: poses survive, rides the state channel, and refuses too many") {
+  PropMotion pm;
+  pm.slot = 2;
+  pm.timeMs = 987654;
+  pm.worldspace = 0x3C;
+  pm.cell = 0x1243;
+  pm.props.push_back(PropPose{0x0001D0DD, {-651.5f, -2188.0f, 11780.25f}, {0.1f, -1.2f, 3.0f}});
+  pm.props.push_back(PropPose{0x000CAF5A, {1, 2, 3}, {0, 0, 0}});
+  PropMotion pm2;
+  REQUIRE(decode(encode(pm), pm2));
+  CHECK(pm2.slot == 2);
+  CHECK(pm2.timeMs == 987654);
+  CHECK(pm2.worldspace == 0x3C);
+  CHECK(pm2.cell == 0x1243);
+  REQUIRE(pm2.props.size() == 2);
+  CHECK(pm2.props[0].refId == 0x0001D0DD);
+  CHECK(pm2.props[0].pos[2] == doctest::Approx(11780.25f));
+  CHECK(pm2.props[0].rot[1] == doctest::Approx(-1.2f));
+  CHECK(pm2.props[1].refId == 0x000CAF5A);
+  CHECK(channelOf(Msg::PropMotion) == Channel::State);
+
+  // Over the cap the sender drops the rest; a list that says more is refused.
+  for (uint32_t i = 0; i < kMaxPropMotion + 4; ++i) pm.props.push_back(PropPose{0x00100000u + i});
+  REQUIRE(decode(encode(pm), pm2));
+  CHECK(pm2.props.size() == kMaxPropMotion);
+  ByteWriter w;
+  w.u8(static_cast<uint8_t>(Msg::PropMotion));
+  w.u8(1);
+  w.u32(0);
+  w.u32(0x3C);
+  w.u32(0);
+  w.u8(static_cast<uint8_t>(kMaxPropMotion + 1));
+  for (size_t i = 0; i <= kMaxPropMotion; ++i) {
+    w.u32(static_cast<uint32_t>(0x00100000u + i));
+    for (int k = 0; k < 6; ++k) w.f32(0.0f);
+  }
+  CHECK_FALSE(decode(w.data(), pm2));
+}
+
 TEST_CASE("combat hits refuse negative, huge and unknown damage") {
   CombatMsg out;
   CombatMsg bad;

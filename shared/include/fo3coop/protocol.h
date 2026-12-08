@@ -57,6 +57,7 @@ enum class Msg : uint8_t {
   CharacterRecord = 35,
   Interact = 36,
   Combat = 37,
+  PropMotion = 38,
 };
 
 enum class Role : uint8_t { Guest = 0, Host = 1 };
@@ -566,6 +567,28 @@ struct NpcBatch {
   uint32_t worldspace = 0;
   uint32_t cell = 0;
   std::vector<NpcPose> npcs;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+inline constexpr size_t kMaxPropMotion = 16;
+
+struct PropPose {
+  uint32_t refId = 0;
+  float pos[3] = {0, 0, 0};
+  float rot[3] = {0, 0, 0};  // radians, as TESObjectREFR keeps them
+};
+
+// Any player → the others: the loose objects moving in the sender's world right now (carried,
+// pushed, rolling, falling), about 20 times a second, so the others see them move instead of
+// jumping once they stop. Unreliable; the PropRest event still says where each one ends up.
+struct PropMotion {
+  static constexpr Msg kType = Msg::PropMotion;
+  uint8_t slot = kNoSlot;  // filled in by the server
+  uint32_t timeMs = 0;     // the sender's clock, as PlayerState::timeMs
+  uint32_t worldspace = 0;
+  uint32_t cell = 0;       // the sender's cell (interiors: where every prop listed is)
+  std::vector<PropPose> props;
   void write(ByteWriter& w) const;
   bool read(ByteReader& r);
 };

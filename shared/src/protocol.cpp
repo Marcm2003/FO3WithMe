@@ -256,6 +256,27 @@ bool NpcBatch::read(ByteReader& r) {
   });
 }
 
+void PropMotion::write(ByteWriter& w) const {
+  w.u8(slot);
+  w.u32(timeMs);
+  w.u32(worldspace);
+  w.u32(cell);
+  const size_t n = (std::min)(props.size(), kMaxPropMotion);
+  w.u8(static_cast<uint8_t>(n));
+  for (size_t i = 0; i < n; ++i) {
+    w.u32(props[i].refId);
+    for (float v : props[i].pos) w.f32(v);
+    for (float v : props[i].rot) w.f32(v);
+  }
+}
+
+bool PropMotion::read(ByteReader& r) {
+  if (!r.u8(slot) || !r.u32(timeMs) || !r.u32(worldspace) || !r.u32(cell)) return false;
+  return readList(r, props, kMaxPropMotion, [&](PropPose& p) {
+    return r.u32(p.refId) && r.f32(p.pos[0]) && r.f32(p.pos[1]) && r.f32(p.pos[2]) && r.f32(p.rot[0]) && r.f32(p.rot[1]) && r.f32(p.rot[2]);
+  });
+}
+
 void CombatMsg::write(ByteWriter& w) const {
   w.u8(static_cast<uint8_t>(op));
   w.u8(fromSlot);
@@ -342,6 +363,7 @@ Channel channelOf(Msg m) {
       return Channel::Control;
     case Msg::PlayerState:
     case Msg::NpcSync:
+    case Msg::PropMotion:
       return Channel::State;
     default:
       return Channel::World;

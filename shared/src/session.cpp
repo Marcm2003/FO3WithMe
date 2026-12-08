@@ -195,6 +195,12 @@ void ClientSession::onMessage(const std::vector<uint8_t>& data) {
       hooks_.onNpcBatch(m);
       break;
     }
+    case Msg::PropMotion: {
+      PropMotion m;
+      if (!(ok = decode(data, m))) break;
+      hooks_.onPropMotion(m);
+      break;
+    }
     case Msg::Party: {
       PartyMsg m;
       if (!(ok = decode(data, m))) break;
@@ -289,6 +295,10 @@ void ClientSession::sendTalk(const Talk& talk) {
 
 void ClientSession::sendNpcBatch(const NpcBatch& batch) {
   if (phase_ == Phase::Live && isHost()) send(batch);
+}
+
+void ClientSession::sendPropMotion(const PropMotion& motion) {
+  if (phase_ == Phase::Live) send(motion);
 }
 
 void ClientSession::sendParty(const PartyMsg& party) {

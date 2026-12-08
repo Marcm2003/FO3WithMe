@@ -27,6 +27,7 @@ MotionFrame frameOf(const MotionSample& s) {
   for (int i = 0; i < 3; ++i) f.pos[i] = s.pos[i];
   f.pitch = s.pitch;
   f.yaw = s.yaw;
+  f.roll = s.roll;
   f.moveFlags = s.moveFlags;
   f.weaponState = s.weaponState;
   return f;
@@ -126,6 +127,7 @@ MotionFrame MotionBuffer::sample(uint64_t localNowMs) const {
   for (int i = 0; i < 3; ++i) f.pos[i] = a.s.pos[i] + (b.s.pos[i] - a.s.pos[i]) * t;
   f.pitch = lerpAngle(a.s.pitch, b.s.pitch, t);
   f.yaw = lerpAngle(a.s.yaw, b.s.yaw, t);
+  f.roll = lerpAngle(a.s.roll, b.s.roll, t);
   f.moveFlags = t < 0.5f ? a.s.moveFlags : b.s.moveFlags;
   f.weaponState = t < 0.5f ? a.s.weaponState : b.s.weaponState;
   return f;

@@ -64,6 +64,15 @@ keep it true: update it in every release commit.
       found only there
 - [ ] Leveled NPCs look different in each save (each save picked its own raider): the host's pick
       for everyone
+- [ ] A teammate's weapon in their hands: seen in the 0.2.2 session in Megaton, a puppet kept its
+      first weapon in hand after the player switched (bat instead of BB gun, then 10mm pistol), and
+      after many spawns the weapon was put away again right after the draw, so a player who keeps
+      their pistol out showed empty hands. Puppets now equip at once instead of through the game's
+      equip queue, a weapon taken off leaves their inventory, and a draw that leaves the weapon
+      away or the wrong one in hand is done again
+- [ ] Objects move for everyone while they move: the world where someone carries, pushes or knocks
+      an object over streams it about 20 times a second (`PropMotion`, protocol 13), and the other
+      worlds show it following, instead of jumping once it rests
 
 ---
 

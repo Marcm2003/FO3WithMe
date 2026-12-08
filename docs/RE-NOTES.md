@@ -234,6 +234,19 @@ RE, 2026-12-05. `GetOpenState` eval `0x00511BD0` and `Cmd_SetOpenState_Execute` 
 
 The Vault 101 gear door is an activator (`VaultGearDoor` `0x000201E6`, model `VGearDoor01.NIF`, script `VaultDoorSCRIPT` `0x000685E6`: `Activate` unless the action ref is the player), so it has an open state and `SetOpenState` opens it.
 
+### Equipping puppets (`client/src/game.cpp`)
+
+RE, 2026-12-08, after the 0.2.2 session in Megaton: a puppet kept the bat in its hands for ten
+minutes while its player held a BB gun, then a 10mm pistol, and only a new puppet showed the right
+one. Not checked in game yet.
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `Actor::EquipItem` / `UnequipItem` queue | `0x007198E0` / `0x007133E0` | thiscall, `ret 0x18` | RE: for armor and weapons, when the actor has a process at level 0 or 1 (`proc+0x28 <= 1`), is not the player in menu mode (`0x00619160`), and bit `0x2` of `[0x01079858]+0x244` is clear, they only queue the change with `process->vtbl+0x178`; otherwise they run it at once |
+| Equip / unequip at once | `0x00713470` / `0x0070DA60` | thiscall, `ret 0x18`, same 6 arguments | RE: the immediate halves above. The plugin calls them for puppets |
+| `HighProcess` equip queue | `vtbl+0x178` (`0x0075DAC0`) queues into `proc+0x230`; `vtbl+0x170` (`0x00763190`) runs it | code | RE: each entry (`0x18` bytes: item, count, xData, equip flag, …) waits for its model task (`entry+0x14`, from `0x0075CE10`) before `0x00713470`/`0x0070DA60`. The high-process update (`0x00794040`) runs the queue for every actor in the high list |
+| `TESObjectREFR::RemoveItem` | `vtbl+0x17C` | thiscall | RE: `Cmd_RemoveItem_Execute` (`0x0053A6EB`): `(item, xData, count, keepOwner, drop, dest, pos, rot, 1, 0)`. A weapon taken off a puppet leaves its inventory |
+
 ### Downed players (`client/src/downed.cpp`)
 
 RE, 2026-12-06. Not checked in game yet.

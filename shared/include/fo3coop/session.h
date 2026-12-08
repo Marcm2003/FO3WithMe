@@ -32,6 +32,7 @@ public:
   virtual void onPlayerLook(const PlayerLook&) {}
   virtual void onTalk(const Talk&) {}
   virtual void onNpcBatch(const NpcBatch&) {}
+  virtual void onPropMotion(const PropMotion&) {}
   virtual void onParty(const PartyMsg&) {}
   virtual void onInteract(const InteractMsg&) {}
   virtual void onCombat(const CombatMsg&) {}
@@ -68,6 +69,7 @@ public:
   void sendPlayerLook(const PlayerLook& look);
   void sendTalk(const Talk& talk);
   void sendNpcBatch(const NpcBatch& batch);
+  void sendPropMotion(const PropMotion& motion);
   void sendParty(const PartyMsg& party);
   void sendInteract(const InteractMsg& msg);
   void sendCombat(const CombatMsg& msg);

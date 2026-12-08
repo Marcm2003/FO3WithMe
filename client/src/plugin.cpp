@@ -274,8 +274,9 @@ public:
                   [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
     doors_.frame(now, active && !inCutscene,
                  [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
-    props_.frame(now, active && !inCutscene,
-                 [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
+    props_.frame(
+        now, active && !inCutscene, [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); },
+        [this](const PropMotion& m) { session_.sendPropMotion(m); });
     downed_.frame(now, active, inCutscene, downedMates(p, inWorld), [this](uint8_t slot) { return teleportToTeammate(slot); },
                   [this](uint8_t slot) { return playerNameOf(slot); }, [this](const std::string& text) { notify(text, 6.0f); });
     combatActive_ = active && puppetsEnabled_;
@@ -645,6 +646,8 @@ public:
   void onTalk(const Talk& t) override { dialogue_.onTalk(t); }
 
   void onNpcBatch(const NpcBatch& batch) override { npcs_.onBatch(batch, nowMs()); }
+
+  void onPropMotion(const PropMotion& m) override { props_.onMotion(m, nowMs()); }
 
   void onParty(const PartyMsg& m) override {
     switch (m.op) {
