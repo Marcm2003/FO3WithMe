@@ -35,7 +35,7 @@
   <line x1="24" y1="44" x2="936" y2="44" stroke="#1aff80" stroke-opacity="0.45" stroke-width="1"/>
 
   <text x="26" y="68" font-size="13.5" class="dim">&gt; FO3WITHME  ·  VAULT-TEC COOPERATIVE NETWORK  ·  FALLOUT 3 GOTY 1.7.0.3 + FOSE 1.3b2</text>
-  <text x="26" y="92" font-size="13.5" class="cyan">&gt; STATUS: READY  ·  PROTOCOL V6 (ENET UDP)  ·  2-8 PLAYERS  ·  100% NATIVE PIP-BOY UI</text>
+  <text x="26" y="92" font-size="13.5" class="cyan">&gt; STATUS: READY  ·  PROTOCOL V13 (ENET UDP)  ·  2-8 PLAYERS  ·  100% NATIVE PIP-BOY UI</text>
   <rect x="752" y="80" width="9" height="14" fill="#24ff88" class="blink" filter="url(#glow)"/>
 
   <!-- Animated Signal Bars -->

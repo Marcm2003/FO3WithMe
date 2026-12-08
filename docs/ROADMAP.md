@@ -24,6 +24,8 @@ keep it true: update it in every release commit.
 | 0.2.0 | Shared enemies (health, deaths, kill credit), enemies fight every player, opt-in PvP, weapons in hand |
 | 0.2.1 | Fast travel fixed, NPCs fire for everyone, every loaded cell outside, limbs/fire/poison, the host's old corpses for guests, companions' hits count |
 | 0.2.2 | A death in any player's world counts for everyone at once, shared doors (Vault gear doors too) and props, patrolling eyebots and travelling NPCs shared outside |
+| 0.2.3 | Downed instead of dead while a teammate is up, deaths where the NPC fell, a teammate's weapon in their hands with their shots, reloads and aim, objects move for everyone while they move |
+| **0.2.4** | **In progress:** shared locks, dragged corpses, the host's pick of leveled NPCs |
 
 ## 0.2.2
 
@@ -48,51 +50,53 @@ keep it true: update it in every release commit.
 - [ ] Dragged corpses: check in game whether a ragdoll's reference position follows it, then
       share corpses like props (moved to 0.2.3)
 
-## 0.2.3 (next)
+## 0.2.3
 
-- [ ] Downed instead of dead: a player whose health would reach zero while a teammate is in the
-      session falls and stays down instead of dying; a teammate helps them up, or after a while
-      they get up next to a teammate. No load menu
-- [ ] Locks: a door, container or safe that someone unlocks (lockpick, key, terminal) is unlocked
-      in every world; what is inside stays each player's own
-- [ ] Dragged corpses (from 0.2.2)
-- [ ] A death from another world happens where the NPC fell there (`ActorDead` carries the place,
+- [x] Downed instead of dead: while a teammate is still up, a killing blow leaves the player down
+      instead of dead (essential, a flag never saved); a teammate who crouches next to them for 2 s
+      helps them up, otherwise they get up after 30 s, next to a teammate when none is around.
+      Teammates see them collapse. When every teammate is down too, death is death (protocol 13)
+- [ ] In game: a player goes down and a teammate helps them up; one left alone gets up after 30 s
+- [x] A death from another world happens where the NPC fell there (`ActorDead` carries the place,
       protocol 13), so corpses lie in the same spot; seen in 0.2.2: two raiders the host killed
       fell elsewhere for the guest
-- [ ] The Megaton eyebot (persistent) still died for one player only in 0.2.2: the scans also walk
-      the game's process lists (the actors with AI around the player), and the log names the actors
-      found only there
+- [ ] In game: raiders the host kills lie in the same spot for the guest
+- [x] The death scan and the NPC stream also walk the game's process lists (the actors with AI
+      around the player), for the Megaton eyebot (persistent) that died for one player only in
+      0.2.2; the log names the actors found only there
+- [ ] In game: the Megaton eyebot dies for everyone
+- [x] A teammate's weapon in their hands (seen in 0.2.2 in Megaton: the first weapon stayed in hand
+      after a switch, the 10mm pistol never showed). Puppets equip at once instead of through the
+      game's equip queue; the skeleton's weapon bone moves to the hand at the draw's attach key and
+      to the back or hip at the holster's, as the engine's own draws do; a drawn weapon is held by
+      the weapon's aim pose, since Fallout 3 has no weapon idle. In game (two instances,
+      2026-12-08): the bat and the 10mm pistol sit in the hand, switches are instant
+- [x] A teammate's shots: the puppet fires its gun with the engine's own shot
+      (`TESObjectWEAP::Fire`), automatic weapons again every 100 ms while their loop plays; its
+      bullets hurt nobody. In game (2026-12-08): their shots show
+- [x] A teammate reloads: reloads, jams, aims and firing loops are started the way the engine
+      starts them (flags 1). In game (2026-12-08): reloads play on both sides
+- [x] A teammate aims up and down: the aim's Up and Down variants play beside it, weighted by the
+      puppet's pitch as the high process does. In game (2026-12-08)
+- [x] A teammate's weapon swap mid-holster (2026-12-08: the puppet kept the 10mm after its player
+      took the BB gun): the new weapon is equipped before the old one leaves, and a weapon the
+      hands still hold is taken out of them. In game (2026-12-08): the new weapon shows
+- [x] A teammate under fire sometimes stood in a T-pose (2026-12-08): an animation of ours that
+      stops is played again, like one the engine replaces. In game: not seen again in the two
+      tests after the fix (2026-12-08)
+- [x] Objects move for everyone while they move: the world where someone carries, pushes or
+      knocks an object over streams it about 20 times a second (`PropMotion`, protocol 13), and
+      the other worlds show it following instead of jumping once it rests. In game (2026-12-08)
+- [ ] Locks, dragged corpses and leveled NPCs (moved to 0.2.4)
+
+## 0.2.4 — in progress
+
+- [ ] Locks: a door, container or safe that someone unlocks (lockpick, key, terminal) is unlocked
+      in every world; what is inside stays each player's own
+- [ ] Dragged corpses (from 0.2.2): check in game whether a ragdoll's reference position follows
+      it, then share corpses like props
 - [ ] Leveled NPCs look different in each save (each save picked its own raider): the host's pick
       for everyone
-- [ ] A teammate's weapon in their hands: seen in the 0.2.2 session in Megaton, the guest's puppet
-      kept its first weapon in hand after he switched (bat instead of BB gun, then 10mm pistol), and
-      his 10mm pistol never showed at all once a new puppet had it, drawn or not. Puppets now equip
-      at once instead of through the game's equip queue, and a weapon taken off leaves their
-      inventory. After a draw, and every 2 s while it is out, the puppet checks the weapon is out,
-      the right one, and that its model hangs from the hand; if not, it equips it again and draws
-      again. The log says which. In the two-instance test (2026-12-08) the model was there and
-      the weapon switch was instant, but the pistol sat at the waist and the bat through the body:
-      the idle started before the draw is the variant without a weapon, so the puppet plays it again
-      when the engine would pick another. The next test showed the engine picks that variant anyway:
-      the plugin read the anim group's sequence type from the wrong field, so a draw handed the
-      equip action the idle's sequence, and no shot or reload was ever sent. Fixed, and a puppet
-      with its weapon out now aims once a draw, shot or reload is over
-- [ ] A teammate's shots: the sound and the bullets (seen 2026-12-08: neither shows); the shot
-      animation is sent again since the fix above. The puppet now fires its gun for real with the
-      engine's own shot (`TESObjectWEAP::Fire`), automatic weapons again every 100 ms while their
-      loop plays; its bullets hurt nobody (the hit filter drops a puppet's hits). Not checked in game
-- [ ] A teammate reloads (seen 2026-12-08: shots showed, reloads did not): the engine only starts a
-      reload, a jam, an aim or a firing loop asked with flags 1. Not checked in game
-- [ ] A teammate's weapon swap mid-holster (2026-12-08: the puppet kept the 10mm after its player
-      took the BB gun): the new weapon is equipped before the old one leaves, and a weapon the hands
-      still hold is taken out of them. Not checked in game
-- [ ] A teammate aims up and down: the aim's Up and Down variants play beside it and are weighted by
-      the puppet's pitch, as the high process does. Not checked in game
-- [ ] A teammate under fire sometimes stood in a T-pose (2026-12-08): an animation of ours that
-      stops is now played again like one the engine replaces. Not checked in game
-- [ ] Objects move for everyone while they move: the world where someone carries, pushes or knocks
-      an object over streams it about 20 times a second (`PropMotion`, protocol 13), and the other
-      worlds show it following, instead of jumping once it rests
 
 ---
 
@@ -170,9 +174,10 @@ Guests play in the host's world with their own persistent characters.
 - [ ] Knockdown
 - [x] Death of NPCs with kill credit, corpses where the host's lie (0.2.0, 0.2.1); deaths from
       every world (0.2.2)
-- [x] Fire, reload and throw animations on teammates and NPCs (0.2.1)
+- [x] Fire, reload and throw animations on teammates and NPCs (0.2.1); a teammate's shots fire
+      for real, harmless, and their aim follows their look (0.2.3)
 - [ ] Cosmetic projectiles; explosions and grenades
-- [ ] Player downed → get up next to a teammate
+- [x] Player downed → get up next to a teammate (0.2.3)
 - [ ] VATS disabled with a clear message
 - [ ] Checklist: clear Super-Duper Mart with 3 players; nobody sees an enemy alive that another
       sees dead; no enemy ignores a guest; owner leaves mid-fight → fight continues
