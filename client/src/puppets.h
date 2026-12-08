@@ -106,7 +106,9 @@ private:
     uint64_t weaponCheckAt = 0;  // last check of the weapon while it is out
     uint32_t variantTried = 0;   // last anim variant mismatch played again (playing << 16 | wanted)
     uint64_t aimCheckAt = 0;     // last look at the weapon slot while the weapon is out
-    bool aimLogged = false;
+    uint64_t actionStartedAt = 0;  // our last draw or weapon action: it plays out before the aim
+    uint8_t aimLogs = 0;           // aim lines logged since the spawn (capped)
+    uint8_t actionLogs = 0;        // weapon action lines logged since the spawn (capped)
     uint8_t weaponFixes = 0;     // draws again since the weapon was last seen right
     uint64_t weaponFixedAt = 0;
     bool weaponAnimPending = false;

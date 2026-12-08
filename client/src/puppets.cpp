@@ -14,6 +14,13 @@ constexpr uint64_t kAnimRefreshMs = 1800;    // keep looping locomotion/talking 
 constexpr uint64_t kAnimCheckMs = 400;       // how often to check the engine still plays ours
 constexpr uint64_t kAnimRetryMs = 250;       // after the engine refused an animation (no 3D yet)
 constexpr uint64_t kWeaponDiagMs = 1500;     // after a draw, check (and log) what the engine made of it
+// How long a draw, a shot or a reload we started holds the weapon slot before the aim takes it back:
+// a clamped sequence stays "animating" on its last frame. Draws run about a second; the longest
+// reloads under four.
+constexpr uint64_t kDrawHoldMs = 1500;
+constexpr uint64_t kActionHoldMs = 4500;
+constexpr uint8_t kMaxAimLogs = 12;
+constexpr uint8_t kMaxActionLogs = 60;
 constexpr uint8_t kMaxWeaponFixes = 3;
 // While the weapon is out, check it this often: a player who keeps it out never draws again, so a
 // weapon the engine puts away (a respawn, a 3D reload) would stay away. Fixes spent, try again after
@@ -249,6 +256,7 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     p.weaponAnimPending = !ok;  // no 3D yet, right after a spawn: again shortly
     p.weaponRetryAt = nowMs + kAnimRetryMs;
     if (ok && p.appliedAlert) p.weaponDiagAt = nowMs + kWeaponDiagMs;
+    if (ok) p.actionStartedAt = nowMs;
   }
   // After a draw, and every so often while the weapon is out: is it out, the right one, and does its
   // model hang in the hand? A draw can leave the process with another weapon, or with the weapon put
@@ -292,19 +300,31 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     }
   }
 
-  // Weapon out and nothing else to do with it: aim, as an NPC holding its weapon does. The weapon slot
-  // holds the weapon in the hands; once a draw, a shot or a reload is done it plays nothing, and the
-  // arms then follow the idle without a weapon (a pistol at the waist, a bat through the body).
+  // Weapon out and nothing else to do with it: hold it. FO3 has no idle with a weapon: the weapon
+  // slot's Aim (2hmaim, 1hpaim) holds the arms and the weapon, its Holster (2hmholster) hangs the
+  // weapon at the hip or on the back from the hand. Left with Holster, or with a draw ended on its
+  // last frame, the drawn bat goes through the body. Not over a draw, shot or reload of ours still
+  // playing out.
   if (p.appliedAlert && !weaponChanged && !p.weaponAnimPending && !p.weaponDiagAt && p.talkingNpcId == 0 &&
       nowMs - p.aimCheckAt >= kAnimCheckMs) {
     p.aimCheckAt = nowMs;
-    uint8_t group = 0xFF;
-    const int state = game::weaponSlot(ref, group);
-    const bool aiming = (group == game::anim::kAim || group == game::anim::kAimIS) && state != 0 && state != 3;
-    const bool busy = !aiming && state != -1 && state != 0 && state != 3;  // a draw, shot or reload still running
-    if (!aiming && !busy && game::playAnimGroup(ref, game::anim::kAim, 2)) {
-      if (!p.aimLogged) LOG_INFO("puppet %s: aiming (weapon slot was %d, group %u)", p.name.c_str(), state, group);
-      p.aimLogged = true;
+    uint16_t slotId = 0xFFFF;
+    const int state = game::weaponSlot(ref, slotId);
+    const uint32_t group = slotId & 0xFFu;
+    const bool running = state != -1 && state != 0 && state != 3;
+    const bool aiming = running && (group == game::anim::kAim || group == game::anim::kAimIS);
+    const bool drawing = running && group == game::anim::kEquip && nowMs - p.actionStartedAt < kDrawHoldMs;
+    const bool acting = running && group >= game::anim::kAttackFirst && group <= game::anim::kWeaponActionLast &&
+                        nowMs - p.actionStartedAt < kActionHoldMs;
+    if (!aiming && !drawing && !acting) {
+      const bool ok = game::playAnimGroup(ref, game::anim::kAim, 2);
+      if (p.aimLogs < kMaxAimLogs) {
+        ++p.aimLogs;
+        uint16_t nowId = 0xFFFF;
+        const int nowState = game::weaponSlot(ref, nowId);
+        LOG_INFO("puppet %s: weapon slot %04X (state %d): aim %04X %s, slot now %04X (state %d)", p.name.c_str(), slotId,
+                 state, game::animIdFor(ref, game::anim::kAim), ok ? "played" : "REFUSED", nowId, nowState);
+      }
     }
   }
 
@@ -314,9 +334,24 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     p.appliedActionSeq = p.weaponActionSeq;
   } else if (p.weaponActionSeq != p.appliedActionSeq) {
     p.appliedActionSeq = p.weaponActionSeq;
-    if (p.appliedAlert && !weaponChanged && !p.weaponAnimPending && p.talkingNpcId == 0 &&
-        game::shouldReplayWeaponAction(p.weaponAction, p.playedAction) && game::playAnimGroup(ref, p.weaponAction, 2))
-      p.playedAction = p.weaponAction;
+    const bool wanted = game::shouldReplayWeaponAction(p.weaponAction, p.playedAction);
+    const bool can = p.appliedAlert && !weaponChanged && !p.weaponAnimPending && p.talkingNpcId == 0;
+    bool ok = false;
+    if (wanted && can) {
+      ok = game::playAnimGroup(ref, p.weaponAction, 2);
+      if (ok) {
+        p.playedAction = p.weaponAction;
+        p.actionStartedAt = nowMs;
+      }
+    }
+    if (wanted && p.actionLogs < kMaxActionLogs) {
+      ++p.actionLogs;
+      uint16_t slotId = 0xFFFF;
+      const int state = game::weaponSlot(ref, slotId);
+      LOG_INFO("puppet %s: weapon action %u (anim %04X): %s, weapon slot %04X (state %d)", p.name.c_str(), p.weaponAction,
+               game::animIdFor(ref, p.weaponAction), !can ? "not now (weapon away or busy)" : ok ? "played" : "REFUSED", slotId,
+               state);
+    }
   }
 }
 
@@ -350,7 +385,9 @@ void Puppets::resetApplied(Puppet& p) {
   p.lastAnimCheckAt = 0;
   p.variantTried = 0;
   p.aimCheckAt = 0;
-  p.aimLogged = false;
+  p.actionStartedAt = 0;
+  p.aimLogs = 0;
+  p.actionLogs = 0;
   p.weaponDiagAt = 0;
   p.weaponCheckAt = 0;
   p.weaponFixes = 0;

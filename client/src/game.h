@@ -24,11 +24,14 @@ inline constexpr uint32_t kFastLeft = 9;
 inline constexpr uint32_t kFastRight = 10;
 inline constexpr uint32_t kAim = 17;
 inline constexpr uint32_t kAimIS = 20;
+inline constexpr uint32_t kHolster = 23;  // the weapon slot while the weapon is put away: it hangs at the hip or back
 inline constexpr uint32_t kEquip = 24;
 inline constexpr uint32_t kUnequip = 25;
 inline constexpr uint32_t kAttackFirst = 26;  // AttackLeft; the weapon actions run to JamK (163)
 inline constexpr uint32_t kAttackLoopFirst = 74;  // AttackLoop .. AttackLoopISDown (79)
 inline constexpr uint32_t kAttackLoopLast = 79;
+inline constexpr uint32_t kReloadA = 142;
+inline constexpr uint32_t kWeaponActionLast = 163;  // JamK
 inline constexpr uint32_t kTalking = 166;
 inline constexpr uint32_t kJumpStart = 168;
 }  // namespace anim
@@ -185,9 +188,12 @@ int weaponModels(void* ref);
 // follows the weapon and whether it is out): an idle started before a draw keeps the weapon where
 // its holster is.
 bool animVariantStale(void* ref, uint32_t groupId, uint16_t& playing, uint16_t& wanted);
-// The weapon slot (aim, draw, attacks, reloads): -1 when it plays nothing, else the sequence's state
-// (0 inactive: done; 1 animating; 3 easing out), and the group it plays.
-int weaponSlot(void* ref, uint8_t& group);
+// The weapon slot (aim, draw, holster, attacks, reloads): -1 when it plays nothing, else the
+// sequence's state (0 inactive: done; 1 animating; 3 easing out), and the anim it plays (the group in
+// the low byte, the weapon's variant above).
+int weaponSlot(void* ref, uint16_t& animId);
+// The anim the engine would play for the group now, 0xFFFF none.
+uint16_t animIdFor(void* ref, uint32_t groupId);
 bool isWeaponForm(uint32_t formId);
 
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.

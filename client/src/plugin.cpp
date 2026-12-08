@@ -243,6 +243,12 @@ public:
       const auto action = game::lastWeaponAction(game::refIdOf(game::playerRef()));
       s.weaponAction = action.group;
       s.weaponActionSeq = action.seq;
+      // What the others' copies of us are told to play (capped: an automatic weapon is chatty).
+      if (action.seq != sentActionSeq_ && action.group != kNoWeaponAction && actionLogs_ < 60) {
+        ++actionLogs_;
+        LOG_INFO("you: weapon action %u (seq %u)", action.group, action.seq);
+      }
+      sentActionSeq_ = action.seq;
       session_.sendPlayerState(s);
     }
 
@@ -844,6 +850,8 @@ private:
   bool lookSent_ = false;
   PlayerLook sentLook_;
   ULONGLONG lastState_ = 0;
+  uint8_t sentActionSeq_ = 0;
+  uint8_t actionLogs_ = 0;
   ULONGLONG lastLookPoll_ = 0;
   ULONGLONG lastReport_ = 0;
   std::map<uint8_t, PlayerState> remote_;
