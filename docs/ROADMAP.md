@@ -81,6 +81,11 @@ keep it true: update it in every release commit.
       animation is sent again since the fix above. The puppet now fires its gun for real with the
       engine's own shot (`TESObjectWEAP::Fire`), automatic weapons again every 100 ms while their
       loop plays; its bullets hurt nobody (the hit filter drops a puppet's hits). Not checked in game
+- [ ] A teammate reloads (seen 2026-12-08: shots showed, reloads did not): the engine only starts a
+      reload, a jam, an aim or a firing loop asked with flags 1. Not checked in game
+- [ ] A teammate's weapon swap mid-holster (2026-12-08: the puppet kept the 10mm after its player
+      took the BB gun): the new weapon is equipped before the old one leaves, and a weapon the hands
+      still hold is taken out of them. Not checked in game
 - [ ] A teammate aims up and down: the aim's Up and Down variants play beside it and are weighted by
       the puppet's pitch, as the high process does. Not checked in game
 - [ ] A teammate under fire sometimes stood in a T-pose (2026-12-08): an animation of ours that

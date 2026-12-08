@@ -121,6 +121,10 @@ bool removeRef(void* ref);
 // taken off also leaves the inventory.
 bool equipActorItem(void* ref, uint32_t itemFormId);
 bool unequipActorItem(void* ref, uint32_t itemFormId);
+// Takes a weapon the hands still hold out of them, even one already gone from the inventory.
+bool dropHeldWeapon(void* ref, uint32_t itemFormId);
+// Takes an item out of the inventory, without unequipping it first.
+bool removeActorItem(void* ref, uint32_t itemFormId);
 
 // Animation & stance on a puppet actor.
 bool installAnimHooks();
@@ -218,6 +222,8 @@ bool updateAimBlend(void* ref);
 // Fires the gun in the actor's hands once: the projectile and muzzle flash its attack's "Hit" key
 // makes. 1 fired, 0 not a gun (melee, grenades and mines are left out), -1 not now.
 int fireWeapon(void* ref);
+// How long what the weapon slot plays runs, in seconds; 0 when nothing.
+float weaponSlotSeconds(void* ref);
 bool isWeaponForm(uint32_t formId);
 
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.

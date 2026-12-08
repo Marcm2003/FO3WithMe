@@ -949,6 +949,33 @@ bool unequipItemUnsafe(void* ref, uint32_t itemFormId) {
   return true;
 }
 
+// The weapon the high process holds (its own copy of the entry, proc+0x114) can outlive the item:
+// taken off mid-holster, the unequip left it in the hands, and once the item had left the inventory
+// no later equip replaced it (2026-12-08: a 10mm stayed after its player took the BB gun). Gives the
+// item back for a moment, so the engine can take it off, then takes it away again.
+bool dropHeldWeaponUnsafe(void* ref, uint32_t itemFormId) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  void* item = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(itemFormId);
+  if (!actor || !item || at<uint8_t>(reinterpret_cast<uintptr_t>(item), kFormTypeID) != kFormType_Weapon) return false;
+  if (refItemCountUnsafe(actor, itemFormId) == 0) {
+    const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
+    reinterpret_cast<ActorAddItemFn>(vtbl[0x190 / 4])(actor, item, nullptr, 1);
+  }
+  reinterpret_cast<ActorEquipFn>(kActorUnequipItemNow)(actor, item, 1, nullptr, 1, false, 1);
+  const uint32_t count = refItemCountUnsafe(actor, itemFormId);
+  if (count) removeActorItemUnsafe(actor, itemFormId, count);
+  return true;
+}
+
+// Takes an item out of the inventory without unequipping it first.
+bool removeItemUnsafe(void* ref, uint32_t itemFormId) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return false;
+  const uint32_t count = refItemCountUnsafe(actor, itemFormId);
+  if (count) removeActorItemUnsafe(actor, itemFormId, count);
+  return true;
+}
+
 bool actorWeaponOutUnsafe(void* ref) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
   return actor && reinterpret_cast<ActorRetBoolFn>(kActorIsWeaponOut)(actor);
@@ -1361,6 +1388,11 @@ bool readMenuCursorUnsafe(float& xFrac, float& yFrac) {
 // As AnimData::ApplySequence (0x0045F4A1) picks the slot: the type at +0x08, with 0x14 (death)
 // in slot 1 and 0x15 in slot 4. (Up to 0.2.2 this read +0x04, a flag that is 1 for most attacks and
 // 0 otherwise, so a draw handed the idle's sequence to the equip action.)
+// How AnimData::PlayAnim (0x00461690) starts the group (the table's +0x0C): 0..2 (idles, movement,
+// aims, reloads, jams, firing loops) only with flags 1 (at once) or 0 (next, queued at +0x9C); any
+// other flags do nothing. 3..9 (draws, holsters, attacks) start at once whatever the flags.
+uint32_t animPlayKind(uint32_t groupId) { return groupId < kAnimGroupCount ? at<uint32_t>(kAnimGroupTable, groupId * 0x24 + 0x0C) : 0; }
+
 uint32_t animSequenceType(uint32_t groupId) {
   if (groupId >= kAnimGroupCount) return 0;
   const uint32_t type = at<uint32_t>(kAnimGroupTable, groupId * 0x24 + 8);
@@ -1477,7 +1509,7 @@ int playAimVariantsUnsafe(void* ref, uint32_t groupId) {
   for (uint32_t g = groupId + 1; g <= groupId + 2; ++g) {
     const uint16_t animId = reinterpret_cast<ActorGetAnimGroupFn>(kActorGetAnimGroup)(actor, g, 0, 0, 0);
     if (animId == 0xFF || (animId & 0xFFu) != g) continue;
-    reinterpret_cast<AnimDataPlayFn>(kAnimDataPlayAnim)(animData, animId, 2, -1, -1);
+    reinterpret_cast<AnimDataPlayFn>(kAnimDataPlayAnim)(animData, animId, 1, -1, -1);
     ++played;
   }
   return played;
@@ -1517,6 +1549,20 @@ int fireWeaponUnsafe(void* ref) {
   return 1;
 }
 
+// How long the weapon slot's sequence runs, in seconds (end key minus begin key over its frequency),
+// 0 when it plays nothing.
+float weaponSlotSecondsUnsafe(void* ref) {
+  if (!cast(ref, kTD_TESObjectREFR, kTD_Actor)) return 0.0f;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  const auto animData = reinterpret_cast<uintptr_t>(reinterpret_cast<RefGetAnimDataFn>(vtbl[0x1E4 / 4])(ref));
+  const auto seq = animData ? at<uintptr_t>(animData, kAnimDataSequences + 4 * kSeqTypeWeapon) : 0;
+  if (!seq) return 0.0f;
+  const float freq = at<float>(seq, 0x28);
+  const float span = at<float>(seq, 0x30) - at<float>(seq, 0x2C);
+  if (!(span > 0.0f && span < 30.0f)) return 0.0f;
+  return freq > 0.05f && freq < 20.0f ? span / freq : span;
+}
+
 // The anim the engine would play for the group now (the variant follows the weapon), 0xFFFF none.
 uint16_t animIdForUnsafe(void* ref, uint32_t groupId) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
@@ -1554,6 +1600,9 @@ bool playAnimGroupUnsafe(void* ref, uint32_t groupId, uint32_t flags) {
   if (!animData) return false;
   const uint16_t animId = reinterpret_cast<ActorGetAnimGroupFn>(kActorGetAnimGroup)(actor, groupId, 0, 0, 0);
   if (animId == 0xFF) return false;
+  // A reload, a jam, the aim or a firing loop asked with flags 2 never started (up to 0.2.3): in the
+  // weapon slots, start those at once. (Movement keeps its flags: the mover override walks it.)
+  if (flags == 2 && animSequenceType(groupId) >= kSeqTypeWeapon && animPlayKind(groupId) <= 2) flags = 1;
   reinterpret_cast<AnimDataPlayFn>(kAnimDataPlayAnim)(animData, animId, flags, -1, -1);
   if (groupId == anim::kEquip || groupId == anim::kUnequip) {
     // Drawing or holstering: the weapon sequence, under the engine's own equip/unequip action.
@@ -2073,6 +2122,8 @@ bool unpreparePuppetGuarded(void* ref) { GUARDED(unpreparePuppetUnsafe(ref), fal
 bool removeGuarded(void* ref) { GUARDED(removeUnsafe(ref), false) }
 bool equipItemGuarded(void* ref, uint32_t item) { GUARDED(equipItemUnsafe(ref, item), false) }
 bool unequipItemGuarded(void* ref, uint32_t item) { GUARDED(unequipItemUnsafe(ref, item), false) }
+bool dropHeldWeaponGuarded(void* ref, uint32_t item) { GUARDED(dropHeldWeaponUnsafe(ref, item), false) }
+bool removeItemGuarded(void* ref, uint32_t item) { GUARDED(removeItemUnsafe(ref, item), false) }
 bool setSneakGuarded(void* ref, bool s) { GUARDED(setSneakUnsafe(ref, s), false) }
 bool setAlertGuarded(void* ref, bool w) { GUARDED(setAlertUnsafe(ref, w), false) }
 void* actorMoverOfGuarded(void* ref) { GUARDED(actorMoverOfUnsafe(ref), nullptr) }
@@ -2115,6 +2166,7 @@ int animSlotStateGuarded(void* ref, uint32_t slot, uint8_t& group) { GUARDED(ani
 int playAimVariantsGuarded(void* ref, uint32_t g) { GUARDED(playAimVariantsUnsafe(ref, g), 0) }
 bool updateAimBlendGuarded(void* ref) { GUARDED(updateAimBlendUnsafe(ref), false) }
 int fireWeaponGuarded(void* ref) { GUARDED(fireWeaponUnsafe(ref), -1) }
+float weaponSlotSecondsGuarded(void* ref) { GUARDED(weaponSlotSecondsUnsafe(ref), 0.0f) }
 bool animVariantStaleGuarded(void* ref, uint32_t g, uint16_t& playing, uint16_t& wanted) {
   GUARDED(animVariantStaleUnsafe(ref, g, playing, wanted), false)
 }
@@ -2375,6 +2427,8 @@ bool unpreparePuppet(void* ref) { return ref && unpreparePuppetGuarded(ref); }
 bool removeRef(void* ref) { return ref && removeGuarded(ref); }
 bool equipActorItem(void* ref, uint32_t itemFormId) { return ref && itemFormId && equipItemGuarded(ref, itemFormId); }
 bool unequipActorItem(void* ref, uint32_t itemFormId) { return ref && itemFormId && unequipItemGuarded(ref, itemFormId); }
+bool dropHeldWeapon(void* ref, uint32_t itemFormId) { return ref && itemFormId && dropHeldWeaponGuarded(ref, itemFormId); }
+bool removeActorItem(void* ref, uint32_t itemFormId) { return ref && itemFormId && removeItemGuarded(ref, itemFormId); }
 bool installAnimHooks() {
   if (gActorMoverGetFlagsNext) return true;
   gActorMoverGetFlagsNext = reinterpret_cast<ActorMoverGetFlagsFn>(
@@ -2502,6 +2556,7 @@ uint32_t animSlotOf(uint32_t groupId) { return animSequenceType(groupId); }
 int playAimVariants(void* ref, uint32_t groupId) { return ref ? playAimVariantsGuarded(ref, groupId) : 0; }
 bool updateAimBlend(void* ref) { return ref && updateAimBlendGuarded(ref); }
 int fireWeapon(void* ref) { return ref ? fireWeaponGuarded(ref) : -1; }
+float weaponSlotSeconds(void* ref) { return ref ? weaponSlotSecondsGuarded(ref) : 0.0f; }
 bool animVariantStale(void* ref, uint32_t groupId, uint16_t& playing, uint16_t& wanted) {
   playing = wanted = 0;
   return ref && animVariantStaleGuarded(ref, groupId, playing, wanted);

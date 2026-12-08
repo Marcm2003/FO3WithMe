@@ -147,10 +147,22 @@ uint32_t Puppets::ensureBaseForm(uint8_t slot, Puppet& p) {
 
 bool Puppets::syncEquipment(uint8_t slot, Puppet& p, void* ref) {
   if (!p.hasLook || !p.equipmentDirty) return false;
-  // Unequip items no longer worn.
+  // A weapon for a weapon: the new one first, as the game swaps them (equipping one takes the other
+  // out of the hands), then the old one leaves the inventory. Taking the old one off first, mid
+  // holster, left it in the hands for good.
+  bool newWeapon = false;
+  for (uint32_t newItem : p.look.equipped)
+    if (game::isWeaponForm(newItem) &&
+        std::find(p.appliedEquipped.begin(), p.appliedEquipped.end(), newItem) == p.appliedEquipped.end())
+      newWeapon = true;
+  // Unequip items no longer worn (an old weapon waits for the new one).
+  std::vector<uint32_t> oldWeapons;
   for (uint32_t oldItem : p.appliedEquipped) {
     if (std::find(p.look.equipped.begin(), p.look.equipped.end(), oldItem) == p.look.equipped.end()) {
-      game::unequipActorItem(ref, oldItem);
+      if (newWeapon && game::isWeaponForm(oldItem))
+        oldWeapons.push_back(oldItem);
+      else
+        game::unequipActorItem(ref, oldItem);
     }
   }
   // Add & equip newly worn items.
@@ -158,6 +170,12 @@ bool Puppets::syncEquipment(uint8_t slot, Puppet& p, void* ref) {
     if (std::find(p.appliedEquipped.begin(), p.appliedEquipped.end(), newItem) == p.appliedEquipped.end()) {
       game::equipActorItem(ref, newItem);
     }
+  }
+  for (uint32_t oldItem : oldWeapons) {
+    if (game::actorWeaponInHand(ref) == oldItem)
+      game::dropHeldWeapon(ref, oldItem);
+    else
+      game::removeActorItem(ref, oldItem);
   }
   p.appliedEquipped = p.look.equipped;
   p.equipmentDirty = false;
@@ -330,7 +348,10 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
       const char* when = afterDraw ? "after the draw" : "while drawn";
       if (!afterDraw) LOG_INFO("puppet %s: weapon %s: %s", p.name.c_str(), when, game::weaponDiag(ref).c_str());
       if (!inHand) {
-        LOG_INFO("puppet %s: %08X not in hand %s: equipping it again", p.name.c_str(), weapon, when);
+        const uint32_t held = game::actorWeaponInHand(ref);
+        LOG_INFO("puppet %s: %08X not in hand %s (it holds %08X): equipping it again", p.name.c_str(), weapon, when, held);
+        if (held && held != weapon) game::dropHeldWeapon(ref, held);
+        game::unequipActorItem(ref, weapon);
         game::equipActorItem(ref, weapon);
       } else if (!shown) {
         LOG_INFO("puppet %s: %08X drawn %s but no model in the hand: equipping it again", p.name.c_str(), weapon, when);
@@ -380,7 +401,7 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     }
     const bool drawing = running && group == game::anim::kEquip && nowMs - p.actionStartedAt < kDrawHoldMs;
     const bool acting = running && group >= game::anim::kAttackFirst && group <= game::anim::kWeaponActionLast &&
-                        nowMs - p.actionStartedAt < kActionHoldMs;
+                        nowMs < p.actionEndsAt;
     if (!aiming && !drawing && !acting) {
       const bool ok = game::playAnimGroup(ref, game::anim::kAim, 2);
       if (ok) game::playAimVariants(ref, game::anim::kAim);
@@ -418,6 +439,9 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
       if (ok) {
         p.playedAction = p.weaponAction;
         p.actionStartedAt = nowMs;
+        // A clamped sequence stays "animating" on its last frame: it holds the slot for its length.
+        const float seconds = game::weaponSlotSeconds(ref);
+        p.actionEndsAt = nowMs + (seconds > 0.0f ? static_cast<uint64_t>(seconds * 1000.0f) + 100 : kActionHoldMs);
         game::playAimVariants(ref, p.weaponAction);
         // The shot itself: bullet, tracer, muzzle flash. A puppet's shots hurt nobody (the hit
         // filter drops them): what the player hit is decided in the player's own world.
@@ -435,9 +459,9 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
       ++p.actionLogs;
       uint16_t slotId = 0xFFFF;
       const int state = game::weaponSlot(ref, slotId);
-      LOG_INFO("puppet %s: weapon action %u (anim %04X): %s, weapon slot %04X (state %d)", p.name.c_str(), p.weaponAction,
+      LOG_INFO("puppet %s: weapon action %u (anim %04X): %s, weapon slot %04X (state %d, %.2f s)", p.name.c_str(), p.weaponAction,
                game::animIdFor(ref, p.weaponAction), !can ? "not now (weapon away or busy)" : ok ? "played" : "REFUSED", slotId,
-               state);
+               state, game::weaponSlotSeconds(ref));
     }
   }
 
@@ -476,6 +500,7 @@ void Puppets::resetApplied(Puppet& p) {
   p.variantTried = 0;
   p.aimCheckAt = 0;
   p.actionStartedAt = 0;
+  p.actionEndsAt = 0;
   p.boneTarget.clear();
   p.boneMoveAt = 0;
   p.drawnBone.clear();

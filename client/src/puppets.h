@@ -107,6 +107,7 @@ private:
     uint32_t variantTried = 0;   // last anim variant mismatch played again (playing << 16 | wanted)
     uint64_t aimCheckAt = 0;     // last look at the weapon slot while the weapon is out
     uint64_t actionStartedAt = 0;  // our last draw or weapon action: it plays out before the aim
+    uint64_t actionEndsAt = 0;     // when our last weapon action's sequence ends
     std::string boneTarget;        // where the weapon bone goes once our draw or holster reaches its key
     uint64_t boneMoveAt = 0;
     std::string drawnBone;         // where a drawn weapon's bone belongs (the last draw's "prn:")
