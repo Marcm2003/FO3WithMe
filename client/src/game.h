@@ -178,6 +178,9 @@ size_t readCellDead(uint32_t* refIds, size_t maxCount);
 uint32_t actorWeaponInHand(void* ref);
 // Actor::IsWeaponOut: drawn, as the engine sees it.
 bool actorWeaponOut(void* ref);
+// How many models hang from its skeleton's "Weapon" node (in the right hand): 0 when a drawn
+// weapon shows nothing, -1 without 3D.
+int weaponModels(void* ref);
 bool isWeaponForm(uint32_t formId);
 
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.

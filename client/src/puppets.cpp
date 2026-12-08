@@ -15,6 +15,11 @@ constexpr uint64_t kAnimCheckMs = 400;       // how often to check the engine st
 constexpr uint64_t kAnimRetryMs = 250;       // after the engine refused an animation (no 3D yet)
 constexpr uint64_t kWeaponDiagMs = 1500;     // after a draw, check (and log) what the engine made of it
 constexpr uint8_t kMaxWeaponFixes = 3;
+// While the weapon is out, check it this often: a player who keeps it out never draws again, so a
+// weapon the engine puts away (a respawn, a 3D reload) would stay away. Fixes spent, try again after
+// a while.
+constexpr uint64_t kWeaponWatchMs = 2000;
+constexpr uint64_t kWeaponFixesRefillMs = 30000;
 constexpr float kPi = 3.14159265358979f;
 
 bool bodyLookEqual(const PlayerLook& a, const PlayerLook& b) {
@@ -233,24 +238,41 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     p.weaponRetryAt = nowMs + kAnimRetryMs;
     if (ok && p.appliedAlert) p.weaponDiagAt = nowMs + kWeaponDiagMs;
   }
-  if (p.weaponDiagAt && nowMs >= p.weaponDiagAt) {
+  // After a draw, and every so often while the weapon is out: is it out, the right one, and does its
+  // model hang in the hand? A draw can leave the process with another weapon, or with the weapon put
+  // away (an equip the engine ran late holsters it), and in the 0.2.2 Megaton session a 10mm pistol
+  // equipped as the puppet spawned never showed: the hands then hold nothing, or the weapon sits
+  // wrong. Equip it again and draw again.
+  const bool afterDraw = p.weaponDiagAt && nowMs >= p.weaponDiagAt;
+  const bool watch = p.appliedAlert && !p.weaponDiagAt && !p.weaponAnimPending && p.talkingNpcId == 0 &&
+                     nowMs - p.weaponCheckAt >= kWeaponWatchMs;
+  if (afterDraw || watch) {
     p.weaponDiagAt = 0;
-    LOG_INFO("puppet %s: weapon after draw: %s", p.name.c_str(), game::weaponDiag(ref).c_str());
-    // A draw can leave the process with another weapon, or with the weapon put away (an equip the
-    // engine ran late holsters it): the hands then hold nothing, or the weapon sits wrong. Equip it
-    // again and draw again.
+    p.weaponCheckAt = nowMs;
+    if (afterDraw) LOG_INFO("puppet %s: weapon after draw: %s", p.name.c_str(), game::weaponDiag(ref).c_str());
     uint32_t weapon = 0;
     for (uint32_t item : p.appliedEquipped)
       if (game::isWeaponForm(item)) weapon = item;
     const bool inHand = weapon == 0 || game::actorWeaponInHand(ref) == weapon;
     const bool out = game::actorWeaponOut(ref);
-    if (p.appliedAlert && (!inHand || !out) && p.weaponFixes < kMaxWeaponFixes) {
+    const bool shown = weapon == 0 || !inHand || !out || game::weaponModels(ref) != 0;  // -1: no 3D to tell
+    if (p.weaponFixes >= kMaxWeaponFixes && nowMs - p.weaponFixedAt >= kWeaponFixesRefillMs) p.weaponFixes = 0;
+    if (inHand && out && shown) {
+      p.weaponFixes = 0;
+    } else if (p.appliedAlert && p.weaponFixes < kMaxWeaponFixes) {
       ++p.weaponFixes;
+      p.weaponFixedAt = nowMs;
+      const char* when = afterDraw ? "after the draw" : "while drawn";
+      if (!afterDraw) LOG_INFO("puppet %s: weapon %s: %s", p.name.c_str(), when, game::weaponDiag(ref).c_str());
       if (!inHand) {
-        LOG_INFO("puppet %s: %08X not in hand after the draw: equipping it again", p.name.c_str(), weapon);
+        LOG_INFO("puppet %s: %08X not in hand %s: equipping it again", p.name.c_str(), weapon, when);
+        game::equipActorItem(ref, weapon);
+      } else if (!shown) {
+        LOG_INFO("puppet %s: %08X drawn %s but no model in the hand: equipping it again", p.name.c_str(), weapon, when);
+        game::unequipActorItem(ref, weapon);
         game::equipActorItem(ref, weapon);
       } else {
-        LOG_INFO("puppet %s: weapon put away after the draw: drawing again", p.name.c_str());
+        LOG_INFO("puppet %s: weapon put away %s: drawing again", p.name.c_str(), when);
       }
       game::setActorAlert(ref, true);
       p.weaponAnimPending = true;
@@ -299,7 +321,9 @@ void Puppets::resetApplied(Puppet& p) {
   p.playedMoveSeq = nullptr;
   p.lastAnimCheckAt = 0;
   p.weaponDiagAt = 0;
+  p.weaponCheckAt = 0;
   p.weaponFixes = 0;
+  p.weaponFixedAt = 0;
   p.weaponAnimPending = false;
   p.actionSeqKnown = false;
   p.playedAction = fo3coop::kNoWeaponAction;

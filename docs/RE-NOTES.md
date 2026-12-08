@@ -246,6 +246,8 @@ one. Not checked in game yet.
 | Equip / unequip at once | `0x00713470` / `0x0070DA60` | thiscall, `ret 0x18`, same 6 arguments | RE: the immediate halves above. The plugin calls them for puppets |
 | `HighProcess` equip queue | `vtbl+0x178` (`0x0075DAC0`) queues into `proc+0x230`; `vtbl+0x170` (`0x00763190`) runs it | code | RE: each entry (`0x18` bytes: item, count, xData, equip flag, …) waits for its model task (`entry+0x14`, from `0x0075CE10`) before `0x00713470`/`0x0070DA60`. The high-process update (`0x00794040`) runs the queue for every actor in the high list |
 | `TESObjectREFR::RemoveItem` | `vtbl+0x17C` | thiscall | RE: `Cmd_RemoveItem_Execute` (`0x0053A6EB`): `(item, xData, count, keepOwner, drop, dest, pos, rot, 1, 0)`. A weapon taken off a puppet leaves its inventory |
+| `"Weapon"` node name | `0x0106E80C` (`NiFixedString*`, set at `0x00476DA9`) | data | RE: used by `0x006FC7B2`, `0x006FEE2B`, `0x0071736A` with `0x00AAB440` (find by name). In `skeleton.nif` the `Weapon` node is a child of `Bip01 R Hand` with no children of its own, and every weapon model checked (`10mmPistol`, `BBGun01`, `BaseballBat`) names it as parent (`Prn`). A model under it is a weapon in the hand |
+| `NiNode` children | `+0xA0` (`NiAVObject**`), `+0xA6` (`u16` count); name `+0x08` | field | RE: `NiNode::GetObjectByName` (`vtbl+0x9C`, `0x0082E3B0`; `NiNode` vtable `0x00E213CC`) |
 
 ### Downed players (`client/src/downed.cpp`)
 

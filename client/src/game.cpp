@@ -27,6 +27,7 @@ constexpr uintptr_t kScreenWidth = 0x00F4CC4C;           // int viewport width (
 constexpr uintptr_t kScreenHeight = 0x00F4CC50;          // int viewport height (InterfaceManager)
 constexpr uintptr_t kBip01HeadStr = 0x0106E7CC;          // NiFixedString* "Bip01 Head"
 constexpr uintptr_t kFindNodeByName = 0x00470700;        // cdecl NiAVObject* (NiNode*, NiFixedString*)
+constexpr uintptr_t kWeaponNodeStr = 0x0106E80C;         // NiFixedString* "Weapon": the skeleton node (in Bip01 R Hand) a drawn weapon's model hangs from
 constexpr uintptr_t kStartMenu = 0x010770AC;             // StartMenu**
 constexpr uintptr_t kMenuVisArray = 0x011797C4;          // bool[0x3C], indexed by menuType - 0x3E9 (0x011793DB + 0x3E9)
 constexpr uintptr_t kGameHeap = 0x01090A78;              // GameHeap singleton
@@ -220,6 +221,9 @@ constexpr uintptr_t kIfacePipboyMgr = 0x174;
 constexpr uintptr_t kIfacePipboyState = 0x4BC;   // uint32_t: 0=closed, 3=open, 4=closing (RE: 0x0061E080)
 constexpr uintptr_t kPipboyIsOpen = 0x28;
 constexpr uintptr_t kNiWorldTranslate = 0x8C;
+constexpr uintptr_t kNiObjectName = 0x08;      // NiObjectNET: const char* (NiFixedString)
+constexpr uintptr_t kNiNodeChildren = 0xA0;    // NiNode: NiAVObject** (NiNode::GetObjectByName 0x0082E3B0)
+constexpr uintptr_t kNiNodeChildCount = 0xA6;  // NiNode: u16
 constexpr uintptr_t kHudTileHitPoints = 0x118;
 constexpr uint32_t kTileX = 0x0FA1;
 constexpr uint32_t kTileY = 0x0FA2;
@@ -1260,6 +1264,31 @@ bool isWeaponFormUnsafe(uint32_t formId) {
   return form && at<uint8_t>(form, kFormTypeID) == kFormType_Weapon;
 }
 
+// The models hanging from the skeleton's "Weapon" node (it has no children of its own in
+// skeleton.nif): -1 without 3D or node, else how many, the first one's name in `name`.
+int weaponModelsUnsafe(void* ref, char* name, size_t cap) {
+  if (cap) name[0] = 0;
+  void* nodeName = *reinterpret_cast<void* const*>(kWeaponNodeStr);
+  if (!ref || !nodeName) return -1;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  void* root = reinterpret_cast<RefGetNiNodeFn>(vtbl[0x1D0 / 4])(ref);
+  if (!root) return -1;
+  const auto node = reinterpret_cast<uintptr_t>(reinterpret_cast<FindNodeByNameFn>(kFindNodeByName)(root, nodeName));
+  if (!node) return -1;
+  const auto children = at<uintptr_t>(node, kNiNodeChildren);
+  const uint16_t count = at<uint16_t>(node, kNiNodeChildCount);
+  int found = 0;
+  for (uint16_t i = 0; children && i < count && i < 64; ++i) {
+    const auto child = at<uintptr_t>(children, 4u * i);
+    if (!child) continue;
+    if (found++ == 0 && cap) {
+      const char* childName = at<const char*>(child, kNiObjectName);
+      std::snprintf(name, cap, "%s", childName ? childName : "");
+    }
+  }
+  return found;
+}
+
 size_t weaponDiagUnsafe(void* ref, char* buf, size_t cap) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
   if (!actor || cap == 0) return 0;
@@ -1272,9 +1301,13 @@ size_t weaponDiagUnsafe(void* ref, char* buf, size_t cap) {
   } else {
     const auto entry = at<uintptr_t>(proc, kProcWeaponEntry);
     const uint32_t weapon = entry ? idOf(at<uintptr_t>(entry, 0x08)) : 0;
-    n = std::snprintf(buf, cap, "process vtbl %08X, weapon entry %08X (form %08X), process weaponOut=%u, actor weaponOut=%d, weapon seq %p",
+    char model[64];
+    const int models = weaponModelsUnsafe(ref, model, sizeof model);
+    n = std::snprintf(buf, cap,
+                      "process vtbl %08X, weapon entry %08X (form %08X), process weaponOut=%u, actor weaponOut=%d, weapon seq %p, "
+                      "weapon node %d model(s)%s%s",
                       at<uint32_t>(proc, 0), static_cast<uint32_t>(entry), weapon, at<uint8_t>(proc, kProcWeaponOut), weaponOut ? 1 : 0,
-                      animSequenceForUnsafe(ref, anim::kEquip));
+                      animSequenceForUnsafe(ref, anim::kEquip), models, models > 0 ? ": " : "", model);
   }
   return n > 0 ? (static_cast<size_t>(n) < cap ? static_cast<size_t>(n) : cap - 1) : 0;
 }
@@ -1864,6 +1897,7 @@ bool setUnconsciousGuarded(void* ref, bool on) { GUARDED(setUnconsciousUnsafe(re
 size_t weaponDiagGuarded(void* ref, char* buf, size_t cap) { GUARDED(weaponDiagUnsafe(ref, buf, cap), size_t{0}) }
 uint32_t actorWeaponInHandGuarded(void* ref) { GUARDED(actorWeaponInHandUnsafe(ref), 0u) }
 bool actorWeaponOutGuarded(void* ref) { GUARDED(actorWeaponOutUnsafe(ref), false) }
+int weaponModelsGuarded(void* ref) { GUARDED(weaponModelsUnsafe(ref, nullptr, 0), -1) }
 bool isWeaponFormGuarded(uint32_t formId) { GUARDED(isWeaponFormUnsafe(formId), false) }
 void* animSequenceForGuarded(void* ref, uint32_t g) { GUARDED(animSequenceForUnsafe(ref, g), nullptr) }
 uint32_t refIdOfGuarded(void* ref) { GUARDED(ref ? at<uint32_t>(reinterpret_cast<uintptr_t>(ref), kFormRefId) : 0u, 0u) }
@@ -2221,6 +2255,7 @@ size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxC
 }
 uint32_t actorWeaponInHand(void* ref) { return ref ? actorWeaponInHandGuarded(ref) : 0u; }
 bool actorWeaponOut(void* ref) { return ref && actorWeaponOutGuarded(ref); }
+int weaponModels(void* ref) { return ref ? weaponModelsGuarded(ref) : -1; }
 bool isWeaponForm(uint32_t formId) { return formId && isWeaponFormGuarded(formId); }
 
 std::string weaponDiag(void* ref) {

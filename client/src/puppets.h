@@ -103,7 +103,9 @@ private:
     uint64_t lastAnimCheckAt = 0;
     uint32_t animRestarts = 0;
     uint64_t weaponDiagAt = 0;
-    uint8_t weaponFixes = 0;  // re-equips after a draw that left the hands empty
+    uint64_t weaponCheckAt = 0;  // last check of the weapon while it is out
+    uint8_t weaponFixes = 0;     // draws again since the weapon was last seen right
+    uint64_t weaponFixedAt = 0;
     bool weaponAnimPending = false;
     uint64_t weaponRetryAt = 0;
     uint8_t weaponAction = fo3coop::kNoWeaponAction;  // the player's latest (PlayerState)
