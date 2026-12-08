@@ -181,6 +181,10 @@ bool actorWeaponOut(void* ref);
 // How many models hang from its skeleton's "Weapon" node (in the right hand): 0 when a drawn
 // weapon shows nothing, -1 without 3D.
 int weaponModels(void* ref);
+// The group plays in another variant than the engine would pick now (the high byte of the anim id
+// follows the weapon and whether it is out): an idle started before a draw keeps the weapon where
+// its holster is.
+bool animVariantStale(void* ref, uint32_t groupId, uint16_t& playing, uint16_t& wanted);
 bool isWeaponForm(uint32_t formId);
 
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.

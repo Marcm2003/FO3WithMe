@@ -70,7 +70,10 @@ keep it true: update it in every release commit.
       at once instead of through the game's equip queue, and a weapon taken off leaves their
       inventory. After a draw, and every 2 s while it is out, the puppet checks the weapon is out,
       the right one, and that its model hangs from the hand; if not, it equips it again and draws
-      again. The log says which
+      again. The log says which. In the two-instance test (2026-12-08) the model was there and
+      the weapon switch was instant, but the pistol sat at the waist and the bat through the body:
+      the idle started before the draw is the variant without a weapon, so the puppet plays it again
+      when the engine would pick another
 - [ ] Objects move for everyone while they move: the world where someone carries, pushes or knocks
       an object over streams it about 20 times a second (`PropMotion`, protocol 13), and the other
       worlds show it following, instead of jumping once it rests

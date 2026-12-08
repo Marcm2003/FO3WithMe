@@ -104,6 +104,7 @@ private:
     uint32_t animRestarts = 0;
     uint64_t weaponDiagAt = 0;
     uint64_t weaponCheckAt = 0;  // last check of the weapon while it is out
+    uint32_t variantTried = 0;   // last anim variant mismatch played again (playing << 16 | wanted)
     uint8_t weaponFixes = 0;     // draws again since the weapon was last seen right
     uint64_t weaponFixedAt = 0;
     bool weaponAnimPending = false;

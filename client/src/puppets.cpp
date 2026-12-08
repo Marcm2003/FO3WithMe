@@ -215,6 +215,18 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
       lost = seq != p.playedSeq || (moveSeq != nullptr && moveSeq != p.playedMoveSeq);  // still walking
     else
       lost = seq != p.playedSeq;
+    // The pose follows the weapon: an idle or walk started before a draw is the one without it, and
+    // holds the weapon where its holster is (a pistol at the waist, a bat through the body) until it
+    // is picked again. Not during the draw itself, and once per mismatch.
+    uint16_t playing = 0, wanted = 0;
+    if (!lost && !p.weaponDiagAt && !p.weaponAnimPending && game::animVariantStale(ref, p.appliedAnim, playing, wanted)) {
+      const uint32_t mismatch = (static_cast<uint32_t>(playing) << 16) | wanted;
+      if (mismatch != p.variantTried) {
+        p.variantTried = mismatch;
+        lost = true;
+        LOG_INFO("puppet %s: anim %04X plays, the weapon wants %04X: playing it again", p.name.c_str(), playing, wanted);
+      }
+    }
   }
   if (changed || refresh || retry || lost) {
     const uint32_t playFlags = wantAnim == game::anim::kIdle ? 1u : 2u;
@@ -320,6 +332,7 @@ void Puppets::resetApplied(Puppet& p) {
   p.playedSeq = nullptr;
   p.playedMoveSeq = nullptr;
   p.lastAnimCheckAt = 0;
+  p.variantTried = 0;
   p.weaponDiagAt = 0;
   p.weaponCheckAt = 0;
   p.weaponFixes = 0;

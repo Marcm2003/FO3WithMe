@@ -248,6 +248,7 @@ one. Not checked in game yet.
 | `TESObjectREFR::RemoveItem` | `vtbl+0x17C` | thiscall | RE: `Cmd_RemoveItem_Execute` (`0x0053A6EB`): `(item, xData, count, keepOwner, drop, dest, pos, rot, 1, 0)`. A weapon taken off a puppet leaves its inventory |
 | `"Weapon"` node name | `0x0106E80C` (`NiFixedString*`, set at `0x00476DA9`) | data | RE: used by `0x006FC7B2`, `0x006FEE2B`, `0x0071736A` with `0x00AAB440` (find by name). In `skeleton.nif` the `Weapon` node is a child of `Bip01 R Hand` with no children of its own, and every weapon model checked (`10mmPistol`, `BBGun01`, `BaseballBat`) names it as parent (`Prn`). A model under it is a weapon in the hand |
 | `NiNode` children | `+0xA0` (`NiAVObject**`), `+0xA6` (`u16` count); name `+0x08` | field | RE: `NiNode::GetObjectByName` (`vtbl+0x9C`, `0x0082E3B0`; `NiNode` vtable `0x00E213CC`) |
+| The weapon's pose | `AnimData+0x4C + 2*type` (playing id) against `0x006FCB20(actor, group, 0, 0, 0)` (the id the engine picks now) | field | In game (2026-12-08): the model hangs from `Weapon` as a node named `Weapon  (<form id>)` right after the equip, yet a drawn pistol showed at the waist and a bat through the body. The `Weapon` node follows the animations, and the idle a puppet started before its draw is the variant without a weapon. Not confirmed yet that the replay fixes it |
 
 ### Downed players (`client/src/downed.cpp`)
 
