@@ -194,6 +194,16 @@ bool animVariantStale(void* ref, uint32_t groupId, uint16_t& playing, uint16_t& 
 int weaponSlot(void* ref, uint16_t& animId);
 // The anim the engine would play for the group now, 0xFFFF none.
 uint16_t animIdFor(void* ref, uint32_t groupId);
+// The skeleton's "Weapon" bone hangs from the right hand for a drawn weapon and from the back or the
+// pelvis for a holstered one: the engine moves it on its own draws and holsters, to the bone the
+// Equip or Unequip animation names in its "prn:" key, at its "Attach" or "Detach" key. A puppet's
+// draws skip that, and the aim then holds a bat hung from the back through the body.
+// The bone the draw or holster now in the weapon slot puts it on, and when (seconds in).
+bool weaponSlotBoneMove(void* ref, std::string& bone, float& atSec);
+// Hangs the "Weapon" bone (and the weapon on it) from `bone`.
+bool moveWeaponBone(void* ref, const std::string& bone);
+// The bone the "Weapon" bone hangs from now, "" without 3D.
+std::string weaponBoneParent(void* ref);
 bool isWeaponForm(uint32_t formId);
 
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.

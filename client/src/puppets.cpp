@@ -256,7 +256,30 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     p.weaponAnimPending = !ok;  // no 3D yet, right after a spawn: again shortly
     p.weaponRetryAt = nowMs + kAnimRetryMs;
     if (ok && p.appliedAlert) p.weaponDiagAt = nowMs + kWeaponDiagMs;
-    if (ok) p.actionStartedAt = nowMs;
+    if (ok) {
+      p.actionStartedAt = nowMs;
+      // The engine's own draws move the weapon bone into the hand (and its holsters onto the back or
+      // the pelvis) at the animation's "Attach"/"Detach" key; ours do it here.
+      float atSec = 0.0f;
+      std::string bone;
+      if (game::weaponSlotBoneMove(ref, bone, atSec)) {
+        p.boneTarget = bone;
+        p.boneMoveAt = nowMs + 1 + static_cast<uint64_t>(atSec * 1000.0f);
+        if (p.appliedAlert) p.drawnBone = bone;
+      } else {
+        p.boneMoveAt = 0;
+        LOG_INFO("puppet %s: the %s names no bone for the weapon", p.name.c_str(), p.appliedAlert ? "draw" : "holster");
+      }
+    }
+  }
+  if (p.boneMoveAt && nowMs >= p.boneMoveAt) {
+    p.boneMoveAt = 0;
+    const std::string from = game::weaponBoneParent(ref);
+    if (from != p.boneTarget) {
+      const bool moved = game::moveWeaponBone(ref, p.boneTarget);
+      LOG_INFO("puppet %s: weapon bone moved from %s to %s%s", p.name.c_str(), from.empty() ? "?" : from.c_str(), p.boneTarget.c_str(),
+               moved ? "" : " (FAILED)");
+    }
   }
   // After a draw, and every so often while the weapon is out: is it out, the right one, and does its
   // model hang in the hand? A draw can leave the process with another weapon, or with the weapon put
@@ -276,8 +299,11 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     const bool inHand = weapon == 0 || game::actorWeaponInHand(ref) == weapon;
     const bool out = game::actorWeaponOut(ref);
     const bool shown = weapon == 0 || !inHand || !out || game::weaponModels(ref) != 0;  // -1: no 3D to tell
+    // The bone it hangs from: the hand the draw put it in, unless something moved it since.
+    const std::string boneNow = p.drawnBone.empty() || p.boneMoveAt ? std::string() : game::weaponBoneParent(ref);
+    const bool boneOk = boneNow.empty() || boneNow == p.drawnBone;
     if (p.weaponFixes >= kMaxWeaponFixes && nowMs - p.weaponFixedAt >= kWeaponFixesRefillMs) p.weaponFixes = 0;
-    if (inHand && out && shown) {
+    if (inHand && out && shown && boneOk) {
       p.weaponFixes = 0;
     } else if (p.appliedAlert && p.weaponFixes < kMaxWeaponFixes) {
       ++p.weaponFixes;
@@ -291,12 +317,18 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
         LOG_INFO("puppet %s: %08X drawn %s but no model in the hand: equipping it again", p.name.c_str(), weapon, when);
         game::unequipActorItem(ref, weapon);
         game::equipActorItem(ref, weapon);
-      } else {
+      } else if (!out) {
         LOG_INFO("puppet %s: weapon put away %s: drawing again", p.name.c_str(), when);
+      } else {
+        const bool moved = game::moveWeaponBone(ref, p.drawnBone);
+        LOG_INFO("puppet %s: weapon bone under %s %s: moving it to %s%s", p.name.c_str(), boneNow.c_str(), when, p.drawnBone.c_str(),
+                 moved ? "" : " (FAILED)");
       }
-      game::setActorAlert(ref, true);
-      p.weaponAnimPending = true;
-      p.weaponRetryAt = nowMs;
+      if (!inHand || !shown || !out) {
+        game::setActorAlert(ref, true);
+        p.weaponAnimPending = true;
+        p.weaponRetryAt = nowMs;
+      }
     }
   }
 
@@ -386,6 +418,9 @@ void Puppets::resetApplied(Puppet& p) {
   p.variantTried = 0;
   p.aimCheckAt = 0;
   p.actionStartedAt = 0;
+  p.boneTarget.clear();
+  p.boneMoveAt = 0;
+  p.drawnBone.clear();
   p.aimLogs = 0;
   p.actionLogs = 0;
   p.weaponDiagAt = 0;

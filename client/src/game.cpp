@@ -110,6 +110,16 @@ constexpr uint32_t kAnimGroupCount = 183;   // Idle .. JumpLandRight
 constexpr uintptr_t kAnimDataSequences = 0xE0;           // AnimData: BSAnimGroupSequence* by sequence type (0 idle, 1 movement, 4 weapon)
 constexpr uintptr_t kAnimDataAnimIds = 0x4C;             // AnimData: u16 anim id playing, by sequence type (low byte group, high byte weapon variant)
 constexpr uintptr_t kSequenceState = 0x44;               // NiControllerSequence: 0 inactive, 1 animating, 2 ease in, 3 ease out, 4..6 transitions
+// Moving the weapon bone, as HighProcess::0x0075A290 does on a draw or holster: the skeleton's
+// "Weapon" bone goes under the bone the Equip or Holster animation names in its "prn:" text key
+// (the right hand, the back, the pelvis). The aim's own "prn:" is never read.
+constexpr uintptr_t kSequenceTextKeys = 0x20;            // NiControllerSequence: NiTextKeyExtraData* (+0x0C count, +0x10 {float time, const char* text}[])
+constexpr uintptr_t kSequenceAnimGroup = 0x74;           // BSAnimGroupSequence: TESAnimGroup*
+constexpr uintptr_t kAnimGroupParentBone = 0x30;         // TESAnimGroup: const char*, the bone after "prn:" (parsed at 0x0054C7EF)
+constexpr uintptr_t kFindNodeByCStr = 0x00AAB350;        // cdecl NiAVObject* (NiNode* root, const char* name, bool)
+constexpr uintptr_t kNiAVParent = 0x18;                  // NiAVObject: NiNode* parent
+constexpr uintptr_t kVtNiNodeAttachChild = 0xDC;         // NiNode vtbl: thiscall void (NiNode*, NiAVObject* child, bool firstFree); takes the child from its old parent
+constexpr uintptr_t kActorWeaponBoneMoved = 0x007092C0;  // thiscall void (Actor*): what the engine runs after moving the bone
 constexpr uintptr_t kVtIsDead = 0x22C;   // Actor vtbl: thiscall bool (Actor*, bool dyingOnly)
 constexpr uintptr_t kVtModAV = 0x3A8;    // Actor vtbl: thiscall void (Actor*, uint32_t av, float delta, Actor* attacker)
 constexpr uintptr_t kActorTeammate = 0x181;  // uint8_t: SetPlayerTeammate (RE: GetPlayerTeammate eval 0x005135E0)
@@ -1293,6 +1303,7 @@ int weaponModelsUnsafe(void* ref, char* name, size_t cap) {
 
 int weaponSlotUnsafe(void* ref, uint16_t& animId);
 uint16_t animIdForUnsafe(void* ref, uint32_t groupId);
+size_t weaponBoneParentUnsafe(void* ref, char* name, size_t cap);
 
 size_t weaponDiagUnsafe(void* ref, char* buf, size_t cap) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
@@ -1310,12 +1321,14 @@ size_t weaponDiagUnsafe(void* ref, char* buf, size_t cap) {
     const int models = weaponModelsUnsafe(ref, model, sizeof model);
     uint16_t slotId = 0xFFFF;
     const int slotState = weaponSlotUnsafe(ref, slotId);
+    char bone[48];
+    weaponBoneParentUnsafe(ref, bone, sizeof bone);
     n = std::snprintf(buf, cap,
                       "process vtbl %08X, weapon entry %08X (form %08X), process weaponOut=%u, actor weaponOut=%d, "
-                      "weapon node %d model(s)%s%s, weapon slot %04X state %d, aim %04X, reload %04X",
+                      "weapon node %d model(s)%s%s under %s, weapon slot %04X state %d, aim %04X, reload %04X",
                       at<uint32_t>(proc, 0), static_cast<uint32_t>(entry), weapon, at<uint8_t>(proc, kProcWeaponOut), weaponOut ? 1 : 0,
-                      models, models > 0 ? ": " : "", model, slotId, slotState, animIdForUnsafe(ref, anim::kAim),
-                      animIdForUnsafe(ref, anim::kReloadA));
+                      models, models > 0 ? ": " : "", model, bone[0] ? bone : "?", slotId, slotState,
+                      animIdForUnsafe(ref, anim::kAim), animIdForUnsafe(ref, anim::kReloadA));
   }
   return n > 0 ? (static_cast<size_t>(n) < cap ? static_cast<size_t>(n) : cap - 1) : 0;
 }
@@ -1357,6 +1370,72 @@ int weaponSlotUnsafe(void* ref, uint16_t& animId) {
   if (!seq) return -1;
   animId = at<uint16_t>(animData, kAnimDataAnimIds + 2 * 4);
   return static_cast<int>(at<uint32_t>(seq, kSequenceState));
+}
+
+void* weaponBoneUnsafe(void* ref) {
+  void* nodeName = *reinterpret_cast<void* const*>(kWeaponNodeStr);
+  if (!ref || !nodeName) return nullptr;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  void* root = reinterpret_cast<RefGetNiNodeFn>(vtbl[0x1D0 / 4])(ref);
+  return root ? reinterpret_cast<FindNodeByNameFn>(kFindNodeByName)(root, nodeName) : nullptr;
+}
+
+size_t weaponBoneParentUnsafe(void* ref, char* name, size_t cap) {
+  if (cap == 0) return 0;
+  name[0] = 0;
+  const auto bone = reinterpret_cast<uintptr_t>(weaponBoneUnsafe(ref));
+  const auto parent = bone ? at<uintptr_t>(bone, kNiAVParent) : 0;
+  const char* parentName = parent ? at<const char*>(parent, kNiObjectName) : nullptr;
+  const int n = std::snprintf(name, cap, "%s", parentName ? parentName : "");
+  return n > 0 ? (static_cast<size_t>(n) < cap ? static_cast<size_t>(n) : cap - 1) : 0;
+}
+
+// The draw or holster the weapon slot plays: the bone it puts the weapon on and when (its "Attach" or
+// "Detach" key, seconds in; 0 without one).
+bool weaponSlotBoneMoveUnsafe(void* ref, char* bone, size_t cap, float& atSec) {
+  atSec = 0.0f;
+  if (cap) bone[0] = 0;
+  if (!cast(ref, kTD_TESObjectREFR, kTD_Actor) || cap == 0) return false;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  const auto animData = reinterpret_cast<uintptr_t>(reinterpret_cast<RefGetAnimDataFn>(vtbl[0x1E4 / 4])(ref));
+  if (!animData) return false;
+  const uint32_t group = at<uint16_t>(animData, kAnimDataAnimIds + 2 * kSeqTypeWeapon) & 0xFFu;
+  if (group != anim::kEquip && group != anim::kUnequip && group != anim::kHolster) return false;
+  const auto seq = at<uintptr_t>(animData, kAnimDataSequences + 4 * kSeqTypeWeapon);
+  const auto animGroup = seq ? at<uintptr_t>(seq, kSequenceAnimGroup) : 0;
+  const char* name = animGroup ? at<const char*>(animGroup, kAnimGroupParentBone) : nullptr;
+  if (!name || !name[0]) return false;
+  std::snprintf(bone, cap, "%s", name);
+  const auto keys = at<uintptr_t>(seq, kSequenceTextKeys);
+  const uint32_t count = keys ? at<uint32_t>(keys, 0x0C) : 0;
+  const auto array = keys ? at<uintptr_t>(keys, 0x10) : 0;
+  for (uint32_t i = 0; array && i < count && i < 64; ++i) {
+    const char* text = at<const char*>(array, 8 * i + 4);
+    const float time = at<float>(array, 8 * i);
+    if (text && (_stricmp(text, "Attach") == 0 || _stricmp(text, "Detach") == 0) && time >= 0.0f && time < 10.0f) {
+      atSec = time;
+      break;
+    }
+  }
+  return true;
+}
+
+bool moveWeaponBoneUnsafe(void* ref, const char* boneName) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || !boneName || !boneName[0]) return false;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  void* root = reinterpret_cast<RefGetNiNodeFn>(vtbl[0x1D0 / 4])(ref);
+  void* bone = weaponBoneUnsafe(ref);
+  if (!root || !bone) return false;
+  using FindByCStrFn = void*(__cdecl*)(void* root, const char* name, bool);
+  void* parent = reinterpret_cast<FindByCStrFn>(kFindNodeByCStr)(root, boneName, true);
+  if (!parent || parent == bone) return false;
+  if (at<void*>(reinterpret_cast<uintptr_t>(bone), kNiAVParent) == parent) return true;
+  using AttachChildFn = void(__thiscall*)(void* node, void* child, bool firstFree);
+  const auto nodeVtbl = *reinterpret_cast<uintptr_t* const*>(parent);
+  reinterpret_cast<AttachChildFn>(nodeVtbl[kVtNiNodeAttachChild / 4])(parent, bone, true);
+  reinterpret_cast<void(__thiscall*)(void*)>(kActorWeaponBoneMoved)(actor);
+  return at<void*>(reinterpret_cast<uintptr_t>(bone), kNiAVParent) == parent;
 }
 
 // The anim the engine would play for the group now (the variant follows the weapon), 0xFFFF none.
@@ -1948,6 +2027,11 @@ bool actorWeaponOutGuarded(void* ref) { GUARDED(actorWeaponOutUnsafe(ref), false
 int weaponModelsGuarded(void* ref) { GUARDED(weaponModelsUnsafe(ref, nullptr, 0), -1) }
 int weaponSlotGuarded(void* ref, uint16_t& animId) { GUARDED(weaponSlotUnsafe(ref, animId), -1) }
 uint16_t animIdForGuarded(void* ref, uint32_t g) { GUARDED(animIdForUnsafe(ref, g), uint16_t{0xFFFF}) }
+size_t weaponBoneParentGuarded(void* ref, char* name, size_t cap) { GUARDED(weaponBoneParentUnsafe(ref, name, cap), size_t{0}) }
+bool weaponSlotBoneMoveGuarded(void* ref, char* bone, size_t cap, float& atSec) {
+  GUARDED(weaponSlotBoneMoveUnsafe(ref, bone, cap, atSec), false)
+}
+bool moveWeaponBoneGuarded(void* ref, const char* bone) { GUARDED(moveWeaponBoneUnsafe(ref, bone), false) }
 bool animVariantStaleGuarded(void* ref, uint32_t g, uint16_t& playing, uint16_t& wanted) {
   GUARDED(animVariantStaleUnsafe(ref, g, playing, wanted), false)
 }
@@ -2314,6 +2398,19 @@ int weaponSlot(void* ref, uint16_t& animId) {
   return ref ? weaponSlotGuarded(ref, animId) : -1;
 }
 uint16_t animIdFor(void* ref, uint32_t groupId) { return ref ? animIdForGuarded(ref, groupId) : uint16_t{0xFFFF}; }
+std::string weaponBoneParent(void* ref) {
+  char buf[64] = {};
+  const size_t n = ref ? weaponBoneParentGuarded(ref, buf, sizeof buf) : 0;
+  return std::string(buf, n);
+}
+bool weaponSlotBoneMove(void* ref, std::string& bone, float& atSec) {
+  char buf[64] = {};
+  atSec = 0.0f;
+  const bool ok = ref && weaponSlotBoneMoveGuarded(ref, buf, sizeof buf, atSec);
+  bone = ok ? std::string(buf) : std::string();
+  return ok;
+}
+bool moveWeaponBone(void* ref, const std::string& bone) { return ref && !bone.empty() && moveWeaponBoneGuarded(ref, bone.c_str()); }
 bool animVariantStale(void* ref, uint32_t groupId, uint16_t& playing, uint16_t& wanted) {
   playing = wanted = 0;
   return ref && animVariantStaleGuarded(ref, groupId, playing, wanted);
