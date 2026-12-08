@@ -105,10 +105,11 @@ constexpr uintptr_t kActorHealthPct = 0x006F65E0;        // thiscall float (Acto
 constexpr uintptr_t kDamageHFSlots[3] = {0x00E1447C + 0x338,   // Character
                                          0x00E18114 + 0x338,   // PlayerCharacter
                                          0x00E14A7C + 0x338};  // Creature
-constexpr uintptr_t kAnimGroupTable = 0x00F5ACA0;        // {name, ..., sequenceType at +0x04, ...}, stride 0x24
+constexpr uintptr_t kAnimGroupTable = 0x00F5ACA0;        // {name, u8 at +0x04, sequenceType at +0x08, ...}, stride 0x24
 constexpr uint32_t kAnimGroupCount = 183;   // Idle .. JumpLandRight
 constexpr uintptr_t kAnimDataSequences = 0xE0;           // AnimData: BSAnimGroupSequence* by sequence type (0 idle, 1 movement, 4 weapon)
 constexpr uintptr_t kAnimDataAnimIds = 0x4C;             // AnimData: u16 anim id playing, by sequence type (low byte group, high byte weapon variant)
+constexpr uintptr_t kSequenceState = 0x44;               // NiControllerSequence: 0 inactive, 1 animating, 2 ease in, 3 ease out, 4..6 transitions
 constexpr uintptr_t kVtIsDead = 0x22C;   // Actor vtbl: thiscall bool (Actor*, bool dyingOnly)
 constexpr uintptr_t kVtModAV = 0x3A8;    // Actor vtbl: thiscall void (Actor*, uint32_t av, float delta, Actor* attacker)
 constexpr uintptr_t kActorTeammate = 0x181;  // uint8_t: SetPlayerTeammate (RE: GetPlayerTeammate eval 0x005135E0)
@@ -1331,10 +1332,29 @@ bool readMenuCursorUnsafe(float& xFrac, float& yFrac) {
   return true;
 }
 
+// As AnimData::ApplySequence (0x0045F4A1) picks the slot: the type at +0x08, with 0x14 (death)
+// in slot 1 and 0x15 in slot 4. (Up to 0.2.2 this read +0x04, a flag that is 1 for most attacks and
+// 0 otherwise, so a draw handed the idle's sequence to the equip action.)
 uint32_t animSequenceType(uint32_t groupId) {
   if (groupId >= kAnimGroupCount) return 0;
-  const uint32_t type = at<uint32_t>(kAnimGroupTable, groupId * 0x24 + 4);
+  const uint32_t type = at<uint32_t>(kAnimGroupTable, groupId * 0x24 + 8);
+  if (type == 0x14) return 1;
+  if (type == 0x15) return 4;
   return type < 8 ? type : 0;
+}
+
+// What the weapon slot (type 4: aim, draw, attacks, reloads) plays: -1 nothing, else the sequence's
+// state; `group` the group it plays.
+int weaponSlotUnsafe(void* ref, uint8_t& group) {
+  group = 0xFF;
+  if (!cast(ref, kTD_TESObjectREFR, kTD_Actor)) return -1;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  const auto animData = reinterpret_cast<uintptr_t>(reinterpret_cast<RefGetAnimDataFn>(vtbl[0x1E4 / 4])(ref));
+  if (!animData) return -1;
+  const auto seq = at<uintptr_t>(animData, kAnimDataSequences + 4 * 4);
+  if (!seq) return -1;
+  group = static_cast<uint8_t>(at<uint16_t>(animData, kAnimDataAnimIds + 2 * 4) & 0xFFu);
+  return static_cast<int>(at<uint32_t>(seq, kSequenceState));
 }
 
 void* animSequenceForUnsafe(void* ref, uint32_t groupId) {
@@ -1915,6 +1935,7 @@ size_t weaponDiagGuarded(void* ref, char* buf, size_t cap) { GUARDED(weaponDiagU
 uint32_t actorWeaponInHandGuarded(void* ref) { GUARDED(actorWeaponInHandUnsafe(ref), 0u) }
 bool actorWeaponOutGuarded(void* ref) { GUARDED(actorWeaponOutUnsafe(ref), false) }
 int weaponModelsGuarded(void* ref) { GUARDED(weaponModelsUnsafe(ref, nullptr, 0), -1) }
+int weaponSlotGuarded(void* ref, uint8_t& group) { GUARDED(weaponSlotUnsafe(ref, group), -1) }
 bool animVariantStaleGuarded(void* ref, uint32_t g, uint16_t& playing, uint16_t& wanted) {
   GUARDED(animVariantStaleUnsafe(ref, g, playing, wanted), false)
 }
@@ -1941,7 +1962,7 @@ AnimApplySeqFn gAnimApplySeqNext[4] = {};
 void noteWeaponActionUnsafe(void* animData, uint32_t animId) {
   const uint32_t group = animId & 0xFFu;
   if (group >= kAnimGroupCount || group == anim::kEquip || group == anim::kUnequip) return;
-  if (at<uint32_t>(kAnimGroupTable, group * 0x24 + 4) != kSeqTypeWeapon) return;  // fire, reload, jam, throw, aim
+  if (animSequenceType(group) != kSeqTypeWeapon) return;  // fire, reload, jam, throw, aim
   const auto actor = at<uintptr_t>(reinterpret_cast<uintptr_t>(animData), kAnimDataActor);
   if (!actor) return;
   const uint32_t refId = at<uint32_t>(actor, kFormRefId);
@@ -2276,6 +2297,10 @@ size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxC
 uint32_t actorWeaponInHand(void* ref) { return ref ? actorWeaponInHandGuarded(ref) : 0u; }
 bool actorWeaponOut(void* ref) { return ref && actorWeaponOutGuarded(ref); }
 int weaponModels(void* ref) { return ref ? weaponModelsGuarded(ref) : -1; }
+int weaponSlot(void* ref, uint8_t& group) {
+  group = 0xFF;
+  return ref ? weaponSlotGuarded(ref, group) : -1;
+}
 bool animVariantStale(void* ref, uint32_t groupId, uint16_t& playing, uint16_t& wanted) {
   playing = wanted = 0;
   return ref && animVariantStaleGuarded(ref, groupId, playing, wanted);

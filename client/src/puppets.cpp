@@ -292,6 +292,22 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     }
   }
 
+  // Weapon out and nothing else to do with it: aim, as an NPC holding its weapon does. The weapon slot
+  // holds the weapon in the hands; once a draw, a shot or a reload is done it plays nothing, and the
+  // arms then follow the idle without a weapon (a pistol at the waist, a bat through the body).
+  if (p.appliedAlert && !weaponChanged && !p.weaponAnimPending && !p.weaponDiagAt && p.talkingNpcId == 0 &&
+      nowMs - p.aimCheckAt >= kAnimCheckMs) {
+    p.aimCheckAt = nowMs;
+    uint8_t group = 0xFF;
+    const int state = game::weaponSlot(ref, group);
+    const bool aiming = (group == game::anim::kAim || group == game::anim::kAimIS) && state != 0 && state != 3;
+    const bool busy = !aiming && state != -1 && state != 0 && state != 3;  // a draw, shot or reload still running
+    if (!aiming && !busy && game::playAnimGroup(ref, game::anim::kAim, 2)) {
+      if (!p.aimLogged) LOG_INFO("puppet %s: aiming (weapon slot was %d, group %u)", p.name.c_str(), state, group);
+      p.aimLogged = true;
+    }
+  }
+
   // Firing, reloading, a jam: what the player's weapon just did, once per start, weapon in hand.
   if (!p.actionSeqKnown) {
     p.actionSeqKnown = true;
@@ -333,6 +349,8 @@ void Puppets::resetApplied(Puppet& p) {
   p.playedMoveSeq = nullptr;
   p.lastAnimCheckAt = 0;
   p.variantTried = 0;
+  p.aimCheckAt = 0;
+  p.aimLogged = false;
   p.weaponDiagAt = 0;
   p.weaponCheckAt = 0;
   p.weaponFixes = 0;

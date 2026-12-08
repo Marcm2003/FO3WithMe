@@ -185,6 +185,9 @@ int weaponModels(void* ref);
 // follows the weapon and whether it is out): an idle started before a draw keeps the weapon where
 // its holster is.
 bool animVariantStale(void* ref, uint32_t groupId, uint16_t& playing, uint16_t& wanted);
+// The weapon slot (aim, draw, attacks, reloads): -1 when it plays nothing, else the sequence's state
+// (0 inactive: done; 1 animating; 3 easing out), and the group it plays.
+int weaponSlot(void* ref, uint8_t& group);
 bool isWeaponForm(uint32_t formId);
 
 // Weapon diagnostics for a puppet: the high process's weapon entry and weapon-out byte.

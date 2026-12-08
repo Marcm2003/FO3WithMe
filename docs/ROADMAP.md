@@ -73,7 +73,12 @@ keep it true: update it in every release commit.
       again. The log says which. In the two-instance test (2026-12-08) the model was there and
       the weapon switch was instant, but the pistol sat at the waist and the bat through the body:
       the idle started before the draw is the variant without a weapon, so the puppet plays it again
-      when the engine would pick another
+      when the engine would pick another. The next test showed the engine picks that variant anyway:
+      the plugin read the anim group's sequence type from the wrong field, so a draw handed the
+      equip action the idle's sequence, and no shot or reload was ever sent. Fixed, and a puppet
+      with its weapon out now aims once a draw, shot or reload is over
+- [ ] A teammate's shots: the sound and the bullets (seen 2026-12-08: neither shows); the shot
+      animation is sent again since the fix above
 - [ ] Objects move for everyone while they move: the world where someone carries, pushes or knocks
       an object over streams it about 20 times a second (`PropMotion`, protocol 13), and the other
       worlds show it following, instead of jumping once it rests
