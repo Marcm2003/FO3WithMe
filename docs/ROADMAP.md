@@ -98,7 +98,8 @@ keep it true: update it in every release commit.
 - [ ] In game: a safe the guest picks opens for the host; a terminal the host hacks is open for
       the guest; a door opened with a key
 - [ ] Dragged corpses (from 0.2.2): check in game whether a ragdoll's reference position follows
-      it, then share corpses like props
+      it (the log names a corpse whose body lies away from its reference), then share corpses like
+      props
 - [ ] Leveled NPCs look different in each save (each save picked its own raider): the host's pick
       for everyone
 

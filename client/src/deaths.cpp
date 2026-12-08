@@ -1,5 +1,7 @@
 #include "deaths.h"
 
+#include <cmath>
+
 #include "combat.h"
 #include "fo3coop/log.h"
 #include "game.h"
@@ -16,6 +18,16 @@ constexpr uint8_t kMaxTries = 3;
 constexpr size_t kScanMax = 512;
 // A copy this close to where the corpse fell elsewhere is left where it is.
 constexpr float kMoveUnits = 64.0f;
+// Dragged corpses: how often the bodies are compared with their references, how far apart counts,
+// and how many lines the log gets.
+constexpr uint64_t kCorpseWatchMs = 2000;
+constexpr float kCorpseApartUnits = 150.0f;
+constexpr uint32_t kMaxCorpseLogs = 40;
+
+float distance(const float* a, const float* b) {
+  const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+  return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
 
 bool samePlace(const game::RefState& here, const PropPlace& there) {
   if (here.worldspaceId != there.worldspace) return false;
@@ -29,14 +41,18 @@ void SharedDeaths::frame(uint64_t nowMs, bool active, uint8_t mySlot, uint32_t l
   if (!active) return;
   if (nowMs - lastScanAt_ >= kScanIntervalMs) {
     lastScanAt_ = nowMs;
-    scan(propose);
+    scan(nowMs, propose);
   }
   if (!tracker_.pending().empty()) enforce(nowMs, mySlot, localDialogNpc, puppetRefOf);
 }
 
-void SharedDeaths::scan(const ProposeFn& propose) {
+void SharedDeaths::scan(uint64_t nowMs, const ProposeFn& propose) {
   static uint32_t dead[kScanMax];  // main thread only
   const size_t found = game::readCellDead(dead, kScanMax);
+  if (nowMs - lastCorpseWatchAt_ >= kCorpseWatchMs) {
+    lastCorpseWatchAt_ = nowMs;
+    watchCorpses(dead, found);
+  }
   for (size_t i = 0; i < found; ++i) {
     if (!tracker_.observeDead(dead[i])) continue;
     // The host knows who landed the last hit on the NPCs it drives; elsewhere nobody is credited.
@@ -53,6 +69,26 @@ void SharedDeaths::scan(const ProposeFn& propose) {
     LOG_INFO("deaths: %08X is dead here (killer: slot %u) at (%.0f, %.0f, %.0f): announcing it", dead[i], ev.killer, ev.place.pos[0],
              ev.place.pos[1], ev.place.pos[2]);
     if (propose) propose(EventKind::ActorDead, ev.encode());
+  }
+}
+
+// Before dragged corpses can be shared like props: does a body's reference follow the body when
+// someone drags it, or stay where it fell? Logs a corpse whose body (its head bone) is away from
+// its reference, each time the body has moved again.
+void SharedDeaths::watchCorpses(const uint32_t* dead, size_t count) {
+  if (corpseLogs_ >= kMaxCorpseLogs) return;
+  for (size_t i = 0; i < count && corpseLogs_ < kMaxCorpseLogs; ++i) {
+    void* ref = game::findRef(dead[i]);
+    game::RefState st;
+    float body[3];
+    if (!ref || !game::readRef(ref, st) || !st.loaded || !game::readRefHeadPos(ref, body)) continue;
+    if (distance(body, st.pos) < kCorpseApartUnits) continue;
+    const auto it = corpseLogged_.find(dead[i]);
+    if (it != corpseLogged_.end() && distance(body, it->second.data()) < kMoveUnits) continue;
+    corpseLogged_[dead[i]] = {body[0], body[1], body[2]};
+    ++corpseLogs_;
+    LOG_INFO("corpses: %08X body at (%.0f, %.0f, %.0f), its reference at (%.0f, %.0f, %.0f): %.0f units apart", dead[i], body[0], body[1],
+             body[2], st.pos[0], st.pos[1], st.pos[2], distance(body, st.pos));
   }
 }
 
@@ -122,4 +158,7 @@ void SharedDeaths::reset() {
   attempts_.clear();
   fellAt_.clear();
   lastScanAt_ = 0;
+  corpseLogged_.clear();
+  lastCorpseWatchAt_ = 0;
+  corpseLogs_ = 0;
 }
