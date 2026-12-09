@@ -102,6 +102,23 @@ constexpr uintptr_t kTermUnlock = 0x004A85E0;            // thiscall void (BGSTe
 constexpr uintptr_t kTermResetTries = 0x004A8460;        // cdecl void (ref, bool)
 constexpr uintptr_t kLockFlags = 0x08;                   // LockData: bit 0 locked, bit 2 leveled
 constexpr uintptr_t kVtRefUpdateChanged = 0xC8;          // TESObjectREFR vtbl (0x004E6730), (1) after UnLock and SetScale
+// Leveled actors: what the game's leveling and a cell reset do (RE-NOTES "Leveled actors").
+constexpr uintptr_t kExtraGetByType = 0x0040A4C0;        // thiscall BSExtraData* (ExtraDataList*, uint8_t type)
+constexpr uintptr_t kRefSetLeveledCreature = 0x004E7A30; // thiscall void (ref, TESForm* base, TESForm* pick): (null, null) removes it
+constexpr uintptr_t kRefSetBaseForm = 0x004E8670;        // thiscall void (ref, TESForm*)
+constexpr uintptr_t kLevelActor = 0x0044FD40;            // thiscall void (TESActorBaseData* of the base, ref)
+constexpr uintptr_t kLevelActorRollCall = 0x0044FDDE;    // in kLevelActor: the call that rolls the template's list
+constexpr uintptr_t kLeveledListRoll = 0x00456E80;       // thiscall void (TESLeveledList*, ref, list* out)
+constexpr uintptr_t kRefEnableNow = 0x004F91E0;          // thiscall void (ref): what the enable queue runs
+constexpr uintptr_t kRefDisableNow = 0x004F9500;         // thiscall void (ref): what the disable queue runs
+constexpr uintptr_t kEnableQueueLock = 0x01071C00;       // CRITICAL_SECTION the queues' drain (0x005190A0) holds
+constexpr uintptr_t kVtRefSet3D = 0x1CC;                 // TESObjectREFR vtbl (0x004FC020): thiscall void (ref, NiNode*, bool)
+constexpr uintptr_t kActorBaseData = 0x30;               // TESActorBase: its TESActorBaseData
+constexpr uintptr_t kActorBaseTemplate = 0x24;           // TESActorBaseData: TESForm* template
+constexpr uintptr_t kExtraLeveledBase = 0x0C;            // ExtraLeveledCreature: the actor's own base
+constexpr uintptr_t kExtraLeveledPick = 0x10;            // ExtraLeveledCreature: what its template's list gave it
+constexpr uintptr_t kRollFirstEntry = 0x04;              // the roll's list: its first node, inline: entry*, next*
+constexpr uintptr_t kRollEntryForm = 0x04;               // an entry: +0x04 its form
 constexpr uintptr_t kQuestSetRunning = 0x0055C690;       // thiscall void (TESQuest*, bool)
 constexpr uintptr_t kQuestSetStage = 0x0055C9C0;         // thiscall bool (TESQuest*, uint16_t)
 constexpr uintptr_t kQuestSetCompleted = 0x0055C6B0;     // thiscall void (TESQuest*, bool)
@@ -183,6 +200,8 @@ constexpr uint8_t kFormType_Note = 0x31;
 constexpr uint8_t kFormType_Weapon = 0x28;
 constexpr uint8_t kFormType_Ammo = 0x29;
 constexpr uint8_t kFormType_NPC = 0x2A;
+constexpr uint8_t kFormType_Creature = 0x2B;
+constexpr uint8_t kFormType_LeveledCreature = 0x2C;
 constexpr uint8_t kFormType_LeveledNpc = 0x2D;
 constexpr uint8_t kFormType_Alchemy = 0x2F;
 constexpr uint8_t kFormType_Quest = 0x47;
@@ -190,6 +209,7 @@ constexpr uint8_t kFormType_Quest = 0x47;
 // ExtraData types (FOSE GameExtraData.h).
 constexpr uint8_t kExtraWorn = 0x16;
 constexpr uint8_t kExtraWornLeft = 0x17;
+constexpr uint8_t kExtraLeveledCreature = 0x2E;
 
 // Layouts (RE-NOTES & FOSE).
 constexpr uintptr_t kFormTypeID = 0x04;
@@ -341,6 +361,12 @@ using RefU32Fn = void(__thiscall*)(void* ref, uint32_t value);
 using TermRefBoolFn = bool(__thiscall*)(void* terminal, void* ref);
 using TermRefFn = void(__thiscall*)(void* terminal, void* ref);
 using TermResetFn = void(__cdecl*)(void* ref, bool keep);
+using ExtraGetByTypeFn = void*(__thiscall*)(void* extraList, uint32_t type);
+using RefSetLeveledFn = void(__thiscall*)(void* ref, void* base, void* pick);
+using RefSetFormFn = void(__thiscall*)(void* ref, void* form);
+using LevelActorFn = void(__thiscall*)(void* baseData, void* ref);
+using LeveledRollFn = void(__thiscall*)(void* list, void* ref, void* out);
+using RefSet3DFn = void(__thiscall*)(void* ref, void* node, bool b);
 using QuestSetStageFn = bool(__thiscall*)(void* quest, uint16_t stage);
 using QuestGetObjFn = void*(__thiscall*)(void* quest, uint32_t index);
 using ObjSetStatusFn = void(__thiscall*)(void* obj, uint32_t status);
@@ -857,6 +883,78 @@ bool unlockRefUnsafe(void* ref) {
   reinterpret_cast<TermRefFn>(kTermUnlock)(reinterpret_cast<void*>(base), ref);
   reinterpret_cast<TermResetFn>(kTermResetTries)(ref, false);
   return true;
+}
+
+bool isActorBaseType(uint8_t t) { return t == kFormType_NPC || t == kFormType_Creature; }
+
+// The ExtraLeveledCreature of a leveled actor, or 0: +0x0C its own base (an NPC_ or CREA whose
+// template is a leveled list), +0x10 what the list gave it. Its base is a temporary copy of the
+// former with the latter as template.
+uintptr_t leveledExtraOf(uintptr_t r) {
+  const uintptr_t xList = r + kRefExtraList;
+  if (!extraListHasType(xList, kExtraLeveledCreature)) return 0;
+  return reinterpret_cast<uintptr_t>(reinterpret_cast<ExtraGetByTypeFn>(kExtraGetByType)(reinterpret_cast<void*>(xList), kExtraLeveledCreature));
+}
+
+uint32_t leveledPickOf(uintptr_t r) {
+  const auto base = at<uintptr_t>(r, kRefBaseForm);
+  if (!base || !isActorBaseType(at<uint8_t>(base, kFormTypeID))) return 0;
+  const auto x = leveledExtraOf(r);
+  if (!x) return 0;
+  const auto pick = at<uintptr_t>(x, kExtraLeveledPick);
+  return pick && isActorBaseType(at<uint8_t>(pick, kFormTypeID)) ? idOf(pick) : 0;
+}
+
+size_t readCellLeveledUnsafe(LeveledReading* out, size_t cap) {
+  size_t n = 0;
+  forEachLoadedRef([&](uintptr_t r, uint32_t id) {
+    const uint32_t pick = leveledPickOf(r);
+    if (pick) out[n++] = LeveledReading{id, pick};
+    return n < cap;
+  });
+  return n;
+}
+
+uint32_t leveledPickUnsafe(void* ref) { return leveledPickOf(reinterpret_cast<uintptr_t>(ref)); }
+
+// Disable or Enable at once, under the lock the game's queue holds while it runs them.
+void enableNow(void* ref, bool enable) {
+  auto* cs = reinterpret_cast<CRITICAL_SECTION*>(kEnableQueueLock);
+  EnterCriticalSection(cs);
+  __try {
+    reinterpret_cast<RefVoidFn>(enable ? kRefEnableNow : kRefDisableNow)(ref);
+  } __finally {
+    LeaveCriticalSection(cs);
+  }
+}
+
+// A cell reset's leveling (0x004D6C2F..0x004D6C74), for an actor in the world: it leaves the world
+// first (what Disable does, at once rather than queued) and comes back after (Enable), so its 3D,
+// AI and inventory are built anew from the new base. The old temporary base is kept, not deleted
+// as the cell reset does: an actor that was in the world may still be pointed at from elsewhere.
+bool relevelActorUnsafe(void* ref, bool* outOfWorld) {
+  const auto r = reinterpret_cast<uintptr_t>(ref);
+  if (at<uint32_t>(r, kFormFlags) & (kFlagDisabled | kFlagDeleted)) return false;
+  const auto temp = at<uintptr_t>(r, kRefBaseForm);
+  const auto x = leveledExtraOf(r);
+  if (!temp || !x) return false;
+  const auto base = at<uintptr_t>(x, kExtraLeveledBase);
+  if (!base || base == temp || !isActorBaseType(at<uint8_t>(base, kFormTypeID))) return false;
+  const auto tmpl = at<uintptr_t>(base + kActorBaseData, kActorBaseTemplate);
+  if (!tmpl) return false;
+  const uint8_t tt = at<uint8_t>(tmpl, kFormTypeID);
+  if (tt != kFormType_LeveledCreature && tt != kFormType_LeveledNpc) return false;
+
+  *outOfWorld = true;
+  enableNow(ref, false);
+  auto** vtbl = *reinterpret_cast<void***>(ref);
+  reinterpret_cast<RefSet3DFn>(vtbl[kVtRefSet3D / 4])(ref, nullptr, false);
+  reinterpret_cast<RefSetFormFn>(kRefSetBaseForm)(ref, reinterpret_cast<void*>(base));
+  reinterpret_cast<RefSetLeveledFn>(kRefSetLeveledCreature)(ref, nullptr, nullptr);
+  reinterpret_cast<LevelActorFn>(kLevelActor)(reinterpret_cast<void*>(base + kActorBaseData), ref);
+  enableNow(ref, true);
+  *outOfWorld = false;
+  return at<uintptr_t>(r, kRefBaseForm) != base && leveledExtraOf(r) != 0;
 }
 
 // Loose objects that the physics moves: the things a player picks up, and the moveable statics
@@ -2316,6 +2414,70 @@ uint32_t __fastcall onActorMoverGetFlags(void* mover, void* /*edx*/) {
   }
   return gActorMoverGetFlagsNext(mover);
 }
+
+// ——— Leveled actors: the picks the game's leveling gives ———
+LeveledRollFn gLeveledRollNext = nullptr;
+std::mutex gLeveledMu;  // the leveling may run off the main thread (a cell loading)
+std::unordered_map<uint32_t, uint32_t> gLeveledPicks;  // refId -> pick
+ForcedPick gForced[64];
+size_t gForcedCount = 0;
+
+uint32_t leveledPickSetFor(uint32_t refId) {
+  std::lock_guard<std::mutex> lock(gLeveledMu);
+  const auto it = gLeveledPicks.find(refId);
+  return it == gLeveledPicks.end() ? 0u : it->second;
+}
+
+void noteForcedPick(uint32_t refId, uint32_t rolled, uint32_t pick) {
+  std::lock_guard<std::mutex> lock(gLeveledMu);
+  if (gForcedCount < sizeof gForced / sizeof gForced[0]) gForced[gForcedCount++] = ForcedPick{refId, rolled, pick};
+}
+
+// The game just rolled `ref`'s leveled template, and its roll is the first entry of `out` (one roll
+// for an actor). With a pick set for `ref`, that entry becomes the pick, if it is the same kind of
+// actor: the rest of the leveling builds the actor from it.
+void forceLeveledPickUnsafe(void* ref, void* out) {
+  const uint32_t refId = at<uint32_t>(reinterpret_cast<uintptr_t>(ref), kFormRefId);
+  const uint32_t want = leveledPickSetFor(refId);
+  if (!want) return;
+  const auto entry = at<uintptr_t>(reinterpret_cast<uintptr_t>(out), kRollFirstEntry);
+  if (!entry) return;
+  const auto rolled = at<uintptr_t>(entry, kRollEntryForm);
+  const auto form = reinterpret_cast<uintptr_t>(reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(want));
+  if (!rolled || !form || form == rolled) return;
+  const uint8_t type = at<uint8_t>(form, kFormTypeID);
+  if (!isActorBaseType(type) || type != at<uint8_t>(rolled, kFormTypeID)) return;
+  *reinterpret_cast<uintptr_t*>(entry + kRollEntryForm) = form;
+  noteForcedPick(refId, idOf(rolled), want);
+}
+
+void forceLeveledPickGuarded(void* ref, void* out) {
+  __try {
+    forceLeveledPickUnsafe(ref, out);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
+void __fastcall onLeveledRoll(void* list, void* /*edx*/, void* ref, void* out) {
+  gLeveledRollNext(list, ref, out);
+  if (ref && out) forceLeveledPickGuarded(ref, out);
+}
+
+bool relevelActorGuarded(void* ref) {
+  bool outOfWorld = false;
+  __try {
+    return relevelActorUnsafe(ref, &outOfWorld);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+  // Never leave it out of the world because of us.
+  if (outOfWorld) {
+    __try {
+      enableNow(ref, true);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+  }
+  return false;
+}
 bool playAnimGroupGuarded(void* ref, uint32_t g, uint32_t f) { GUARDED(playAnimGroupUnsafe(ref, g, f), false) }
 bool actorLookAtGuarded(void* ref, void* tgt) { GUARDED(actorLookAtUnsafe(ref, tgt), false) }
 bool actorStopLookGuarded(void* ref) { GUARDED(actorStopLookUnsafe(ref), false) }
@@ -2328,6 +2490,8 @@ bool setDoorOpenGuarded(void* ref, bool open) { GUARDED(setDoorOpenUnsafe(ref, o
 size_t readCellLocksGuarded(LockReading* out, size_t cap) { GUARDED(readCellLocksUnsafe(out, cap), size_t{0}) }
 int lockStateGuarded(void* ref) { GUARDED(lockStateUnsafe(ref), -1) }
 bool unlockRefGuarded(void* ref) { GUARDED(unlockRefUnsafe(ref), false) }
+size_t readCellLeveledGuarded(LeveledReading* out, size_t cap) { GUARDED(readCellLeveledUnsafe(out, cap), size_t{0}) }
+uint32_t leveledPickGuarded(void* ref) { GUARDED(leveledPickUnsafe(ref), 0u) }
 size_t readCellPropsGuarded(PropReading* out, size_t cap) { GUARDED(readCellPropsUnsafe(out, cap), size_t{0}) }
 bool placeRefGuarded(void* ref, const float* pos, const float* rot) { GUARDED(placeRefUnsafe(ref, pos, rot), false) }
 bool worldToScreenGuarded(const float* pt, float& x, float& y) { GUARDED(worldToScreenUnsafe(pt, x, y), false) }
@@ -2569,6 +2733,35 @@ bool setDoorOpen(void* ref, bool open) { return ref && setDoorOpenGuarded(ref, o
 size_t readCellLocks(LockReading* out, size_t maxCount) { return out && maxCount ? readCellLocksGuarded(out, maxCount) : 0; }
 int lockState(void* ref) { return ref ? lockStateGuarded(ref) : -1; }
 bool unlockRef(void* ref) { return ref && unlockRefGuarded(ref); }
+
+size_t readCellLeveled(LeveledReading* out, size_t maxCount) { return out && maxCount ? readCellLeveledGuarded(out, maxCount) : 0; }
+uint32_t leveledPick(void* ref) { return ref ? leveledPickGuarded(ref) : 0; }
+void setLeveledPick(uint32_t refId, uint32_t pick) {
+  std::lock_guard<std::mutex> lock(gLeveledMu);
+  if (pick)
+    gLeveledPicks[refId] = pick;
+  else
+    gLeveledPicks.erase(refId);
+}
+void clearLeveledPicks() {
+  std::lock_guard<std::mutex> lock(gLeveledMu);
+  gLeveledPicks.clear();
+  gForcedCount = 0;
+}
+size_t takeForcedPicks(ForcedPick* out, size_t maxCount) {
+  std::lock_guard<std::mutex> lock(gLeveledMu);
+  const size_t n = (std::min)(gForcedCount, maxCount);
+  for (size_t i = 0; i < n; ++i) out[i] = gForced[i];
+  gForcedCount = 0;
+  return n;
+}
+bool relevelActor(void* ref) { return ref && relevelActorGuarded(ref); }
+bool installLeveledHook() {
+  if (!gLeveledRollNext)
+    gLeveledRollNext = reinterpret_cast<LeveledRollFn>(
+        patch::hookCall(kLevelActorRollCall, reinterpret_cast<void*>(&onLeveledRoll), kLeveledListRoll, "leveled-roll"));
+  return gLeveledRollNext != nullptr;
+}
 size_t readCellProps(PropReading* out, size_t maxCount) { return out && maxCount ? readCellPropsGuarded(out, maxCount) : 0; }
 bool placeRef(void* ref, const float pos[3], const float rot[3]) { return ref && pos && rot && placeRefGuarded(ref, pos, rot); }
 

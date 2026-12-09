@@ -136,6 +136,7 @@ are records.
 | Quest stages/flags, quest script variables, globals | **host** (world authority) | events + periodic audit |
 | Game time, weather, sleep/wait | host | `TimeSync` every 2 s |
 | Doors, locks, enabled/disabled refs, items in the world | first valid request, ordered by the server | idempotent events |
+| Which raider (or creature) a leveled actor is | host | `LeveledPick` events |
 | Containers (including corpses) | server lock: one player at a time | full contents on close |
 | Refs created at runtime (`PlaceAtMe`, spawns) | the client that owns the cell | `RefCreated` with a **net id** |
 | NPCs and creatures in a cell (AI, movement, health, death) | **cell owner** (one client per cell) | unreliable state + reliable death |
@@ -158,7 +159,7 @@ with the grant, so the new owner starts from where the actor was.
 Every replicated world change is written as *"X is now Y"*, never *"change X by Δ"*:
 `QuestStage(quest, stage)`, `DoorOpen(ref, true)`, `Lock(ref)` (unlocked for good),
 `RefDisabled(ref)`, `Container(ref, full contents)`, `RefCreated(netId, base, cell, pos)`,
-`ActorDead(ref)`, `PropRest(ref, cell, pos, rot)`. Applying an event twice, or applying one the snapshot already contained, is
+`ActorDead(ref)`, `PropRest(ref, cell, pos, rot)`, `LeveledPick(ref, pick)`. Applying an event twice, or applying one the snapshot already contained, is
 harmless. That is what makes snapshot + replay safe with events still in flight, and what makes
 reconnects boring. Later events win (by `seq`).
 

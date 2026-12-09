@@ -34,6 +34,9 @@ public:
   void releaseAll();
   // A different world or session: also forgets which NPCs were seen alive.
   void reset();
+  // Guest: this NPC was built anew here (leveled again with the host's pick): its health and limbs
+  // are the new one's, not wounds of ours, and our hold on it starts over.
+  void rebuilt(uint32_t refId);
 
   // Host: the living NPCs we streamed last. Guest: the living NPCs the host drives for us.
   const std::set<uint32_t>& authoritative() const { return authoritative_; }

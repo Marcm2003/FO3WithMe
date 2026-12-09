@@ -4,6 +4,7 @@
 #include "fo3coop/death_sync.h"
 #include "fo3coop/door_sync.h"
 #include "fo3coop/downed.h"
+#include "fo3coop/leveled_sync.h"
 #include "fo3coop/lock_sync.h"
 #include "fo3coop/prop_sync.h"
 #include "fo3coop/quest_sync.h"
@@ -354,6 +355,63 @@ TEST_CASE("lock tracker: a lock that unloads, another save, a new session") {
   CHECK_FALSE(scanLock(t, 0xFF000ABCu, true));
   CHECK_FALSE(scanLock(t, 0xFF000ABCu, false));
   CHECK_FALSE(t.committed(0x14u));          // the player
+}
+
+namespace {
+constexpr uint32_t kRaider = 0x0006C48Eu;
+constexpr uint32_t kRaiderA = 0x0001D8D8u;
+constexpr uint32_t kRaiderB = 0x0001D8D9u;
+}  // namespace
+
+TEST_CASE("leveled tracker: the host announces each pick once, and again when it changes") {
+  LeveledTracker t;
+  CHECK(t.observe(kRaider, kRaiderA));        // news: announce
+  CHECK_FALSE(t.observe(kRaider, kRaiderA));  // on its way: not twice
+  CHECK(t.committed(kRaider, kRaiderA));      // back from the server
+  CHECK_FALSE(t.observe(kRaider, kRaiderA));  // known
+  CHECK(t.pick(kRaider) == kRaiderA);
+  CHECK(t.observe(kRaider, kRaiderB));        // the cell reset: a new pick is news
+  CHECK_FALSE(t.observe(kRaider, kRaiderB));
+  CHECK(t.committed(kRaider, kRaiderB));
+  CHECK(t.pick(kRaider) == kRaiderB);
+  CHECK_FALSE(t.committed(kRaider, kRaiderB));  // twice is no news
+}
+
+TEST_CASE("leveled tracker: a guest takes the last pick announced") {
+  LeveledTracker t;
+  CHECK(t.pick(kRaider) == 0);
+  CHECK(t.committed(kRaider, kRaiderA));
+  CHECK(t.pending().count(kRaider) == 1);
+  t.settle(kRaider);                          // it took it
+  CHECK(t.pending().empty());
+  CHECK(t.committed(kRaider, kRaiderB));      // the host's cell reset
+  CHECK(t.pending().count(kRaider) == 1);
+  CHECK(t.pick(kRaider) == kRaiderB);
+  t.settleAll();
+  CHECK(t.pending().empty());
+}
+
+TEST_CASE("leveled tracker: another save, a new session, and what every world shares") {
+  LeveledTracker t;
+  CHECK(t.committed(kRaider, kRaiderA));
+  t.settle(kRaider);
+  CHECK(t.observe(0x0006C48Fu, kRaiderB));    // in flight when the save changes
+  t.worldChanged();                           // another save: its own picks again
+  CHECK(t.pending().count(kRaider) == 1);
+  CHECK(t.pick(kRaider) == kRaiderA);
+  CHECK(t.observe(0x0006C48Fu, kRaiderB));    // announced again from the new save
+
+  t.reset();                                  // a new session
+  CHECK(t.pending().empty());
+  CHECK(t.pick(kRaider) == 0);
+  CHECK(t.picks().empty());
+
+  CHECK_FALSE(t.observe(0xFF000ABCu, kRaiderA));    // made at run time: not every world has it
+  CHECK_FALSE(t.committed(0xFF000ABCu, kRaiderA));
+  CHECK_FALSE(t.observe(kRaider, 0xFF000123u));     // a pick made at run time
+  CHECK_FALSE(t.committed(kRaider, 0xFF000123u));
+  CHECK_FALSE(t.observe(0x14u, kRaiderA));          // the player
+  CHECK_FALSE(t.observe(kRaider, 0));
 }
 
 namespace {

@@ -179,6 +179,34 @@ int lockState(void* ref);
 // change for the save. False when the reference has no lock.
 bool unlockRef(void* ref);
 
+// ——— Leveled actors ———
+struct LeveledReading {
+  uint32_t refId = 0;
+  uint32_t pick = 0;  // the NPC_ or CREA its leveled template gave it
+};
+// The leveled actors in the loaded cells around the player, with their picks. Returns how many
+// were written.
+size_t readCellLeveled(LeveledReading* out, size_t maxCount);
+// This reference's pick, or 0 when it is not a leveled actor (or not leveled yet).
+uint32_t leveledPick(void* ref);
+// The pick the game's leveling gives this reference instead of its own roll (a guest's: the
+// host's), whenever it levels it. A pick of 0 forgets it.
+void setLeveledPick(uint32_t refId, uint32_t pick);
+void clearLeveledPicks();
+// The references the game leveled with a pick set above instead of its roll, since the last call.
+struct ForcedPick {
+  uint32_t refId = 0;
+  uint32_t rolled = 0;
+  uint32_t pick = 0;
+};
+size_t takeForcedPicks(ForcedPick* out, size_t maxCount);
+// What a cell reset does to a leveled actor, for one in the world: it leaves the world, gets its
+// own base back, is leveled again (with the pick set above, if any) and comes back, its 3D,
+// inventory and AI built anew. Only for an enabled one. True when it was leveled again.
+bool relevelActor(void* ref);
+// The hook on the game's leveling of actors that gives them the picks set above.
+bool installLeveledHook();
+
 // ——— Props ———
 struct PropReading {
   uint32_t refId = 0;

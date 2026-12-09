@@ -100,8 +100,14 @@ keep it true: update it in every release commit.
 - [ ] Dragged corpses (from 0.2.2): check in game whether a ragdoll's reference position follows
       it (the log names a corpse whose body lies away from its reference), then share corpses like
       props
-- [ ] Leveled NPCs look different in each save (each save picked its own raider): the host's pick
-      for everyone
+- [x] Leveled NPCs: the host's pick for everyone. The host announces which raider, mutant or
+      creature each leveled actor around it is (`LeveledPick` world events, protocol 15), and again
+      after a cell reset levels it anew. A guest's game levels with the host's pick instead of its
+      roll; an actor its save had already leveled otherwise is leveled again the way a cell reset
+      does it (out of the world for a frame, back as the host's, with that one's inventory).
+      Corpses keep their look
+- [ ] In game: the raiders of a camp both players reach are the same raiders for both; the guest's
+      log has `leveled:` lines (loaded as the host's pick, or leveled again)
 
 ---
 

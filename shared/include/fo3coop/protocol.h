@@ -99,8 +99,9 @@ enum class EventKind : uint16_t {
   QuestComplete = 10,
   QuestObjective = 11,
   PropRest = 12,
+  LeveledPick = 13,  // the host's pick of a leveled actor (LeveledPickEvent)
 };
-inline constexpr uint16_t kMaxEventKind = static_cast<uint16_t>(EventKind::PropRest);
+inline constexpr uint16_t kMaxEventKind = static_cast<uint16_t>(EventKind::LeveledPick);
 
 // Compact payloads for quest events (carried inside EventPropose/EventCommit).
 struct QuestStageEvent {
@@ -202,6 +203,23 @@ struct LockEvent {
   static bool decode(const std::vector<uint8_t>& v, LockEvent& out) {
     ByteReader r(v);
     return r.u32(out.refId) && r.done();
+  }
+};
+
+// EventKind::LeveledPick: the leveled actor `refId` is `pick` (the NPC_ or CREA its leveled list
+// gave it) in the host's world, so in every world (leveled_sync.h).
+struct LeveledPickEvent {
+  uint32_t refId = 0;
+  uint32_t pick = 0;
+  std::vector<uint8_t> encode() const {
+    ByteWriter w;
+    w.u32(refId);
+    w.u32(pick);
+    return w.take();
+  }
+  static bool decode(const std::vector<uint8_t>& v, LeveledPickEvent& out) {
+    ByteReader r(v);
+    return r.u32(out.refId) && r.u32(out.pick) && r.done();
   }
 };
 

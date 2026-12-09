@@ -251,6 +251,24 @@ RE, 2026-12-08. `GetLocked` eval `0x0050F380`, `GetLockLevel` eval `0x0050F430` 
 
 `GetLocked` also reads a broken lock as locked and, for a terminal, a lockout (`0x00774660(player, ref) == 2`). The plugin only shares the lock flag and the terminal's unlocked state: a lockout or a broken lock stays each player's own.
 
+### Leveled actors (`client/src/leveled.cpp`)
+
+RE, 2026-12-09. From the vtable of `ExtraLeveledCreature` (RTTI type descriptor `0x00F47E0C` → vtable `0x00DB6F6C`), the one constructor that uses it (`0x0041CF10`) and its callers.
+
+In `Fallout3.esm` no placed actor has a leveled base: the 3069 leveled ones (878 `ACHR`, 2191 `ACRE`) are an `NPC_` or `CREA` whose template (`TPLT`) is an `LVLN` or `LVLC` (raiders, super mutants, mole rats). The game levels such an actor once, the first time it loads, and keeps the pick until its cell resets.
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| `ExtraLeveledCreature` (extra `0x2E`, `0x14` bytes) | ctor `0x0041CF10` | layout | RE: `+0x0C` the actor's own base (the `NPC_`/`CREA`), `+0x10` what its template's list gave it. Getters `0x0040D2D0` (`+0x0C`) and `0x0040D2F0` (`+0x10`), thiscall on the `ExtraDataList`; the save keeps both (read back at `0x00419640`) |
+| `ExtraDataList::GetByType(type)` | `0x0040A4C0` | thiscall, `ret 4` | RE: the presence bits at `+0x08` first (as `extraListHasType`), then the list |
+| `TESObjectREFR::SetLeveledCreature(base, pick)` | `0x004E7A30` | thiscall, `ret 8` | RE: `MarkAsModified(0x40000)` and `0x0040D310` (creates or fills the extra; either one null removes it) |
+| `TESObjectREFR::SetBaseForm(form)` | `0x004E8670` | thiscall, `ret 4` | RE: writes `ref+0x1C`, then `0x004540F0` and, for an actor, `vtbl+0x1F8` with the base's flag `0x200` |
+| Level an actor | `0x0044FD40` | thiscall `(TESActorBaseData*, ref)`, `ret 4` | RE: `this` is the base's `TESActorBaseData` (`base+0x30`), whose `+0x24` is the template; nothing unless it is an `LVLC`/`LVLN` (`0x0044F600`) and the ref is not leveled yet (`0x004E7A00`). Rolls the list (`0x00456E80`, below), takes the actor's 3D away (`vtbl+0x1CC(0, 1)`), clears its inventory, builds the temporary base (`0x0044F620`), records `{base, pick}` (`SetLeveledCreature`), sets the temporary base (`SetBaseForm`) and builds the inventory again from it. Called on a first load (`0x0043E141`, `0x004F1251`, `0x0054DD19`, `0x005553B1`), by `PlaceLeveledActorAtMe` (`0x0052EE15`) and by a cell reset (`0x004D6C74`) |
+| Roll the leveled list | `0x00456E80` | thiscall `(TESLeveledList*, ref, list* out)`, `ret 8` | RE: by the ref's level (`0x004EC070`, with its level modifier extra); appends one roll to `out` (vtable `0x00DBCB88`, a first node inline at `+0x04`: entry, next; an entry's `+0x04` is the form). Called from the leveling at `0x0044FDDE`, the plugin's hook: on a guest it replaces the roll with the host's pick, so the rest of the leveling builds that actor |
+| Temporary base | `0x0044F620` | cdecl `(base, pick)` | RE: `CreateFormInstance(base's type)`, `CopyFrom(base)` (`vtbl+0x108`), then the copy's `TESActorBaseData` `vtbl+0x10(pick)` sets its template |
+| Cell reset leveling | `0x004D6C1F..0x004D6C74` | code | RE: for a leveled actor whose respawn time has come (`0x006F5600`): `vtbl+0x1CC(0, 0)` (`Set3D`, `0x004FC020` for `Character`), `SetBaseForm(own base)`, `SetLeveledCreature(0, 0)`, deletes the old temporary base (`vtbl+0x10(1)`), and levels it again. The plugin does the same for an actor in the world, out of the world in between (below), and keeps the old temporary base |
+| Enable / Disable at once | `0x004F91E0` / `0x004F9500` | thiscall `(ref)` | RE: what the queues' drain (`0x005190A0`, from `0x006E4960` every frame) runs for each ref queued by `0x00518FF0` / `0x00518F70`, holding the `CRITICAL_SECTION` at `0x01071C00` (`EnterCriticalSection` is the import at `0x00D9B09C`) |
+
 ### Equipping puppets (`client/src/game.cpp`)
 
 RE, 2026-12-08, after the 0.2.2 session in Megaton: a puppet kept the bat in its hands for ten

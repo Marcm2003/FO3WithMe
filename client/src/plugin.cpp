@@ -22,6 +22,7 @@
 #include "dev_multi.h"
 #include "dialogue.h"
 #include "doors.h"
+#include "leveled.h"
 #include "locks.h"
 #include "downed.h"
 #include "fo3coop/game_files.h"
@@ -151,6 +152,7 @@ public:
     game::installAnimHooks();
     if (!game::installWeaponActionHooks()) LOG_ERROR("anim: no weapon action hook; firing and reloading will not be shared");
     if (!combat::install()) LOG_ERROR("combat: no hit hook; hits between worlds will not be shared");
+    if (!game::installLeveledHook()) LOG_ERROR("leveled: no hook on the game's leveling; guests' leveled actors keep their own picks");
     NativeUI::install();
     Overlay::install();
     quests_.install([this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
@@ -283,6 +285,10 @@ public:
                  [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
     locks_.frame(now, active && !inCutscene,
                  [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
+    leveled_.frame(
+        now, active && !inCutscene, session_.isHost(), game::activeDialogNpc(),
+        [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); },
+        [this](uint32_t refId) { npcs_.rebuilt(refId); });
     props_.frame(
         now, active && !inCutscene, [this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); },
         [this](const PropMotion& m) { session_.sendPropMotion(m); });
@@ -520,6 +526,7 @@ public:
     deaths_.worldChanged();
     doors_.worldChanged();
     locks_.worldChanged();
+    leveled_.worldChanged();
     props_.worldChanged();
     downed_.worldChanged();
     puppets_.worldChanged();
@@ -622,11 +629,12 @@ public:
       puppets_.despawnAll("session not live");
       dialogue_.reset();
     }
-    // A new session starts from nothing; catch-up then replays the deaths, doors, locks and props already announced.
+    // A new session starts from nothing; catch-up then replays the deaths, doors, locks, leveled picks and props already announced.
     if (phase == Phase::Handshake || phase == Phase::Ended) {
       deaths_.reset();
       doors_.reset();
       locks_.reset();
+      leveled_.reset();
       props_.reset();
     }
     if (phase == Phase::Ended) {
@@ -732,7 +740,7 @@ public:
   }
 
   void onEvent(const EventCommit& e) override {
-    // Deaths, doors, locks and props are everyone's, whatever the party or the quest setting.
+    // Deaths, doors, locks, leveled picks and props are everyone's, whatever the party or the quest setting.
     if (e.kind == static_cast<uint16_t>(EventKind::ActorDead)) {
       deaths_.onEvent(e, session_.slot());
       return;
@@ -743,6 +751,10 @@ public:
     }
     if (e.kind == static_cast<uint16_t>(EventKind::Lock)) {
       locks_.onEvent(e, session_.slot());
+      return;
+    }
+    if (e.kind == static_cast<uint16_t>(EventKind::LeveledPick)) {
+      leveled_.onEvent(e, session_.isHost());
       return;
     }
     if (e.kind == static_cast<uint16_t>(EventKind::PropRest)) {
@@ -851,6 +863,7 @@ private:
   SharedDeaths deaths_;
   SharedDoors doors_;
   SharedLocks locks_;
+  SharedLeveled leveled_;
   SharedProps props_;
   Downed downed_;
   Quests quests_;

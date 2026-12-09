@@ -185,6 +185,14 @@ TEST_CASE("every message survives a round trip") {
   CHECK_FALSE(LockEvent::decode({1, 2, 3}, lock2));                 // short
   CHECK_FALSE(LockEvent::decode({1, 2, 3, 4, 0}, lock2));           // trailing bytes
 
+  LeveledPickEvent pick{0x0006C48Eu, 0x0001D8D8u};
+  LeveledPickEvent pick2;
+  REQUIRE(LeveledPickEvent::decode(pick.encode(), pick2));
+  CHECK(pick2.refId == 0x0006C48Eu);
+  CHECK(pick2.pick == 0x0001D8D8u);
+  CHECK_FALSE(LeveledPickEvent::decode({1, 2, 3, 4, 5, 6, 7}, pick2));        // short
+  CHECK_FALSE(LeveledPickEvent::decode({1, 2, 3, 4, 5, 6, 7, 8, 9}, pick2));  // trailing bytes
+
   PropRestEvent prop;
   prop.refId = 0x0001D0DDu;  // Tire01
   prop.place.cell = 0x0000A1B2u;

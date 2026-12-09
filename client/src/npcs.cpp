@@ -66,6 +66,18 @@ void NpcSync::onBatch(const NpcBatch& batch, uint64_t nowMs) {
   }
 }
 
+void NpcSync::rebuilt(uint32_t refId) {
+  const auto it = npcs_.find(refId);
+  if (it == npcs_.end()) return;
+  TrackedNpc& t = it->second;
+  t.sensed = false;       // read it again before telling a wound of ours
+  t.healthDirty = true;   // and give it the host's health and limbs again
+  t.limbsDirty = true;
+  t.controlled = false;   // restrained again on the next frame
+  t.appliedAnim = game::anim::kIdle;
+  t.appliedAlert = false;
+}
+
 void NpcSync::releaseOne(uint32_t refId, TrackedNpc& t) {
   if (!t.controlled) return;
   if (void* ref = game::findRef(refId)) {
