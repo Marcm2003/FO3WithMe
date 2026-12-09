@@ -641,6 +641,19 @@ TEST_CASE("downed: nobody helps: up after a while, next to a teammate if none is
   CHECK(alone.update(DownedRules::kDownMs, true, {mate(2, 400, false, true)}).action == DownedRules::Action::GotUp);
 }
 
+TEST_CASE("downed: a Stimpak gets the player up at once") {
+  DownedRules r;
+  CHECK(r.revive(2).action == DownedRules::Action::None);  // not down: nothing to revive
+  r.update(0, true, {mate(2, 100)});
+  r.update(100, true, {mate(2, 100, true)});  // helping by crouching, too
+  const auto s = r.revive(3);
+  CHECK(s.action == DownedRules::Action::Revived);
+  CHECK(s.slot == 3);
+  CHECK_FALSE(r.down());
+  CHECK(r.update(200, false, {mate(2, 100, true)}).action == DownedRules::Action::None);
+  CHECK(r.revive(3).action == DownedRules::Action::None);  // a second Stimpak finds them up
+}
+
 TEST_CASE("downed: the game getting the player up ends it") {
   DownedRules r;
   r.update(0, true, {});

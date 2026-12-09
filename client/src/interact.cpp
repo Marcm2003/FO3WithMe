@@ -130,6 +130,27 @@ void Interact::onActivatePlayer(uint8_t targetSlot, uint64_t nowMs) {
   openPlayerActionMenu(targetSlot);
 }
 
+void Interact::onRevivePlayer(uint8_t targetSlot, uint64_t nowMs) {
+  if (targetSlot == kNoSlot || nowMs - lastReviveAt_ < kActivateCooldownMs) return;
+  lastReviveAt_ = nowMs;
+  const std::string name = cb_.nameOf ? cb_.nameOf(targetSlot) : ("Player " + std::to_string(targetSlot));
+  if (game::getPlayerItemCount(kStimpakFormId) == 0) {
+    const std::string tip = "You need a Stimpak to revive " + name + ". Crouching next to them for 2 seconds helps them up too.";
+    game::notify(tip.c_str(), 5.0f);
+    return;
+  }
+  game::removePlayerItem(kStimpakFormId, 1);
+  if (cb_.sendInteract) {
+    InteractMsg revive;
+    revive.op = InteractOp::Revive;
+    revive.targetSlot = targetSlot;
+    cb_.sendInteract(revive);
+  }
+  const std::string tip = "You used a Stimpak to revive " + name + ".";
+  game::notify(tip.c_str());
+  LOG_INFO("interact: used a Stimpak to revive slot %u (%s)", targetSlot, name.c_str());
+}
+
 void Interact::openPlayerActionMenu(uint8_t targetSlot) {
   modalActions_.clear();
   const std::string name = cb_.nameOf ? cb_.nameOf(targetSlot) : ("Player " + std::to_string(targetSlot));
@@ -312,6 +333,17 @@ void Interact::onMessage(const InteractMsg& msg, uint64_t nowMs) {
       const std::string tip = senderName + " healed you with a Stimpak!";
       game::notify(tip.c_str(), 4.5f);
       LOG_INFO("interact: healed +%.0f HP by slot %u (%s)", amount, msg.fromSlot, senderName.c_str());
+      break;
+    }
+
+    case InteractOp::Revive: {
+      // Up already (the timer, a crouching teammate): the Stimpak still heals.
+      if (cb_.onRevived && cb_.onRevived(msg.fromSlot)) break;
+      game::restorePlayerHealth(kStimpakHealAmount);
+      const std::string tip = senderName + " healed you with a Stimpak!";
+      game::notify(tip.c_str(), 4.5f);
+      LOG_INFO("interact: a Stimpak to revive from slot %u (%s) found us up: healed +%.0f HP", msg.fromSlot, senderName.c_str(),
+               kStimpakHealAmount);
       break;
     }
 

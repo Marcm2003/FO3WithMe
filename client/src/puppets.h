@@ -68,6 +68,8 @@ public:
 
   // True if `refId` belongs to one of our remote player puppets (so we don't open NPC dialogue on them).
   bool isPuppetRef(uint32_t refId) const;
+  // The live puppets of the players who are down (for the HUD's "Revive" and the Stimpak).
+  std::vector<uint32_t> downRefIds() const;
   uint8_t slotForPuppetRef(uint32_t refId) const;
   uint32_t refIdForSlot(uint8_t slot) const;
   // Live puppet ref id -> slot, and the remote players with PvP on (for the hit filter).
@@ -129,7 +131,12 @@ private:
     // From PlayerState.
     bool pvp = false;
     bool down = false;         // down instead of dead (pstate::kDowned)
-    bool appliedDown = false;  // the live actor is collapsed
+    bool appliedDown = false;  // the live actor was knocked down and is not back to a puppet yet
+    bool raising = false;      // up again: the live actor is getting up
+    uint64_t knockedAt = 0;    // when we last knocked it down
+    uint64_t raisedAt = 0;     // when we told it to get up
+    uint64_t downLogAt = 0;
+    uint8_t knockTries = 0;    // knock-downs logged since it went down
     uint8_t health = 255;
 
     // Smoothed velocity fallback & live 3D head bone position.

@@ -15,8 +15,8 @@ struct DownedMate {
   bool crouching = false;
 };
 
-// Downed instead of dead (0.2.3): when a player who would have died is down, who helps them up,
-// and when and where they get up on their own. No game calls: the client tells this whether a
+// Downed instead of dead (0.2.3): when a player who would have died is down, who helps them up
+// (a Stimpak, or crouching next to them), and when and where they get up on their own. No game calls: the client tells this whether a
 // killing blow has the player down and carries out what this decides.
 class DownedRules {
 public:
@@ -36,6 +36,7 @@ public:
     GotUp,        // down long enough: get up where we are
     GotUpNextTo,  // down long enough and nobody around: get up next to `slot`
     UpByGame,     // the player is no longer held down without us getting them up
+    Revived,      // `slot` used a Stimpak on us: get up now
   };
   struct Step {
     Action action = Action::None;
@@ -45,6 +46,8 @@ public:
   // Once per frame. `heldDown`: a killing blow has the player down (held at 1 health).
   // HelpedUp, GotUp and GotUpNextTo leave the rules up already: the caller gets the player up.
   Step update(uint64_t nowMs, bool heldDown, const std::vector<DownedMate>& mates);
+  // `slot` used a Stimpak on us. Revived, and the rules up already, when we are down; else None.
+  Step revive(uint8_t slot);
 
   bool down() const { return down_; }
   uint64_t downSince() const { return downAt_; }
@@ -104,6 +107,12 @@ inline DownedRules::Step DownedRules::update(uint64_t nowMs, bool heldDown, cons
   for (const auto& m : mates)
     if (!m.down) return {Action::GotUpNextTo, m.slot};
   return {Action::GotUp, kNoSlot};
+}
+
+inline DownedRules::Step DownedRules::revive(uint8_t slot) {
+  if (!down_) return {};
+  reset();
+  return {Action::Revived, slot};
 }
 
 inline void DownedRules::reset() {

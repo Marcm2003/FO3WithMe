@@ -342,7 +342,7 @@ void InteractMsg::write(ByteWriter& w) const {
 bool InteractMsg::read(ByteReader& r) {
   uint8_t o = 0;
   uint32_t rawCaps = 0;
-  if (!r.u8(o) || o > static_cast<uint8_t>(InteractOp::Emote) || !r.u8(fromSlot) || !r.u8(targetSlot) || !r.u32(tradeId) ||
+  if (!r.u8(o) || o > static_cast<uint8_t>(InteractOp::Revive) || !r.u8(fromSlot) || !r.u8(targetSlot) || !r.u32(tradeId) ||
       !r.u32(rawCaps))
     return false;
   op = static_cast<InteractOp>(o);

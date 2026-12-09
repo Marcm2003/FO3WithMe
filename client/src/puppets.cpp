@@ -36,6 +36,12 @@ constexpr uint8_t kMaxWeaponFixes = 3;
 constexpr uint64_t kWeaponWatchMs = 2000;
 constexpr uint64_t kWeaponFixesRefillMs = 30000;
 constexpr float kPi = 3.14159265358979f;
+// A puppet of a player who is down (0.2.3).
+constexpr uint64_t kKnockRetryMs = 1000;    // knocked down again while it is not (Kill may be queued)
+constexpr uint8_t kMaxKnockLogs = 3;
+constexpr uint64_t kDownLogMs = 2000;
+constexpr uint64_t kWakeAfterMs = 1500;     // still down this long after its timer ran out: up at once
+constexpr uint64_t kStandUpGiveUpMs = 8000; // not standing this long after: spawned again instead
 
 bool bodyLookEqual(const PlayerLook& a, const PlayerLook& b) {
   return a.female == b.female && a.race == b.race && a.hair == b.hair && a.eyes == b.eyes && a.hairColor == b.hairColor &&
@@ -519,6 +525,9 @@ void Puppets::resetApplied(Puppet& p) {
   p.hasPrevPos = false;
   p.hasHeadPos = false;
   p.appliedDown = false;
+  p.raising = false;
+  p.knockedAt = 0;
+  p.raisedAt = 0;
 }
 
 void Puppets::despawnAll(const char* why) {
@@ -611,7 +620,7 @@ void Puppets::frame(uint64_t nowMs, bool inWorld, const game::PlayerSnapshot& me
 
     // Apply scale (child/teen/adult) and equipment changes in-place without respawning.
     if (p.hasLook) game::setRefScale(ref, p.look.scale);
-    const bool equipChanged = syncEquipment(slot, p, ref);
+    const bool equipChanged = p.appliedDown ? false : syncEquipment(slot, p, ref);  // gear waits until it stands again
 
     // If talking to an NPC in this cell, face the NPC and have both look at each other.
     float yaw = f.yaw;
@@ -636,24 +645,64 @@ void Puppets::frame(uint64_t nowMs, bool inWorld, const game::PlayerSnapshot& me
       }
     }
 
-    // Down (0.2.3): collapsed where they fell until they are up, not moved or animated meanwhile.
-    if (p.down != p.appliedDown) {
-      if (p.down) {
-        game::moveRef(ref, f.pos, yaw, 0.0f);
-        const bool ok = game::setUnconscious(ref, true);
-        LOG_INFO("puppet %u (%s): collapsed%s, life state %u", slot, p.name.c_str(), ok ? "" : " FAILED", game::lifeState(ref));
-      } else {
-        const bool ok = game::setUnconscious(ref, false) && game::freezeActor(ref);
-        resetApplied(p);  // animations and gear start over from standing
-        p.equipmentDirty = p.hasLook;
-        LOG_INFO("puppet %u (%s): up again%s, life state %u", slot, p.name.c_str(), ok ? "" : " FAILED", game::lifeState(ref));
-      }
-      p.appliedDown = p.down;
-    }
+    // Down (0.2.3): on the ground where they fell, knocked out like an essential NPC, until they
+    // are up; then up from the ground, and a puppet again once standing. Neither moved nor
+    // animated by us meanwhile.
     if (p.down) {
+      if (!p.appliedDown) {
+        game::moveRef(ref, f.pos, yaw, 0.0f);
+        p.appliedDown = true;
+        p.knockedAt = 0;
+        p.knockTries = 0;
+      }
+      p.raising = false;  // down again while getting up: knocked down again below
+      uint32_t life = game::holdPuppetDown(ref, false);
+      if (life != game::kLifeEssentialDown && nowMs - p.knockedAt >= kKnockRetryMs) {
+        p.knockedAt = nowMs;
+        life = game::holdPuppetDown(ref, true);
+        if (p.knockTries < kMaxKnockLogs) {
+          ++p.knockTries;
+          LOG_INFO("puppet %u (%s): knocked down, life state %u, knock state %d", slot, p.name.c_str(), life, game::knockState(ref));
+        }
+      }
+      if (nowMs - p.downLogAt >= kDownLogMs) {
+        p.downLogAt = nowMs;
+        LOG_INFO("puppet %u (%s): down, life state %u, knock state %d", slot, p.name.c_str(), life, game::knockState(ref));
+      }
       p.hasHeadPos = game::readRefHeadPos(ref, p.headPos);
       p.shown = f;
       continue;
+    }
+    if (p.appliedDown) {
+      if (!p.raising) {
+        p.raising = true;
+        p.raisedAt = nowMs;
+        game::raisePuppet(ref, false);
+        LOG_INFO("puppet %u (%s): getting up, life state %u, knock state %d", slot, p.name.c_str(), game::lifeState(ref), game::knockState(ref));
+      }
+      uint32_t life = game::lifeState(ref);
+      if (life == game::kLifeEssentialDown && nowMs - p.raisedAt >= kWakeAfterMs && game::raisePuppet(ref, true)) {
+        life = game::lifeState(ref);
+        LOG_INFO("puppet %u (%s): not up by the game; up now, life state %u, knock state %d", slot, p.name.c_str(), life, game::knockState(ref));
+      }
+      const int knock = game::knockState(ref);
+      const bool standing = life != game::kLifeEssentialDown && life != game::kNoLifeState && knock <= 0;
+      if (!standing && nowMs - p.raisedAt < kStandUpGiveUpMs) {
+        p.hasHeadPos = game::readRefHeadPos(ref, p.headPos);
+        p.shown = f;
+        continue;
+      }
+      game::unessentialPuppet(ref);
+      if (!standing) {
+        LOG_WARN("puppet %u (%s): still not standing (life state %u, knock state %d): spawning it again", slot, p.name.c_str(), life, knock);
+        despawn(slot, p, "stuck on the ground");
+        p.shown = {};
+        continue;
+      }
+      const bool ok = game::freezeActor(ref);
+      resetApplied(p);  // animations and gear start over from standing
+      p.equipmentDirty = p.hasLook;
+      LOG_INFO("puppet %u (%s): up again%s, life state %u", slot, p.name.c_str(), ok ? "" : " (freeze FAILED)", game::lifeState(ref));
     }
 
     if (!game::moveRef(ref, f.pos, yaw, pitch)) LOG_WARN("puppet %u: move failed", slot);
@@ -711,6 +760,13 @@ bool Puppets::isSlotNearby(uint8_t slot, const game::PlayerSnapshot& me) const {
 }
 
 bool Puppets::isPuppetRef(uint32_t refId) const { return slotForPuppetRef(refId) != kNoSlot; }
+
+std::vector<uint32_t> Puppets::downRefIds() const {
+  std::vector<uint32_t> out;
+  for (const auto& [slot, p] : puppets_)
+    if (p.down && p.appliedDown && p.refId) out.push_back(p.refId);
+  return out;
+}
 
 uint8_t Puppets::slotForPuppetRef(uint32_t refId) const {
   if (!refId) return kNoSlot;

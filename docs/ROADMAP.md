@@ -108,8 +108,14 @@ keep it true: update it in every release commit.
       that leaves them below 1) holds them at 1 health, and they cannot move, fight, open the
       Pip-Boy or activate anything until a teammate helps them up or the 30 s are over (up with
       30% health). Enemies may keep shooting a player who is down, to no effect
-- [ ] In game: down at 1 health, up again with the controls back; a teammate who crouches helps
-      them up
+- [x] Downed, seen in game again (2026-12-09): better, but the teammates saw the player standing
+      with their eyes closed, the HUD offered "Talk" on them, and the player who was down could
+      still look around. Now their puppet falls to the ground like an essential NPC knocked out
+      and gets up from it; the HUD says "Revive" on it, and activating it uses a Stimpak to get
+      them up at once (protocol 16; crouching next to them still helps them up); a player who is
+      down cannot look around either
+- [ ] In game: down at 1 health, up again with the controls back; the puppet on the ground and up
+      again; "Revive" with a Stimpak, and without one; a teammate who crouches helps them up
 - [x] Leveled NPCs: the host's pick for everyone. The host announces which raider, mutant or
       creature each leveled actor around it is (`LeveledPick` world events, protocol 15), and again
       after a cell reset levels it anew. A guest's game levels with the host's pick instead of its

@@ -4,7 +4,7 @@
 namespace fo3coop {
 
 // Bump on ANY change to what goes on the wire. Mismatched versions are refused at the handshake.
-inline constexpr uint16_t kProtocolVersion = 15;  // 15: the host's leveled picks (EventKind::LeveledPick)
+inline constexpr uint16_t kProtocolVersion = 16;  // 16: a Stimpak gets a teammate who is down up (InteractOp::Revive)
 inline constexpr const char* kModVersion = FO3COOP_VERSION;
 
 inline constexpr uint16_t kDefaultPort = 7850;

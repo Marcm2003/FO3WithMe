@@ -70,7 +70,20 @@ constexpr uintptr_t kActorIsWeaponOut = 0x006F6C70;      // thiscall bool (Actor
 constexpr uintptr_t kActorSetAlert = 0x006F6F90;         // thiscall void (Actor*, bool)
 constexpr uintptr_t kActorRestoreAV = 0x006F6120;        // thiscall void (Actor*, uint32_t avIndex, float amount)
 // Downed players (0.2.3; RE-NOTES "Downed players").
-constexpr uintptr_t kActorSetUnconscious = 0x00701080;   // thiscall void (Actor*, bool): life state 3, or back to 0 from 3
+constexpr uintptr_t kActorKill = 0x0071AC50;             // thiscall void (Actor*, Actor* killer, float damage)
+constexpr uintptr_t kActorSetLifeState = 0x006FD990;     // thiscall void (Actor*, uint32_t state)
+constexpr uintptr_t kActorHealthFloor = 0x006F6A80;      // thiscall void (Actor*): health back to 1 below 0, limbs +1000
+constexpr uintptr_t kProcSetDownTimeFn = 0x0073AEB0;     // HighProcess vtbl+0xE8: thiscall void (proc, float seconds)
+constexpr uintptr_t kProcKnockStateFn = 0x0073B1B0;      // HighProcess vtbl+0x408: thiscall int (proc), HighProcess+0x13C
+// TESNPC::Activate (vtbl+0x124), what TESObjectREFR::Activate calls for an NPC's reference.
+constexpr uintptr_t kNpcActivateSlot = 0x00DE4DE4 + 0x124;
+constexpr uintptr_t kNpcActivate = 0x00556810;           // thiscall bool (TESNPC*, TESObjectREFR* target, TESObjectREFR* activator, u32, u32, u32)
+// The HUD's activation prompt (0x0064A130) asks the crosshair reference's activation type here,
+// then names it with the sTargetType* setting of that type.
+constexpr uintptr_t kHudActivationTypeCall = 0x0064AEE8;
+constexpr uintptr_t kRefActivationType = 0x004EF470;     // thiscall int (TESObjectREFR*)
+constexpr uintptr_t kTargetTypeSettings = 0x010733C0;    // Setting*[16] by activation type; Setting: +0x04 the text
+constexpr uintptr_t kHudCrosshairRef = 0x188;            // HUDMainMenu: TESObjectREFR* under the crosshair
 // PlayerCharacter's OnHealthDamage (vtbl+0x4A8): Actor's (0x0071C320, a kill below 1 health), then IsDead.
 constexpr uintptr_t kPlayerHealthDamageSlot = 0x00E18114 + 0x4A8;
 constexpr uintptr_t kPlayerHealthDamage = 0x0076CC80;    // thiscall void (Actor*, Actor* attacker, float damage)
@@ -240,6 +253,7 @@ constexpr uintptr_t kWorldPersistentCell = 0x34;  // TESWorldSpace: TESObjectCEL
 
 // TESNPC offsets (FOSE GameForms.h + RE TESNPC::SaveForm).
 constexpr uintptr_t kNpcBaseFlags = 0x34;
+constexpr uint32_t kNpcFlagEssential = 0x2;  // in kNpcBaseFlags (TESActorBaseData), what SetEssential sets (0x00528EA0)
 constexpr uintptr_t kNpcServicesFlags = 0x9C;  // TESAIForm (+0x90) + 0x0C (BarterMenu service categories)
 constexpr uintptr_t kNpcFullNameStr = 0xD4;
 constexpr uintptr_t kNpcRace = 0x110;
@@ -365,6 +379,11 @@ using TermRefFn = void(__thiscall*)(void* terminal, void* ref);
 using TermResetFn = void(__cdecl*)(void* ref, bool keep);
 using PlayerHealthDamageFn = void(__thiscall*)(void* actor, void* attacker, float damage);
 using PlayerSetControlsFn = void(__thiscall*)(void* player, uint32_t disable, uint32_t mask);
+using ActorKillFn = void(__thiscall*)(void* actor, void* killer, float damage);
+using ActorSetLifeStateFn = void(__thiscall*)(void* actor, uint32_t state);
+using ProcGetIntFn = int32_t(__thiscall*)(void* proc);
+using NpcActivateFn = bool(__thiscall*)(void* npc, void* target, void* activator, uint32_t a, uint32_t b, uint32_t c);
+using RefActivationTypeFn = int32_t(__thiscall*)(void* ref);
 using ExtraGetByTypeFn = void*(__thiscall*)(void* extraList, uint32_t type);
 using RefSetLeveledFn = void(__thiscall*)(void* ref, void* base, void* pick);
 using RefSetFormFn = void(__thiscall*)(void* ref, void* form);
@@ -1378,9 +1397,9 @@ uint32_t lifeStateUnsafe(void* ref) {
   return actor ? at<uint32_t>(reinterpret_cast<uintptr_t>(actor), kActorLifeState) : kNoLifeState;
 }
 
-// The controls a player who is down loses: moving, fighting (VATS too), the Pip-Boy, activating.
-// Looking around stays.
-constexpr uint8_t kDownedControls = 0x01 | 0x04 | 0x08 | 0x20;
+// The controls a player who is down loses: moving, looking around, fighting (VATS too), the
+// Pip-Boy, activating.
+constexpr uint8_t kDownedControls = 0x01 | 0x02 | 0x04 | 0x08 | 0x20;
 uint8_t gHeldControls = 0;  // the ones we turned off (main thread)
 
 bool holdPlayerControlsUnsafe(bool on) {
@@ -1404,31 +1423,74 @@ uint8_t controlsOffByOthers(uintptr_t player) {
   return static_cast<uint8_t>(at<uint8_t>(player, kPlayerDisabledControls) & ~gHeldControls);
 }
 
-// What the SetUnconscious command does (0x00534FE0).
-bool setUnconsciousUnsafe(void* ref, bool on) {
+// The down timer and the knocked state live on HighProcess; any other process class has other
+// functions in those vtable slots, so the slot must hold the known function.
+void* highProcessWith(void* actor, uintptr_t slot, uintptr_t fn) {
+  const auto proc = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kActorProcess);
+  if (!proc) return nullptr;
+  const auto vtbl = *reinterpret_cast<const uintptr_t* const*>(proc);
+  return vtbl && vtbl[slot / 4] == fn ? reinterpret_cast<void*>(proc) : nullptr;
+}
+
+bool setDownTimeOf(void* actor, float seconds) {
+  void* proc = highProcessWith(actor, 0xE8, kProcSetDownTimeFn);
+  if (!proc) return false;
+  reinterpret_cast<ProcSetFloatFn>(kProcSetDownTimeFn)(proc, seconds);
+  return true;
+}
+
+// Long enough never to run out while the player is down; set again every frame anyway.
+constexpr float kPuppetDownSeconds = 3600.0f;
+
+// A puppet falls the way an essential NPC does when a blow would kill it: its base (the puppet's own
+// clone, never a game NPC's) made essential, Kill leaves it down (life state 6), and the game knocks
+// it over and keeps it on the ground while its down timer runs. Kill does nothing of the kind to a
+// restrained actor (5), so the puppet is freed first.
+uint32_t holdPuppetDownUnsafe(void* ref, bool knock) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return kNoLifeState;
+  const auto a = reinterpret_cast<uintptr_t>(actor);
+  if (at<uint32_t>(a, kActorLifeState) != kLifeEssentialDown && knock) {
+    const auto base = at<uintptr_t>(a, kRefBaseForm);
+    if (!base || !(at<uint32_t>(base, kFormFlags) & kFlagDontSave)) return kNoLifeState;  // not our clone
+    refAt<uint32_t>(base, kNpcBaseFlags) |= kNpcFlagEssential;
+    if (at<uint32_t>(a, kActorLifeState) == kLifeRestrained) reinterpret_cast<ActorBoolFn>(kActorSetRestrained)(actor, false);
+    reinterpret_cast<ActorKillFn>(kActorKill)(actor, nullptr, 0.0f);
+  }
+  if (at<uint32_t>(a, kActorLifeState) == kLifeEssentialDown) setDownTimeOf(actor, kPuppetDownSeconds);
+  return at<uint32_t>(a, kActorLifeState);
+}
+
+// Up: the down timer run out, so the game's next update gets the puppet up (life state 0, health
+// above 0, and from the ground with the get-up animation). With `now`, what that update does, for
+// a puppet it would not get up (the timer only runs while the actor is knocked over).
+bool raisePuppetUnsafe(void* ref, bool now) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || at<uint32_t>(reinterpret_cast<uintptr_t>(actor), kActorLifeState) != kLifeEssentialDown) return false;
+  setDownTimeOf(actor, 0.0f);
+  if (now) {
+    reinterpret_cast<ActorSetLifeStateFn>(kActorSetLifeState)(actor, kLifeAlive);
+    reinterpret_cast<ActorFn>(kActorHealthFloor)(actor);
+  }
+  return true;
+}
+
+// HighProcess+0x13C: 0 normal, 1 explode, 2 explode lead-in, 3 knocked out, 4 knock-out lead-in,
+// 5 get-up queued, 6 getting up. -1 without a high process.
+int knockStateUnsafe(void* ref) {
+  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
+  if (!actor) return -1;
+  void* proc = highProcessWith(actor, 0x408, kProcKnockStateFn);
+  return proc ? reinterpret_cast<ProcGetIntFn>(kProcKnockStateFn)(proc) : -1;
+}
+
+// Its base no longer essential: a puppet that is up is restrained again (freezeActor).
+bool unessentialPuppetUnsafe(void* ref) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
   if (!actor) return false;
-  const auto a = reinterpret_cast<uintptr_t>(actor);
-  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(actor);
-  const uint32_t state = at<uint32_t>(a, kActorLifeState);
-  const auto proc = at<uintptr_t>(a, kActorProcess);
-  const auto procVt = proc ? *reinterpret_cast<uintptr_t* const*>(proc) : nullptr;
-  if (on) {
-    reinterpret_cast<ActorBoolFn>(vtbl[0x428 / 4])(actor, false);
-    if (state != kLifeUnconscious && procVt) {
-      reinterpret_cast<ProcessU32ArgFn>(procVt[0x60C / 4])(reinterpret_cast<void*>(proc), 0x800);
-      reinterpret_cast<ProcessU32ArgFn>(procVt[0x710 / 4])(reinterpret_cast<void*>(proc), 0);
-    }
-    reinterpret_cast<ActorBoolFn>(kActorSetUnconscious)(actor, true);
-    reinterpret_cast<ActorFn>(kActorStopMoving)(actor);
-    if (procVt) reinterpret_cast<ProcSetFloatFn>(procVt[0x334 / 4])(reinterpret_cast<void*>(proc), -1.0f);
-  } else {
-    if (state == kLifeUnconscious && procVt) {
-      reinterpret_cast<ProcessU32ArgFn>(procVt[0x60C / 4])(reinterpret_cast<void*>(proc), 0x800);
-      reinterpret_cast<ProcessU32ArgFn>(procVt[0x710 / 4])(reinterpret_cast<void*>(proc), 0);
-    }
-    reinterpret_cast<ActorBoolFn>(kActorSetUnconscious)(actor, false);
-  }
+  const auto base = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kRefBaseForm);
+  if (!base || !(at<uint32_t>(base, kFormFlags) & kFlagDontSave)) return false;
+  refAt<uint32_t>(base, kNpcBaseFlags) &= ~kNpcFlagEssential;
   return true;
 }
 
@@ -2277,7 +2339,10 @@ bool isActorDeadGuarded(void* ref) { GUARDED(isActorDeadUnsafe(ref), false) }
 bool killActorGuarded(void* ref, void* killer) { GUARDED(killActorUnsafe(ref, killer), false) }
 uint32_t lifeStateGuarded(void* ref) { GUARDED(lifeStateUnsafe(ref), kNoLifeState) }
 bool holdPlayerControlsGuarded(bool on) { GUARDED(holdPlayerControlsUnsafe(on), false) }
-bool setUnconsciousGuarded(void* ref, bool on) { GUARDED(setUnconsciousUnsafe(ref, on), false) }
+uint32_t holdPuppetDownGuarded(void* ref, bool knock) { GUARDED(holdPuppetDownUnsafe(ref, knock), kNoLifeState) }
+bool raisePuppetGuarded(void* ref, bool now) { GUARDED(raisePuppetUnsafe(ref, now), false) }
+int knockStateGuarded(void* ref) { GUARDED(knockStateUnsafe(ref), -1) }
+bool unessentialPuppetGuarded(void* ref) { GUARDED(unessentialPuppetUnsafe(ref), false) }
 size_t weaponDiagGuarded(void* ref, char* buf, size_t cap) { GUARDED(weaponDiagUnsafe(ref, buf, cap), size_t{0}) }
 uint32_t actorWeaponInHandGuarded(void* ref) { GUARDED(actorWeaponInHandUnsafe(ref), 0u) }
 bool actorWeaponOutGuarded(void* ref) { GUARDED(actorWeaponOutUnsafe(ref), false) }
@@ -2408,6 +2473,74 @@ void __fastcall onPlayerHealthDamage(void* actor, void* /*edx*/, void* attacker,
     return;
   }
   gPlayerHealthDamageNext(actor, attacker, damage);
+}
+
+// ——— Downed players: a Stimpak for a teammate who is down ———
+// The puppets of the players who are down, for the hooks below (on whichever thread they run).
+constexpr size_t kMaxRevivable = 8;
+std::atomic<uint32_t> gRevivable[kMaxRevivable] = {};
+std::atomic<uint32_t> gReviveRequest{0};
+NpcActivateFn gNpcActivateNext = nullptr;
+RefActivationTypeFn gHudActivationTypeNext = nullptr;
+
+bool isRevivable(uint32_t refId) {
+  if (!refId) return false;
+  for (const auto& r : gRevivable)
+    if (r.load() == refId) return true;
+  return false;
+}
+
+// "Revive" for the HUD's prompt on a puppet that is down: the texts of the two activation types an
+// NPC has (7 sTargetTypeTalk, 10 sTargetTypeCrown for an essential one, both "Talk") while the HUD
+// names one, theirs again for anything else.
+constexpr uint32_t kReviveTypes[2] = {7, 10};
+const char kReviveVerb[] = "Revive";
+const char* gVerbSaved[2] = {};
+bool gVerbSwapped = false;  // main thread (the HUD)
+
+bool setReviveVerbUnsafe(bool on) {
+  if (on == gVerbSwapped) return true;
+  for (int i = 0; i < 2; ++i) {
+    const auto setting = *reinterpret_cast<const uintptr_t*>(kTargetTypeSettings + 4 * kReviveTypes[i]);
+    if (!setting) continue;
+    const char*& text = refAt<const char*>(setting, 4);
+    if (on) {
+      gVerbSaved[i] = text;
+      text = kReviveVerb;
+    } else if (text == kReviveVerb) {
+      text = gVerbSaved[i];
+    }
+  }
+  gVerbSwapped = on;
+  return true;
+}
+
+bool setReviveVerbGuarded(bool on) { GUARDED(setReviveVerbUnsafe(on), false) }
+
+void* crosshairRefUnsafe() {
+  const auto hud = *reinterpret_cast<const uintptr_t*>(kHudMainMenu);
+  return hud ? at<void*>(hud, kHudCrosshairRef) : nullptr;
+}
+
+void* crosshairRefGuarded() { GUARDED(crosshairRefUnsafe(), nullptr) }
+
+int32_t __fastcall onHudActivationType(void* ref, void* /*edx*/) {
+  const int32_t type = gHudActivationTypeNext(ref);
+  setReviveVerbGuarded(ref && isRevivable(refIdOfGuarded(ref)));
+  return type;
+}
+
+// The player activating a puppet that is down revives them instead (the game would only say they
+// are unconscious): noted for the plugin, which uses the Stimpak.
+bool __fastcall onNpcActivate(void* npc, void* /*edx*/, void* target, void* activator, uint32_t a, uint32_t b, uint32_t c) {
+  if (target && activator && activator == *reinterpret_cast<void* const*>(kThePlayer)) {
+    const uint32_t id = refIdOfGuarded(target);
+    if (isRevivable(id)) {
+      gReviveRequest.store(id);
+      return true;
+    }
+  }
+  return gNpcActivateNext(npc, target, activator, a, b, c);
 }
 
 // ——— Leveled actors: the picks the game's leveling gives ———
@@ -2912,7 +3045,26 @@ bool installDownedHook() {
         patch::hookVtable(kPlayerHealthDamageSlot, reinterpret_cast<void*>(&onPlayerHealthDamage), kPlayerHealthDamage, "player-health-damage"));
   return gPlayerHealthDamageNext != nullptr;
 }
-bool setUnconscious(void* ref, bool on) { return ref && setUnconsciousGuarded(ref, on); }
+uint32_t holdPuppetDown(void* ref, bool knock) { return ref ? holdPuppetDownGuarded(ref, knock) : kNoLifeState; }
+bool raisePuppet(void* ref, bool now) { return ref && raisePuppetGuarded(ref, now); }
+int knockState(void* ref) { return ref ? knockStateGuarded(ref) : -1; }
+bool unessentialPuppet(void* ref) { return ref && unessentialPuppetGuarded(ref); }
+bool installReviveHooks() {
+  if (!gNpcActivateNext)
+    gNpcActivateNext = reinterpret_cast<NpcActivateFn>(
+        patch::hookVtable(kNpcActivateSlot, reinterpret_cast<void*>(&onNpcActivate), kNpcActivate, "npc-activate"));
+  if (!gHudActivationTypeNext)
+    gHudActivationTypeNext = reinterpret_cast<RefActivationTypeFn>(
+        patch::hookCall(kHudActivationTypeCall, reinterpret_cast<void*>(&onHudActivationType), kRefActivationType, "hud-activation-type"));
+  return gNpcActivateNext && gHudActivationTypeNext;
+}
+void setRevivable(const std::vector<uint32_t>& refIds) {
+  for (size_t i = 0; i < kMaxRevivable; ++i) gRevivable[i].store(i < refIds.size() ? refIds[i] : 0u);
+  // Nothing revivable under the crosshair any more: the HUD's texts are the game's again.
+  void* under = crosshairRefGuarded();
+  if (!under || !isRevivable(refIdOfGuarded(under))) setReviveVerbGuarded(false);
+}
+uint32_t takeReviveRequest() { return gReviveRequest.exchange(0); }
 
 bool worldToScreen(const float worldPos[3], float& normX, float& normY) { return worldToScreenGuarded(worldPos, normX, normY); }
 void* getD3D9Device() { return getD3D9DeviceGuarded(); }

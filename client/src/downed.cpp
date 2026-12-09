@@ -43,7 +43,7 @@ void Downed::frame(uint64_t nowMs, bool active, bool inCutscene, const std::vect
     case DownedRules::Action::WentDown:
       game::holdPlayerControls(true);
       LOG_INFO("downed: down instead of dead (%zu teammate(s) in the session), controls off %02X", mates.size(), game::playerControlsOff());
-      say("You are down. A teammate can crouch next to you to help you up.");
+      say("You are down. A teammate can revive you with a Stimpak.");
       break;
     case DownedRules::Action::Helping:
       LOG_INFO("downed: slot %u is helping", step.slot);
@@ -70,6 +70,8 @@ void Downed::frame(uint64_t nowMs, bool active, bool inCutscene, const std::vect
       // Nothing of ours lets a player who is down go; only a load does, and that resets the rules.
       getUp("no longer held");
       break;
+    case DownedRules::Action::Revived:  // only from revive()
+      break;
   }
 
   if (rules_.down()) {
@@ -85,6 +87,15 @@ void Downed::frame(uint64_t nowMs, bool active, bool inCutscene, const std::vect
                game::blowsHeld());
     }
   }
+}
+
+bool Downed::revive(uint8_t slot, const NameFn& nameOf, const NotifyFn& notify) {
+  const DownedRules::Step step = rules_.revive(slot);
+  if (step.action != DownedRules::Action::Revived) return false;
+  LOG_INFO("downed: slot %u used a Stimpak on us", slot);
+  getUp("revived with a Stimpak");
+  if (notify) notify((nameOf ? nameOf(slot) : std::string("A teammate")) + " revived you with a Stimpak.");
+  return true;
 }
 
 void Downed::getUp(const char* why) {

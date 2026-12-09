@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "fo3coop/protocol.h"
 
@@ -319,6 +320,7 @@ size_t actorsOutsideCells(uint32_t* out, size_t cap);
 inline constexpr uint32_t kLifeAlive = 0;
 inline constexpr uint32_t kLifeUnconscious = 3;    // SetUnconscious
 inline constexpr uint32_t kLifeRestrained = 5;     // SetRestrained (puppets)
+inline constexpr uint32_t kLifeEssentialDown = 6;  // an essential actor a blow would have killed
 inline constexpr uint32_t kNoLifeState = 0xFFFFFFFFu;
 uint32_t lifeState(void* ref);
 // While the guard is on, a killing blow to the player (anything that leaves them below 1 health:
@@ -330,16 +332,30 @@ bool playerHeldDown();
 uint32_t blowsHeld();  // since the player went down
 void releasePlayerDown();
 bool installDownedHook();
-// Moving, fighting (VATS too), the Pip-Boy and activating off for a player who is down, the way
-// DisablePlayerControls turns them off; `on` false gives back the ones this turned off. They do not
+// Moving, looking around, fighting (VATS too), the Pip-Boy and activating off for a player who is
+// down, the way DisablePlayerControls turns them off; `on` false gives back the ones this turned off. They do not
 // count as a cutscene (isInCutscene), and the game saves them: take them back before a save.
 bool holdPlayerControls(bool on);
 // A save was loaded or a new game started: the controls are the save's now, none of them ours.
 void forgetHeldControls();
 // PlayerCharacter+0x5DC: the controls off, by anyone (a diagnostic).
 uint8_t playerControlsOff();
-// What the SetUnconscious command does: collapses the actor (life state 3) or gets it up.
-bool setUnconscious(void* ref, bool on);
+// A teammate's puppet while they are down: on the ground as an essential NPC knocked out
+// (life state 6), its down timer kept full. `knock`: knock it down if it is not yet (only a puppet,
+// whose base is its own clone); otherwise only the timer. Returns the life state after.
+uint32_t holdPuppetDown(void* ref, bool knock);
+// Gets a puppet that is down up: its down timer run out, so the game gets it up from the ground.
+// `now`: up at once (life state 0) without waiting for the game, for one it does not get up.
+bool raisePuppet(void* ref, bool now);
+// The actor's knocked state (HighProcess+0x13C): 0 normal, 3 knocked out, 5/6 getting up; -1 none.
+int knockState(void* ref);
+// A puppet that is up again: its base no longer essential (freezeActor restrains it again).
+bool unessentialPuppet(void* ref);
+// "Revive" on the HUD's prompt for the puppets of `setRevivable`, and the player activating one
+// noted for takeReviveRequest instead of what the game does with an NPC who is down.
+bool installReviveHooks();
+void setRevivable(const std::vector<uint32_t>& refIds);  // every frame: the puppets that are down
+uint32_t takeReviveRequest();                             // the puppet the player activated, or 0
 
 // ——— Weapon actions ———
 // Whether a remote copy should play a weapon action it was told about: firing, reloading, a jam,

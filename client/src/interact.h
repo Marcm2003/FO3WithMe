@@ -30,12 +30,17 @@ public:
     std::function<uint8_t(uint8_t slot)> partyOf;
     std::function<uint8_t()> pendingPartyInviteFrom;
     std::function<void()> clearPendingPartyInvite;
+    // A teammate used a Stimpak on us (InteractOp::Revive): true when it got us up (we were down).
+    std::function<bool(uint8_t slot)> onRevived;
   };
 
   void init(Callbacks cb);
 
   // Called when the local player activates (E / A) a remote player's puppet in the world.
   void onActivatePlayer(uint8_t targetSlot, uint64_t nowMs);
+  // Called when the local player activates the puppet of a teammate who is down: a Stimpak gets
+  // them up.
+  void onRevivePlayer(uint8_t targetSlot, uint64_t nowMs);
 
   // Called when an InteractMsg arrives over the network.
   void onMessage(const fo3coop::InteractMsg& msg, uint64_t nowMs);
@@ -78,6 +83,7 @@ private:
   std::vector<ActionBinding> modalActions_;
   fo3coop::InteractMsg modalOffer_;
   uint64_t lastActivateAt_ = 0;
+  uint64_t lastReviveAt_ = 0;
 
   // Pending incoming trade request (remembered briefly so player can also press E on requester).
   uint8_t incomingReqSlot_ = fo3coop::kNoSlot;

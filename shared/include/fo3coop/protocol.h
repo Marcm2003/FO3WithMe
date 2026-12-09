@@ -671,6 +671,7 @@ enum class InteractOp : uint8_t {
   TradeBusy = 5,     // B -> A: target is in a cutscene or modal menu
   HealStimpak = 6,   // A -> B: A used a Stimpak on B (caps field carries HP restored)
   Emote = 7,         // A -> all/B: wave/salute animation
+  Revive = 8,        // A -> B: A used a Stimpak on B, who is down: B gets up
 };
 
 struct TradeItem {

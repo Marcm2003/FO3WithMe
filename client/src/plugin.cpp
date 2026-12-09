@@ -154,6 +154,7 @@ public:
     if (!combat::install()) LOG_ERROR("combat: no hit hook; hits between worlds will not be shared");
     if (!game::installLeveledHook()) LOG_ERROR("leveled: no hook on the game's leveling; guests' leveled actors keep their own picks");
     if (!game::installDownedHook()) LOG_ERROR("downed: no hook on the player's health loss; a killing blow kills, teammate or not");
+    if (!game::installReviveHooks()) LOG_ERROR("downed: no Revive hooks; a Stimpak cannot get a teammate who is down up (crouching still can)");
     NativeUI::install();
     Overlay::install();
     quests_.install([this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
@@ -177,6 +178,9 @@ public:
     icb.partyOf = [this](uint8_t slot) { return partyOf(slot); };
     icb.pendingPartyInviteFrom = [this]() { return pendingInviteFrom_; };
     icb.clearPendingPartyInvite = [this]() { pendingInviteFrom_ = 0; };
+    icb.onRevived = [this](uint8_t slot) {
+      return downed_.revive(slot, [this](uint8_t s) { return playerNameOf(s); }, [this](const std::string& text) { notify(text, 6.0f); });
+    };
     interact_.init(std::move(icb));
   }
 
@@ -277,6 +281,10 @@ public:
     dialogue_.frame();
     interact_.frame(active, inCutscene, now);
     puppets_.frame(now, active && puppetsEnabled_, p);
+    // A Stimpak for a teammate who is down: "Revive" on their puppet, and the player using it.
+    game::setRevivable(active && puppetsEnabled_ ? puppets_.downRefIds() : std::vector<uint32_t>{});
+    if (const uint32_t revived = game::takeReviveRequest(); revived && active)
+      interact_.onRevivePlayer(puppets_.slotForPuppetRef(revived), now);
     npcs_.frame(now, active && puppetsEnabled_, session_.isHost(), inCutscene, p, game::activeDialogNpc(), session_.slot(),
                 [this](uint8_t slot) { return puppets_.refIdForSlot(slot); }, [this](const NpcBatch& batch) { session_.sendNpcBatch(batch); });
     deaths_.frame(now, active && !inCutscene, session_.slot(), game::activeDialogNpc(),
@@ -655,7 +663,7 @@ public:
       if ((prev->second.flags ^ s.flags) & pstate::kPvp)
         notify(playerNameOf(s.slot) + ((s.flags & pstate::kPvp) ? " turned PvP on." : " turned PvP off."));
       if ((prev->second.flags ^ s.flags) & pstate::kDowned)
-        notify(playerNameOf(s.slot) + ((s.flags & pstate::kDowned) ? " is down! Crouch next to them to help them up." : " is back up."), 6.0f);
+        notify(playerNameOf(s.slot) + ((s.flags & pstate::kDowned) ? " is down! Revive them with a Stimpak." : " is back up."), 6.0f);
     }
     remote_[s.slot] = s;
     puppets_.onState(s, nowMs());
