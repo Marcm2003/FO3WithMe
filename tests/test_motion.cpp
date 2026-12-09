@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 #include "fo3coop/motion.h"
+#include "fo3coop/protocol.h"
 
 using namespace fo3coop;
 
@@ -167,4 +168,55 @@ TEST_CASE("motion: first sample is shown as is; clear forgets everything") {
   CHECK(f.pos[0] == doctest::Approx(42));
   mb.clear();
   CHECK_FALSE(mb.sample(10).valid);
+}
+
+TEST_CASE("locomotion: bridges brief flag drops and avoids high-fps walk-idle flicker") {
+  LocomotionTracker loco;
+  float pos[3] = {0, 0, 0};
+
+  // Explicit forward running flags at t=0..200.
+  for (uint64_t t = 0; t <= 200; t += 10) {
+    pos[1] += 3.0f;
+    const uint16_t flags = loco.update(move::kForward | move::kRunning, pos, 0.0f, false, false, t);
+    CHECK((flags & move::kForward) != 0);
+  }
+
+  // Choppy packet gap / small hop drops direction flags for 100 ms: stride stays alive.
+  for (uint64_t t = 210; t <= 300; t += 10) {
+    const uint16_t flags = loco.update(0, pos, 0.0f, false, false, t);
+    CHECK((flags & move::kForward) != 0);
+    CHECK((flags & move::kRunning) != 0);
+  }
+
+  // Truly stopped for >= kStopGraceMs: drops cleanly back to idle.
+  const uint16_t stopped = loco.update(0, pos, 0.0f, false, false, 360);
+  CHECK((stopped & 0x000Fu) == 0);
+}
+
+TEST_CASE("locomotion: velocity fallback handles tiny frame steps and ignores teleports") {
+  LocomotionTracker loco;
+  float pos[3] = {0, 0, 0};
+
+  // Steady movement at ~200 u/s (facing +Y) without moveFlags direction bits, sampled at 500 fps (2 ms).
+  uint64_t t = 0;
+  loco.update(0, pos, 0.0f, false, false, t);
+  for (int i = 0; i < 60; ++i) {
+    t += 2;
+    pos[1] += 0.4f;
+    loco.update(0, pos, 0.0f, false, false, t);
+  }
+  const uint16_t running = loco.update(0, pos, 0.0f, false, false, t + 2);
+  CHECK((running & move::kForward) != 0);
+  CHECK((running & move::kRunning) != 0);
+
+  // Teleport does not look like a sprint.
+  LocomotionTracker warp;
+  float a[3] = {0, 0, 0};
+  float b[3] = {5000, 0, 0};
+  warp.update(0, a, 0.0f, false, false, 0);
+  const uint16_t afterWarp = warp.update(0, b, 0.0f, false, false, 90);
+  CHECK((afterWarp & 0x000Fu) == 0);
+
+  // Stale immediately zeroes locomotion.
+  CHECK(loco.update(move::kForward | move::kRunning, pos, 0.0f, true, false, t + 10) == 0);
 }

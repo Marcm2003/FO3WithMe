@@ -41,7 +41,7 @@ Optional flags:
 Open **Fallout 3: Game of the Year Edition → Properties → General → Launch Options** and set:
 
 ```bash
-WINEDLLOVERRIDES="d3d9=n,b" /path/to/FO3WithMe-0.2.4-linux/play-linux.sh # %command%
+WINEDLLOVERRIDES="d3d9=n,b" /path/to/FO3WithMe-0.2.5-linux/play-linux.sh # %command%
 ```
 
 (The trailing `# %command%` prevents Steam from appending the default game binary after the wrapper, while keeping Steam Input / controller support and Steam Overlay active.)

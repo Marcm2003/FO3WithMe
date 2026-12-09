@@ -35,6 +35,9 @@ public:
   // After we move an object ourselves, what it does is ours for at least this long, and until it
   // rests again (it may roll or fall a little).
   static constexpr uint64_t kOursMs = 2000;
+  // ...but never for longer than this past that time, even if it never reads still (a body that
+  // keeps jittering after we placed it): where it is then is where it rests, and it is news again.
+  static constexpr uint64_t kOursGraceMs = 3000;
   // Moving this far from where it last rested, by something in this world, its motion is streamed
   // to the others while it moves (PropMotion). Less is a cell settling after it loads.
   static constexpr float kStreamUnits = 8.0f;
@@ -59,6 +62,12 @@ public:
     s.moved = !first && !still;
     s.last = place;
     s.still = still ? s.still + 1 : 0;
+    if (const auto b = busy_.find(refId); b != busy_.end() && nowMs >= b->second + kOursGraceMs) {
+      busy_.erase(b);
+      s.known = true;
+      s.rest = place;
+      return false;
+    }
     if (s.still < kStillReadings) return false;  // moving, or not long enough
     const auto busy = busy_.find(refId);
     if (busy != busy_.end()) {

@@ -215,10 +215,16 @@ struct PropReading {
   uint32_t worldspaceId = 0;  // 0 inside
   float pos[3] = {0, 0, 0};
   float rot[3] = {0, 0, 0};   // radians
+  // Where its 3D is drawn (the root node's world position): where the physics has it, even when
+  // the reference's own position lags behind.
+  float nodePos[3] = {0, 0, 0};
+  bool hasNodePos = false;
 };
 // The non-dynamic loose objects with their 3D in the loaded cells around the player: the things
 // a player picks up, and the moveable statics (tires, carts, barrels). Returns how many were written.
 size_t readCellProps(PropReading* out, size_t maxCount);
+// One loaded object read the same way. False when it is disabled or has no 3D.
+bool readProp(void* ref, PropReading& out);
 // Puts a loaded object (and its physics body) at `pos`, rotated `rot` radians on X, Y and Z.
 bool placeRef(void* ref, const float pos[3], const float rot[3]);
 
@@ -264,8 +270,10 @@ int playAimVariants(void* ref, uint32_t groupId);
 // Weights the weapon slot and its variants by the actor's pitch now, as the high process does.
 bool updateAimBlend(void* ref);
 // Fires the gun in the actor's hands once: the projectile and muzzle flash its attack's "Hit" key
-// makes. 1 fired, 0 not a gun (melee, grenades and mines are left out), -1 not now.
-int fireWeapon(void* ref);
+// makes, from the muzzle, `pitch` and `heading` radians (where the player's camera looks: the pose
+// alone aims it only roughly). 1 fired, 0 not a gun (melee, grenades and mines are left out), -1
+// not now.
+int fireWeapon(void* ref, float pitch, float heading);
 // How long what the weapon slot plays runs, in seconds; 0 when nothing.
 float weaponSlotSeconds(void* ref);
 bool isWeaponForm(uint32_t formId);

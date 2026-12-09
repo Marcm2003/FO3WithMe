@@ -341,7 +341,7 @@ void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, c
     if ((effectiveFlags & 0x000Fu) == 0 && horizDist > 6.0f && horizDist < kSnapDist) {
       effectiveFlags |= move::kForward | (horizDist > 45.0f ? move::kRunning : move::kWalking);
     }
-    game::setPuppetMoveOverride(ref, effectiveFlags);
+    game::setPuppetMoveOverride(ref, effectiveFlags & ~uint16_t{0x0030u});
 
     const bool wantAlert = (t.weaponState & 1u) != 0;
     bool stanceChanged = false;
@@ -355,7 +355,7 @@ void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, c
     const bool changed = wantAnim != t.appliedAnim || stanceChanged;
     const bool refresh = wantAnim != game::anim::kIdle && (nowMs - t.lastAnimAt >= kAnimRefreshMs);
     if (changed || refresh) {
-      game::playAnimGroup(ref, wantAnim, wantAnim == game::anim::kIdle ? 1u : 2u);
+      game::playAnimGroup(ref, wantAnim, 1u);
       t.appliedAnim = wantAnim;
       t.lastAnimAt = nowMs;
     }

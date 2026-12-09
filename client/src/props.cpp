@@ -25,17 +25,6 @@ constexpr uint64_t kFollowMs = 1500;
 constexpr uint32_t kFollowDelayMs = 100;
 constexpr uint32_t kFollowExtrapolateMs = 200;
 
-PropPlace placeOf(const game::RefState& r) {
-  PropPlace p;
-  p.cell = r.cellId;
-  p.worldspace = r.worldspaceId;
-  for (int i = 0; i < 3; ++i) p.pos[i] = r.pos[i];
-  p.rot[0] = r.rotX;
-  p.rot[1] = r.rotY;
-  p.rot[2] = r.rotZ;
-  return p;
-}
-
 bool inSpace(const game::RefState& r, uint32_t worldspace, uint32_t cell) {
   return worldspace ? r.worldspaceId == worldspace : (r.worldspaceId == 0 && r.cellId == cell);
 }
@@ -48,12 +37,21 @@ bool movedFrom(const PropPlace& a, const PropPlace& b) {
   return false;
 }
 
-PropPlace placeOf(const game::PropReading& r) {
+// Where a scanned object is: where its 3D is when the reference's own position lags behind it by
+// more than a reading's noise (an object we placed while following another world's copy may stop
+// updating its reference while the physics still moves it), else the reference.
+PropPlace placeOf(const game::PropReading& r, bool* fromNode) {
   PropPlace p;
   p.cell = r.cellId;
   p.worldspace = r.worldspaceId;
+  float dsq = 0;
   for (int i = 0; i < 3; ++i) {
-    p.pos[i] = r.pos[i];
+    const float d = r.nodePos[i] - r.pos[i];
+    dsq += d * d;
+  }
+  *fromNode = r.hasNodePos && dsq > PropTracker::kStillUnits * PropTracker::kStillUnits;
+  for (int i = 0; i < 3; ++i) {
+    p.pos[i] = *fromNode ? r.nodePos[i] : r.pos[i];
     p.rot[i] = r.rot[i];
   }
   return p;
@@ -89,7 +87,12 @@ void SharedProps::scan(uint64_t nowMs, const ProposeFn& propose) {
       tracker_.keep(props[i].refId);
       continue;
     }
-    const PropPlace place = placeOf(props[i]);
+    bool fromNode = false;
+    const PropPlace place = placeOf(props[i], &fromNode);
+    if (fromNode && nodeLogged_.insert(props[i].refId).second)
+      LOG_INFO("props: %08X is drawn at (%.0f, %.0f, %.0f) but its reference says (%.0f, %.0f, %.0f): reading where it is drawn",
+               props[i].refId, props[i].nodePos[0], props[i].nodePos[1], props[i].nodePos[2], props[i].pos[0], props[i].pos[1],
+               props[i].pos[2]);
     const bool rested = tracker_.observe(props[i].refId, place, nowMs);
     if (tracker_.movingHere(props[i].refId) && !following_.count(props[i].refId)) {
       auto [it, fresh] = streaming_.try_emplace(props[i].refId);
@@ -117,12 +120,10 @@ void SharedProps::enforce(uint64_t nowMs) {
       continue;
     }
     void* ref = game::findRef(refId);
-    game::RefState cur;
-    if (!ref || !game::readRef(ref, cur) || cur.disabled || !cur.loaded) continue;  // when it loads
-    PropPlace here;
-    here.cell = cur.cellId;
-    here.worldspace = cur.worldspaceId;
-    for (int i = 0; i < 3; ++i) here.pos[i] = cur.pos[i];
+    game::PropReading cur;
+    if (!ref || !game::readProp(ref, cur)) continue;  // when it loads
+    bool fromNode = false;
+    const PropPlace here = placeOf(cur, &fromNode);
     const bool sameSpace = want.worldspace ? want.worldspace == here.worldspace : (here.worldspace == 0 && want.cell == here.cell);
     if (!sameSpace) {  // a script took it somewhere else in this world: not ours to undo
       tracker_.settle(refId);
@@ -157,12 +158,13 @@ void SharedProps::stream(uint64_t nowMs, const MotionFn& sendMotion) {
     const uint32_t refId = it->first;
     Streamed& st = it->second;
     void* ref = game::findRef(refId);
-    game::RefState cur;
-    if (!ref || !game::readRef(ref, cur) || cur.disabled || !cur.loaded || tracker_.ours(refId)) {
+    game::PropReading cur;
+    if (!ref || !game::readProp(ref, cur) || tracker_.ours(refId)) {
       it = streaming_.erase(it);  // picked up, unloaded, or we are placing it now
       continue;
     }
-    const PropPlace place = placeOf(cur);
+    bool fromNode = false;
+    const PropPlace place = placeOf(cur, &fromNode);
     if (movedFrom(st.last, place)) {
       st.movedAt = nowMs;
     } else if (nowMs - st.movedAt >= kStreamTailMs) {
@@ -176,7 +178,8 @@ void SharedProps::stream(uint64_t nowMs, const MotionFn& sendMotion) {
       m.cell = cur.cellId;
       haveSpace = true;
     }
-    if (inSpace(cur, m.worldspace, m.cell) && m.props.size() < kMaxPropMotion) {
+    const bool here = m.worldspace ? cur.worldspaceId == m.worldspace : (cur.worldspaceId == 0 && cur.cellId == m.cell);
+    if (here && m.props.size() < kMaxPropMotion) {
       PropPose pose;
       pose.refId = refId;
       for (int i = 0; i < 3; ++i) {
@@ -257,6 +260,7 @@ void SharedProps::worldChanged() {
 
 void SharedProps::reset() {
   tracker_.reset();
+  nodeLogged_.clear();
   tries_.clear();
   streaming_.clear();
   following_.clear();

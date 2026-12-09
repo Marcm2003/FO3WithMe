@@ -139,10 +139,8 @@ private:
     uint8_t knockTries = 0;    // knock-downs logged since it went down
     uint8_t health = 255;
 
-    // Smoothed velocity fallback & live 3D head bone position.
-    float prevPos[3] = {0, 0, 0};
-    uint64_t prevPosAt = 0;
-    bool hasPrevPos = false;
+    // Smoothed locomotion & live 3D head bone position.
+    fo3coop::LocomotionTracker loco;
     float headPos[3] = {0, 0, 0};
     bool hasHeadPos = false;
 

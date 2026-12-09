@@ -165,6 +165,7 @@ constexpr uintptr_t kActorWeaponBoneMoved = 0x007092C0;  // thiscall void (Actor
 // Firing: what the FireWeapon command (0x0052F2B0) and an actor's attack "Hit" key (0x0071F05F, for
 // animation types 3..12) run. Projectile, muzzle flash; for an actor, aimed down its projectile node.
 constexpr uintptr_t kWeaponFire = 0x004BE1A0;            // thiscall void (TESObjectWEAP*, TESObjectREFR* shooter)
+constexpr uintptr_t kVtActorProjectileNode = 0x20C;      // TESObjectREFR vtbl: thiscall NiNode* (ref), where its gun fires from (Fire 0x004BE309)
 constexpr uintptr_t kInTaskThread = 0x00724400;          // bool (): FireWeapon queues the shot instead when true
 constexpr uintptr_t kWeaponAnimType = 0xF4;              // TESObjectWEAP: u8 animation type (0 h2h, 1/2 melee, 3..9 guns, 10..12 thrown and mines)
 // Aiming up and down: HighProcess keeps the weapon slot's and the two after it's sequences (the
@@ -290,6 +291,7 @@ constexpr uintptr_t kIfaceMenuRoot = 0x9C;
 constexpr uintptr_t kIfacePipboyMgr = 0x174;
 constexpr uintptr_t kIfacePipboyState = 0x4BC;   // uint32_t: 0=closed, 3=open, 4=closing (RE: 0x0061E080)
 constexpr uintptr_t kPipboyIsOpen = 0x28;
+constexpr uintptr_t kNiWorldRotate = 0x68;     // NiMatrix3, row-major: column i is the node's i axis
 constexpr uintptr_t kNiWorldTranslate = 0x8C;
 constexpr uintptr_t kNiObjectName = 0x08;      // NiObjectNET: const char* (NiFixedString)
 constexpr uintptr_t kNiNodeChildren = 0xA0;    // NiNode: NiAVObject** (NiNode::GetObjectByName 0x0082E3B0)
@@ -986,22 +988,39 @@ bool isPropType(uint8_t t) {
          t == kFormType_Ingredient || t == kFormType_Key || t == kFormType_Note;
 }
 
+// One prop with its 3D: where its reference says it is, and where its 3D is drawn.
+void readPropUnsafe(uintptr_t r, uint32_t id, PropReading& p) {
+  p.refId = id;
+  placeOf(r, p.cellId, p.worldspaceId);
+  for (int i = 0; i < 3; ++i) {
+    p.pos[i] = at<float>(r, kRefPos + 4 * i);
+    p.rot[i] = at<float>(r, kRefRot + 4 * i);
+  }
+  const auto node = at<uintptr_t>(at<uintptr_t>(r, kRefLoadedData), 0x14);
+  p.hasNodePos = true;
+  for (int i = 0; i < 3; ++i) {
+    p.nodePos[i] = at<float>(node, kNiWorldTranslate + 4 * i);
+    if (!std::isfinite(p.nodePos[i])) p.hasNodePos = false;
+  }
+}
+
 // The props around the player that have their 3D (no 3D, no physics).
 size_t readCellPropsUnsafe(PropReading* out, size_t cap) {
   size_t n = 0;
   forEachLoadedRef([&](uintptr_t r, uint32_t id) {
     const auto base = at<uintptr_t>(r, kRefBaseForm);
     if (!base || !isPropType(at<uint8_t>(base, kFormTypeID)) || !has3D(r)) return true;
-    PropReading& p = out[n++];
-    p.refId = id;
-    placeOf(r, p.cellId, p.worldspaceId);
-    for (int i = 0; i < 3; ++i) {
-      p.pos[i] = at<float>(r, kRefPos + 4 * i);
-      p.rot[i] = at<float>(r, kRefRot + 4 * i);
-    }
+    readPropUnsafe(r, id, out[n++]);
     return n < cap;
   });
   return n;
+}
+
+bool readPropOneUnsafe(void* ref, PropReading& out) {
+  const auto r = reinterpret_cast<uintptr_t>(ref);
+  if ((at<uint32_t>(r, kFormFlags) & kFlagDisabled) || !has3D(r)) return false;
+  readPropUnsafe(r, idOf(r), out);
+  return true;
 }
 
 // SetPos and SetAngle on every axis that is off: each moves the 3D and its physics body (SetPosAxis
@@ -1011,8 +1030,18 @@ bool placeRefUnsafe(void* ref, const float* pos, const float* rot) {
   const auto setPos = reinterpret_cast<AxisFn>(kSetPosAxis);
   const auto setAngle = reinterpret_cast<AxisFn>(kSetAngleAxis);
   static const char kAxes[3] = {'X', 'Y', 'Z'};
-  for (int i = 0; i < 3; ++i)
-    if (std::fabs(at<float>(r, kRefPos + 4 * i) - pos[i]) > 0.05f) setPos(ref, kAxes[i], pos[i]);
+  // The reference's position can lag behind where the physics has its 3D: an axis is off when
+  // either one is.
+  const auto loaded = at<uintptr_t>(r, kRefLoadedData);
+  const auto node = loaded ? at<uintptr_t>(loaded, 0x14) : 0;
+  for (int i = 0; i < 3; ++i) {
+    bool off = std::fabs(at<float>(r, kRefPos + 4 * i) - pos[i]) > 0.05f;
+    if (node) {
+      const float drawn = at<float>(node, kNiWorldTranslate + 4 * i);
+      off = off || (std::isfinite(drawn) && std::fabs(drawn - pos[i]) > 0.05f);
+    }
+    if (off) setPos(ref, kAxes[i], pos[i]);
+  }
   for (int i = 0; i < 3; ++i) {
     float delta = at<float>(r, kRefRot + 4 * i) - rot[i];
     while (delta > 3.14159265f) delta -= 6.28318531f;
@@ -1728,7 +1757,14 @@ bool updateAimBlendUnsafe(void* ref) {
 
 // Fires the weapon in the actor's hands once, as its attack's "Hit" key does: guns only (no melee,
 // no grenades or mines). 1 fired, 0 not a gun, -1 not now.
-int fireWeaponUnsafe(void* ref) {
+//
+// Aimed (RE, Fire 0x004BE1A0): an actor's shot leaves from its projectile node (the actor's virtual
+// at +0x20C, 0x004BE309) and flies the way that node's world rotation points (0x008236D0 at
+// 0x004BE447: heading atan2(m01, m11), pitch -asin(m21), its Y axis), so the pose decides it, and
+// a puppet's pose follows the player's aim only roughly. For the shot the node points along the
+// player's look instead (the angles the player's own first-person shot takes, 0x004BE414); the
+// animation sets it again on the next update, and it is put back at once anyway.
+int fireWeaponUnsafe(void* ref, float pitch, float heading) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
   if (!actor) return -1;
   const auto proc = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kActorProcess);
@@ -1738,7 +1774,22 @@ int fireWeaponUnsafe(void* ref) {
   const uint8_t type = at<uint8_t>(weapon, kWeaponAnimType);
   if (type < 3 || type > 9) return 0;
   if (reinterpret_cast<bool(__cdecl*)()>(kInTaskThread)()) return -1;
+  const auto vtbl = *reinterpret_cast<uintptr_t* const*>(ref);
+  const auto node = reinterpret_cast<uintptr_t>(reinterpret_cast<void*(__thiscall*)(void*)>(vtbl[kVtActorProjectileNode / 4])(ref));
+  float saved[9];
+  const bool aimed = node != 0 && std::isfinite(pitch) && std::isfinite(heading);
+  if (aimed) {
+    auto* m = reinterpret_cast<float*>(node + kNiWorldRotate);
+    std::memcpy(saved, m, sizeof(saved));
+    const float sh = std::sin(heading), ch = std::cos(heading), sp = std::sin(pitch), cp = std::cos(pitch);
+    // Columns: X to the right, Y the way it fires, Z up (X cross Y).
+    const float aim[9] = {ch, sh * cp, sh * sp,   //
+                          -sh, ch * cp, ch * sp,  //
+                          0.0f, -sp, cp};
+    std::memcpy(m, aim, sizeof(aim));
+  }
   reinterpret_cast<void(__thiscall*)(void*, void*)>(kWeaponFire)(reinterpret_cast<void*>(weapon), ref);
+  if (aimed) std::memcpy(reinterpret_cast<float*>(node + kNiWorldRotate), saved, sizeof(saved));
   return 1;
 }
 
@@ -1793,9 +1844,9 @@ bool playAnimGroupUnsafe(void* ref, uint32_t groupId, uint32_t flags) {
   if (!animData) return false;
   const uint16_t animId = reinterpret_cast<ActorGetAnimGroupFn>(kActorGetAnimGroup)(actor, groupId, 0, 0, 0);
   if (animId == 0xFF) return false;
-  // A reload, a jam, the aim or a firing loop asked with flags 2 never started (up to 0.2.3): in the
-  // weapon slots, start those at once. (Movement keeps its flags: the mover override walks it.)
-  if (flags == 2 && animSequenceType(groupId) >= kSeqTypeWeapon && animPlayKind(groupId) <= 2) flags = 1;
+  // Kinds 0..2 (idle, movement, aims, reloads, jams, talking) ignore flags == 2 inside
+  // AnimData::PlayAnim (0x00461690 -> 0x46170B): start them at once with flags = 1.
+  if (flags == 2 && animPlayKind(groupId) <= 2) flags = 1;
   reinterpret_cast<AnimDataPlayFn>(kAnimDataPlayAnim)(animData, animId, flags, -1, -1);
   if (groupId == anim::kEquip || groupId == anim::kUnequip) {
     // Drawing or holstering: the weapon sequence, under the engine's own equip/unequip action.
@@ -2357,7 +2408,7 @@ bool moveWeaponBoneGuarded(void* ref, const char* bone) { GUARDED(moveWeaponBone
 int animSlotStateGuarded(void* ref, uint32_t slot, uint8_t& group) { GUARDED(animSlotStateUnsafe(ref, slot, group), -1) }
 int playAimVariantsGuarded(void* ref, uint32_t g) { GUARDED(playAimVariantsUnsafe(ref, g), 0) }
 bool updateAimBlendGuarded(void* ref) { GUARDED(updateAimBlendUnsafe(ref), false) }
-int fireWeaponGuarded(void* ref) { GUARDED(fireWeaponUnsafe(ref), -1) }
+int fireWeaponGuarded(void* ref, float pitch, float heading) { GUARDED(fireWeaponUnsafe(ref, pitch, heading), -1) }
 float weaponSlotSecondsGuarded(void* ref) { GUARDED(weaponSlotSecondsUnsafe(ref), 0.0f) }
 bool animVariantStaleGuarded(void* ref, uint32_t g, uint16_t& playing, uint16_t& wanted) {
   GUARDED(animVariantStaleUnsafe(ref, g, playing, wanted), false)
@@ -2621,6 +2672,7 @@ bool unlockRefGuarded(void* ref) { GUARDED(unlockRefUnsafe(ref), false) }
 size_t readCellLeveledGuarded(LeveledReading* out, size_t cap) { GUARDED(readCellLeveledUnsafe(out, cap), size_t{0}) }
 uint32_t leveledPickGuarded(void* ref) { GUARDED(leveledPickUnsafe(ref), 0u) }
 size_t readCellPropsGuarded(PropReading* out, size_t cap) { GUARDED(readCellPropsUnsafe(out, cap), size_t{0}) }
+bool readPropGuarded(void* ref, PropReading& out) { GUARDED(readPropOneUnsafe(ref, out), false) }
 bool placeRefGuarded(void* ref, const float* pos, const float* rot) { GUARDED(placeRefUnsafe(ref, pos, rot), false) }
 bool worldToScreenGuarded(const float* pt, float& x, float& y) { GUARDED(worldToScreenUnsafe(pt, x, y), false) }
 void* getD3D9DeviceGuarded() { GUARDED(getD3D9DeviceUnsafe(), nullptr) }
@@ -2891,6 +2943,7 @@ bool installLeveledHook() {
   return gLeveledRollNext != nullptr;
 }
 size_t readCellProps(PropReading* out, size_t maxCount) { return out && maxCount ? readCellPropsGuarded(out, maxCount) : 0; }
+bool readProp(void* ref, PropReading& out) { return ref && readPropGuarded(ref, out); }
 bool placeRef(void* ref, const float pos[3], const float rot[3]) { return ref && pos && rot && placeRefGuarded(ref, pos, rot); }
 
 size_t readCellNpcs(const float playerPos[3], fo3coop::NpcPose* out, size_t maxCount) {
@@ -2944,7 +2997,7 @@ int animSlotState(void* ref, uint32_t slot, uint8_t& group) {
 uint32_t animSlotOf(uint32_t groupId) { return animSequenceType(groupId); }
 int playAimVariants(void* ref, uint32_t groupId) { return ref ? playAimVariantsGuarded(ref, groupId) : 0; }
 bool updateAimBlend(void* ref) { return ref && updateAimBlendGuarded(ref); }
-int fireWeapon(void* ref) { return ref ? fireWeaponGuarded(ref) : -1; }
+int fireWeapon(void* ref, float pitch, float heading) { return ref ? fireWeaponGuarded(ref, pitch, heading) : -1; }
 float weaponSlotSeconds(void* ref) { return ref ? weaponSlotSecondsGuarded(ref) : 0.0f; }
 bool animVariantStale(void* ref, uint32_t groupId, uint16_t& playing, uint16_t& wanted) {
   playing = wanted = 0;

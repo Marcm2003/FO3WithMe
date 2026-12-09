@@ -11,7 +11,8 @@ namespace {
 
 constexpr uint64_t kRetryMs = 2000;          // after a failed spawn
 constexpr uint64_t kAnimRefreshMs = 1800;    // keep looping locomotion/talking animations alive
-constexpr uint64_t kAnimCheckMs = 400;       // how often to check the engine still plays ours
+constexpr uint64_t kAnimCheckMs = 400;       // how often to check the engine still plays idle/aim
+constexpr uint64_t kMoveCheckMs = 80;        // how often to check a moving puppet didn't freeze
 constexpr uint64_t kAnimRetryMs = 250;       // after the engine refused an animation (no 3D yet)
 constexpr uint64_t kWeaponDiagMs = 1500;     // after a draw, check (and log) what the engine made of it
 // How long a draw, a shot or a reload we started holds the weapon slot before the aim takes it back:
@@ -190,30 +191,7 @@ bool Puppets::syncEquipment(uint8_t slot, Puppet& p, void* ref) {
 }
 
 void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float yaw, bool equipChanged, uint64_t nowMs) {
-  uint16_t effectiveFlags = (f.stale || p.talkingNpcId != 0) ? uint16_t{0} : f.moveFlags;
-
-  // Velocity-based locomotion fallback: if moveFlags direction bits were missed on the sender,
-  // derive walk/run direction from actual frame-to-frame world displacement.
-  if (!f.stale && p.talkingNpcId == 0 && (effectiveFlags & 0x000Fu) == 0 && p.hasPrevPos && nowMs > p.prevPosAt) {
-    const float dt = static_cast<float>(nowMs - p.prevPosAt) * 0.001f;
-    if (dt >= 0.004f && dt <= 0.5f) {
-      const float vx = (f.pos[0] - p.prevPos[0]) / dt;
-      const float vy = (f.pos[1] - p.prevPos[1]) / dt;
-      const float spd = std::sqrt(vx * vx + vy * vy);
-      if (spd > 18.0f) {
-        const float fwd = vx * std::sin(yaw) + vy * std::cos(yaw);
-        const float lat = vx * std::cos(yaw) - vy * std::sin(yaw);
-        if (std::fabs(fwd) >= std::fabs(lat))
-          effectiveFlags |= (fwd >= 0.0f) ? move::kForward : move::kBackward;
-        else
-          effectiveFlags |= (lat >= 0.0f) ? move::kRight : move::kLeft;
-        effectiveFlags |= (spd > 110.0f) ? move::kRunning : move::kWalking;
-      }
-    }
-  }
-  for (int i = 0; i < 3; ++i) p.prevPos[i] = f.pos[i];
-  p.prevPosAt = nowMs;
-  p.hasPrevPos = true;
+  const uint16_t effectiveFlags = static_cast<uint16_t>(p.loco.update(f.moveFlags, f.pos, yaw, f.stale, p.talkingNpcId != 0, nowMs) & ~uint16_t{0x0030u});
 
   // Feed effectiveFlags into ActorMover::GetMovementFlags hook BEFORE AnimData updates so the
   // engine keeps slot-1 locomotion alive instead of cancelling it back to Idle every frame.
@@ -241,12 +219,13 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
 
   const uint32_t wantAnim = p.talkingNpcId ? game::anim::kTalking : chooseLocomotionAnim(effectiveFlags, f.stale);
   const bool changed = wantAnim != p.appliedAnim || stanceChanged;
-  const bool refresh = wantAnim != game::anim::kIdle && (nowMs - p.lastAnimAt >= kAnimRefreshMs);
+  const bool refresh = p.talkingNpcId != 0 && wantAnim == game::anim::kTalking && (nowMs - p.lastAnimAt >= kAnimRefreshMs);
   const bool retry = !p.animOk && nowMs - p.lastAnimAt >= kAnimRetryMs;
   // Did the engine cut ours (a stagger, a 3D reload, its own idle)? Then it plays again at once
   // instead of waiting for the refresh, or forever when the player stands still.
+  const uint64_t checkMs = (p.appliedAnim != game::anim::kIdle && p.talkingNpcId == 0) ? kMoveCheckMs : kAnimCheckMs;
   bool lost = false;
-  if (!changed && !retry && p.animOk && nowMs - p.lastAnimCheckAt >= kAnimCheckMs) {
+  if (!changed && !retry && p.animOk && nowMs - p.lastAnimCheckAt >= checkMs) {
     p.lastAnimCheckAt = nowMs;
     void* seq = game::animSequenceFor(ref, p.appliedAnim);
     void* moveSeq = game::animSequenceFor(ref, game::anim::kForward);
@@ -257,11 +236,13 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     // The pose follows the weapon: an idle or walk started before a draw is the one without it, and
     // holds the weapon where its holster is (a pistol at the waist, a bat through the body) until it
     // is picked again. Not during the draw itself, and once per mismatch.
-    // Still ours but stopped: a hit can stop it, and with nothing else playing the body stands in its
-    // bind pose (arms out).
+    // Still ours but stopped or easing out: a hit, stagger or engine reset can stop slot 1 without
+    // clearing its sequence pointer; checking runningState and slotGroup catches it immediately
+    // instead of sliding until kAnimRefreshMs.
     uint8_t slotGroup = 0xFF;
     const int slotState = game::animSlotState(ref, game::animSlotOf(p.appliedAnim), slotGroup);
-    const bool stopped = !lost && seq != nullptr && seq == p.playedSeq && slotState == 0;
+    const bool groupMismatch = p.appliedAnim != game::anim::kIdle && p.talkingNpcId == 0 && slotGroup != p.appliedAnim;
+    const bool stopped = !lost && (!runningState(slotState) || groupMismatch);
     if (stopped) lost = true;
     if (lost && p.lostLogs < kMaxLostLogs) {
       ++p.lostLogs;
@@ -279,7 +260,7 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
     }
   }
   if (changed || refresh || retry || lost) {
-    const uint32_t playFlags = wantAnim == game::anim::kIdle ? 1u : 2u;
+    const uint32_t playFlags = 1u;
     p.animOk = game::playAnimGroup(ref, wantAnim, playFlags);
     p.appliedAnim = wantAnim;
     p.lastAnimAt = nowMs;
@@ -425,7 +406,7 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
   if (p.nextShotAt && nowMs >= p.nextShotAt) {
     uint8_t g = 0xFF;
     const int st = game::animSlotState(ref, 4, g);
-    if (p.appliedAlert && g == p.playedAction && isAttackLoop(g) && runningState(st) && game::fireWeapon(ref) == 1)
+    if (p.appliedAlert && g == p.playedAction && isAttackLoop(g) && runningState(st) && game::fireWeapon(ref, f.pitch, yaw) == 1)
       p.nextShotAt = nowMs + kLoopShotMs;
     else
       p.nextShotAt = 0;
@@ -452,7 +433,7 @@ void Puppets::updateAnimation(Puppet& p, void* ref, const MotionFrame& f, float 
         // The shot itself: bullet, tracer, muzzle flash. A puppet's shots hurt nobody (the hit
         // filter drops them): what the player hit is decided in the player's own world.
         if (isAttackGroup(p.weaponAction)) {
-          const int fired = game::fireWeapon(ref);
+          const int fired = game::fireWeapon(ref, f.pitch, yaw);  // where the player looks, not where the pose points
           p.nextShotAt = fired == 1 && isAttackLoop(p.weaponAction) ? nowMs + kLoopShotMs : 0;
           if (fired != 0 && p.shotLogs < kMaxShotLogs) {
             ++p.shotLogs;
@@ -522,7 +503,7 @@ void Puppets::resetApplied(Puppet& p) {
   p.weaponAnimPending = false;
   p.actionSeqKnown = false;
   p.playedAction = fo3coop::kNoWeaponAction;
-  p.hasPrevPos = false;
+  p.loco.reset();
   p.hasHeadPos = false;
   p.appliedDown = false;
   p.raising = false;
@@ -791,7 +772,7 @@ void Puppets::triggerEmote(uint8_t slot, uint64_t nowMs) {
   auto it = puppets_.find(slot);
   if (it == puppets_.end() || !it->second.refId) return;
   if (void* ref = game::findRef(it->second.refId)) {
-    game::playAnimGroup(ref, game::anim::kTalking, 2);
+    game::playAnimGroup(ref, game::anim::kTalking, 1u);
     it->second.appliedAnim = game::anim::kTalking;
     it->second.lastAnimAt = nowMs;
     it->second.animOk = true;

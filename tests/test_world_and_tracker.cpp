@@ -520,6 +520,26 @@ TEST_CASE("prop tracker: where we put it, and where it rolls from there, is ours
   CHECK(restProp(t, kTire, outside(500, 0), now));            // a later push is news again
 }
 
+TEST_CASE("prop tracker: one we placed that never reads still is ours only for a while") {
+  PropTracker t;
+  uint64_t now = 0;
+  CHECK_FALSE(restProp(t, kTire, outside(0, 0), now));
+  t.moving(kTire, now);                                       // we put it here, and it jitters
+  float x = 0;
+  for (uint64_t end = now + PropTracker::kOursMs + PropTracker::kOursGraceMs; now < end; now += 250) {
+    x = x > 0 ? 0.0f : 2.0f;
+    CHECK_FALSE(scanProp(t, kTire, outside(x, 0), now));
+    CHECK_FALSE(t.movingHere(kTire));
+  }
+  CHECK_FALSE(scanProp(t, kTire, outside(x, 0), now));        // our time is over
+  CHECK_FALSE(t.ours(kTire));
+  now += 250;
+  CHECK_FALSE(scanProp(t, kTire, outside(40, 0, 20), now));   // picked up here
+  CHECK(t.movingHere(kTire));
+  now += 250;
+  CHECK(restProp(t, kTire, outside(60, 0), now));             // and dropped: news
+}
+
 TEST_CASE("prop tracker: moving it to the shared place is not news") {
   PropTracker t;
   uint64_t now = 0;

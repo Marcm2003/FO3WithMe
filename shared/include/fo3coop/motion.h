@@ -73,4 +73,33 @@ private:
   uint64_t lastPushLocal_ = 0;
 };
 
+// Smooths remote locomotion flags so puppets do not skate on brief animation stops or stutter
+// between walk and idle on choppy / high-FPS frames:
+// - Measures fallback velocity over an ~80 ms anchor window (with speed hysteresis) instead of
+//   noisy 10 ms frame deltas.
+// - Bridges short drops in moveFlags/displacement (<= kStopGraceMs) so small hops and choppy
+//   packets keep the stride going until the player actually stops or goes stale.
+class LocomotionTracker {
+public:
+  static constexpr uint64_t kVelWindowMs = 80;
+  static constexpr uint64_t kStopGraceMs = 150;
+  static constexpr uint64_t kMaxGapMs = 500;
+  static constexpr float kStartSpeed = 24.0f;
+  static constexpr float kStopSpeed = 12.0f;
+  static constexpr float kRunStartSpeed = 110.0f;
+  static constexpr float kRunKeepSpeed = 90.0f;
+  static constexpr float kTeleportDist = 400.0f;
+
+  uint16_t update(uint16_t rawFlags, const float pos[3], float yaw, bool stale, bool suppressed, uint64_t nowMs);
+  void reset();
+
+private:
+  bool hasAnchor_ = false;
+  float anchorPos_[3] = {0, 0, 0};
+  uint64_t anchorAt_ = 0;
+  uint16_t velFlags_ = 0;
+  uint64_t lastMovingAt_ = 0;
+  uint16_t lastMoveFlags_ = 0;
+};
+
 }  // namespace fo3coop

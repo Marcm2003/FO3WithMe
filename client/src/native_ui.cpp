@@ -555,11 +555,12 @@ void updateCompassAndDialogueGuarded(bool active, const CompassItem* items, size
     if (!hitPoints) return;
     void* compassWin = findChild(hitPoints, "compass_window");
     if (!compassWin) return;
-    // Attach directly to vanilla compass_npc_icon_group (hud+0x3C, Y=10, depth=2) so our pill
-    // inherits the exact vanilla vertical alignment (Y=-10 -> 0) and sits behind compass lines.
-    void* npcGroup = *reinterpret_cast<void* const*>(h + kHudCompassNpcGroup);
-    if (!npcGroup) npcGroup = findChild(compassWin, "compass_npc_icon_group");
-    void* pillParent = npcGroup ? npcGroup : compassWin;
+    // Our pills live in compass_window itself, never in compass_npc_icon_group (hud+0x3C): the HUD
+    // treats every tile in that group as one of its own NPC ticks, so it took ours over, painted
+    // them in the HUD color and showed and hid them (a green, flickering pill). Placed where a tick
+    // of that group (Y=10, depth 2) lands: Y 0, and depth -7.5, over the vanilla ticks (-8) and
+    // still behind the compass lines.
+    void* pillParent = compassWin;
 
     const auto addTmpl = reinterpret_cast<AddTileFromTemplateFn>(kAddTileFromTemplate);
     const int compHalfW = *reinterpret_cast<const int*>(h + kHudCompHalfW);
@@ -577,25 +578,21 @@ void updateCompassAndDialogueGuarded(bool active, const CompassItem* items, size
       if (!gCompassTiles[i]) {
         void* tile = addTmpl(hud, pillParent, "compass_npc_icon", 0);
         if (!tile) continue;
-        // Template depth is -10 inside compass_npc_icon_group (depth 2 -> effective -8), cleanly
-        // behind the compass tick/frame lines. -9.5 stays behind every compass line while keeping
-        // teammate pills crisp over overlapping vanilla NPC ticks.
-        setF(tile, kTileDepth, npcGroup ? -9.5f : -8.0f, true);
-        if (!npcGroup) setF(tile, kTileY, 0.0f, true);
-        setF(tile, kTileSystemColor, 0.0f, true);
+        setF(tile, kTileDepth, -7.5f, true);
+        setF(tile, kTileY, 0.0f, true);
         gCompassTiles[i] = tile;
-        gCompassRgb[i] = 0xFFFFFFFFu;  // force initial color write
+        gCompassRgb[i] = 0xFFFFFFFFu;
       }
 
+      // Every frame, like the heading: a color written once can be painted over.
       if (gCompassRgb[i] != items[i].rgb) {
         gCompassRgb[i] = items[i].rgb;
-        const float r = static_cast<float>((items[i].rgb >> 16) & 0xFFu);
-        const float g = static_cast<float>((items[i].rgb >> 8) & 0xFFu);
-        const float b = static_cast<float>(items[i].rgb & 0xFFu);
-        setF(gCompassTiles[i], kTileRed, r, true);
-        setF(gCompassTiles[i], kTileGreen, g, true);
-        setF(gCompassTiles[i], kTileBlue, b, true);
+        LOG_INFO("native-ui: compass pill %zu color %06X", i, items[i].rgb);
       }
+      setF(gCompassTiles[i], kTileSystemColor, 0.0f, true);
+      setF(gCompassTiles[i], kTileRed, static_cast<float>((items[i].rgb >> 16) & 0xFFu), true);
+      setF(gCompassTiles[i], kTileGreen, static_cast<float>((items[i].rgb >> 8) & 0xFFu), true);
+      setF(gCompassTiles[i], kTileBlue, static_cast<float>(items[i].rgb & 0xFFu), true);
 
       float deg = items[i].relativeBearing * kRadToDeg;
       const float maxDeg = static_cast<float>(compHalfDeg);

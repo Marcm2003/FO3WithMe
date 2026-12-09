@@ -26,7 +26,8 @@ keep it true: update it in every release commit.
 | 0.2.2 | A death in any player's world counts for everyone at once, shared doors (Vault gear doors too) and props, patrolling eyebots and travelling NPCs shared outside |
 | 0.2.3 | Downed instead of dead while a teammate is up, deaths where the NPC fell, a teammate's weapon in their hands with their shots, reloads and aim, objects move for everyone while they move |
 | 0.2.4 | Revive a teammate who is down with a Stimpak, a player who is down stays down (and is no longer stuck once up), shared locks, the host's pick of leveled NPCs for everyone |
-| **0.2.5** | **In progress:** dragged corpses |
+| 0.2.5 | Teammate shots aim where they look, smooth walking/running animations without sliding, steady compass pills, and physics prop 3D tracking |
+| **0.2.6** | **In progress:** dragged corpses |
 
 ## 0.2.2
 
@@ -126,7 +127,14 @@ keep it true: update it in every release commit.
 - [ ] In game: the raiders of a camp both players reach are the same raiders for both; the guest's
       log has `leveled:` lines (loaded as the host's pick, or leveled again)
 
-## 0.2.5 — in progress
+## 0.2.5
+
+- [x] Teammate shots follow their real aim: `fireWeapon` points the weapon's projectile node along the remote player's look pitch and heading before firing and restores it right after
+- [x] Puppets no longer slide without animating: `AnimData::PlayAnim` now runs locomotion and talking animations immediately (`flags = 1`, since `flags = 2` is ignored for `playKind <= 2`), turn-in-place mouse bits (`0x0030`) are masked from `ActorMover` so turning does not overwrite running with `TurnLeft`/`TurnRight`, stopped locomotion is detected every `80 ms` across ease-out/group mismatches, and `LocomotionTracker` smooths velocity fallback and bridges brief flag gaps (`<= 150 ms`) 🤖
+- [x] Steady teammate compass pills: attached directly to `compass_window` at `depth = -7.5` and painted each frame so Fallout 3's HUD no longer overrides their color or flickers them green
+- [x] Shared physics props track their drawn 3D node position when the reference position lags behind, and jittering props settle after a `3 s` grace window (`PropTracker::kOursGraceMs`) 🤖
+
+## 0.2.6 — in progress
 
 - [ ] Dragged corpses: once the log shows whether a ragdoll's reference position follows its
       body, share corpses like props

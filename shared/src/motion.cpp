@@ -1,4 +1,5 @@
 #include "fo3coop/motion.h"
+#include "fo3coop/protocol.h"
 
 #include <algorithm>
 #include <cmath>
@@ -131,6 +132,87 @@ MotionFrame MotionBuffer::sample(uint64_t localNowMs) const {
   f.moveFlags = t < 0.5f ? a.s.moveFlags : b.s.moveFlags;
   f.weaponState = t < 0.5f ? a.s.weaponState : b.s.weaponState;
   return f;
+}
+
+void LocomotionTracker::reset() {
+  hasAnchor_ = false;
+  for (int i = 0; i < 3; ++i) anchorPos_[i] = 0.0f;
+  anchorAt_ = 0;
+  velFlags_ = 0;
+  lastMovingAt_ = 0;
+  lastMoveFlags_ = 0;
+}
+
+uint16_t LocomotionTracker::update(uint16_t rawFlags, const float pos[3], float yaw, bool stale, bool suppressed, uint64_t nowMs) {
+  if (suppressed || stale) {
+    reset();
+    return 0;
+  }
+
+  constexpr uint16_t kDirMask = move::kForward | move::kBackward | move::kLeft | move::kRight;
+  constexpr uint16_t kLocoMask = kDirMask | move::kWalking | move::kRunning;
+
+  if ((rawFlags & kDirMask) != 0) {
+    for (int i = 0; i < 3; ++i) anchorPos_[i] = pos[i];
+    anchorAt_ = nowMs;
+    hasAnchor_ = true;
+    velFlags_ = 0;
+    lastMovingAt_ = nowMs;
+    lastMoveFlags_ = rawFlags;
+    return rawFlags;
+  }
+
+  // Fallback when moveFlags carries no direction bits: estimate horizontal speed over an 80 ms
+  // anchor window so frame-to-frame jitter and high FPS do not toggle walk <-> idle.
+  if (!hasAnchor_ || nowMs < anchorAt_ || nowMs - anchorAt_ > kMaxGapMs) {
+    for (int i = 0; i < 3; ++i) anchorPos_[i] = pos[i];
+    anchorAt_ = nowMs;
+    hasAnchor_ = true;
+    velFlags_ = 0;
+  } else {
+    const float dx = pos[0] - anchorPos_[0];
+    const float dy = pos[1] - anchorPos_[1];
+    const float dist = std::sqrt(dx * dx + dy * dy);
+    if (dist > kTeleportDist) {
+      for (int i = 0; i < 3; ++i) anchorPos_[i] = pos[i];
+      anchorAt_ = nowMs;
+      velFlags_ = 0;
+    } else {
+      const uint64_t elapsed = nowMs - anchorAt_;
+      if (elapsed >= kVelWindowMs || (velFlags_ == 0 && elapsed >= 16 && dist >= 10.0f)) {
+        const float dt = static_cast<float>(elapsed) * 0.001f;
+        const float spd = dist / dt;
+        const bool wasMoving = (velFlags_ & kDirMask) != 0;
+        if (spd > (wasMoving ? kStopSpeed : kStartSpeed)) {
+          const float vx = dx / dt;
+          const float vy = dy / dt;
+          const float fwd = vx * std::sin(yaw) + vy * std::cos(yaw);
+          const float lat = vx * std::cos(yaw) - vy * std::sin(yaw);
+          uint16_t vf = 0;
+          if (std::fabs(fwd) >= std::fabs(lat))
+            vf |= (fwd >= 0.0f) ? move::kForward : move::kBackward;
+          else
+            vf |= (lat >= 0.0f) ? move::kRight : move::kLeft;
+          const bool wasRunning = (velFlags_ & move::kRunning) != 0;
+          vf |= (spd > (wasRunning ? kRunKeepSpeed : kRunStartSpeed)) ? move::kRunning : move::kWalking;
+          velFlags_ = vf;
+        } else {
+          velFlags_ = 0;
+        }
+        for (int i = 0; i < 3; ++i) anchorPos_[i] = pos[i];
+        anchorAt_ = nowMs;
+      }
+    }
+  }
+
+  uint16_t effective = static_cast<uint16_t>(rawFlags | velFlags_);
+  if ((effective & kDirMask) != 0) {
+    lastMovingAt_ = nowMs;
+    lastMoveFlags_ = effective;
+  } else if (lastMovingAt_ != 0 && nowMs >= lastMovingAt_ && (nowMs - lastMovingAt_) < kStopGraceMs) {
+    effective = static_cast<uint16_t>((effective & ~kLocoMask) | (lastMoveFlags_ & kLocoMask));
+  }
+  return effective;
 }
 
 }  // namespace fo3coop

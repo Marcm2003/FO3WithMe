@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -65,6 +66,7 @@ private:
   std::map<uint32_t, uint8_t> tries_;
   std::unordered_map<uint32_t, Streamed> streaming_;
   std::unordered_map<uint32_t, Followed> following_;
+  std::set<uint32_t> nodeLogged_;  // objects already logged as drawn away from their reference
   uint64_t lastScanAt_ = 0;
   uint64_t lastStreamAt_ = 0;
 };
