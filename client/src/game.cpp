@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -19,16 +20,6 @@ constexpr uintptr_t kDataHandler = 0x0106CDCC;           // DataHandler**
 constexpr uintptr_t kNiRenderer = 0x0108F048;            // NiDX9Renderer**
 constexpr uintptr_t kWorldSceneGraph = 0x0107A224;       // SceneGraph**
 constexpr uintptr_t kVatsCameraMode = 0x0108D0A0;        // uint32_t (4 = VATS camera active)
-// The player's death camera (RE-NOTES "Downed players"): a VATS camera entry of type 0xF, slow time.
-constexpr uintptr_t kVatsCamera = 0x0108D098;            // VATSCameraData (mode at +8)
-constexpr uintptr_t kVatsCameraCurrent = 0x007CF350;     // thiscall entry* (cam): the entry playing, +0 its type
-constexpr uintptr_t kVatsCameraEnd = 0x007D0710;         // thiscall void (cam, bool evenDeathCam, bool keepTime)
-constexpr uintptr_t kVatsCameraSetMode = 0x007CFB90;     // thiscall void (cam, uint32_t mode)
-constexpr uintptr_t kTimeMultiplier = 0x01090BA0;        // the global time multiplier (sgtm)
-constexpr uintptr_t kTimeMultiplierSet = 0x0086C220;     // thiscall void (tm, float, bool)
-constexpr uintptr_t kStartDeathCam = 0x007D08A0;         // thiscall void (cam)
-constexpr uintptr_t kPlayerDeathCamCall = 0x0078AD52;    // in the player's update: when IsDead(0)
-constexpr uint32_t kDeathCamEntry = 0x0F;
 constexpr uintptr_t kInterfaceManager = 0x01075B24;      // InterfaceManager**
 constexpr uintptr_t kHudMainMenu = 0x010762B4;           // HUDMainMenu**
 constexpr uintptr_t kHudColorData = 0x01075B78;          // Setting uHUDColor:Interface .data.u (RGBA)
@@ -79,11 +70,13 @@ constexpr uintptr_t kActorIsWeaponOut = 0x006F6C70;      // thiscall bool (Actor
 constexpr uintptr_t kActorSetAlert = 0x006F6F90;         // thiscall void (Actor*, bool)
 constexpr uintptr_t kActorRestoreAV = 0x006F6120;        // thiscall void (Actor*, uint32_t avIndex, float amount)
 // Downed players (0.2.3; RE-NOTES "Downed players").
-constexpr uintptr_t kActorSetLifeState = 0x006FD990;     // thiscall void (Actor*, uint32_t state)
 constexpr uintptr_t kActorSetUnconscious = 0x00701080;   // thiscall void (Actor*, bool): life state 3, or back to 0 from 3
-constexpr uintptr_t kActorHealthFloor = 0x006F6A80;      // thiscall void (Actor*): health back up to 1 if it fell to 0 or below
-constexpr uintptr_t kProcSetDownTimeFn = 0x0073AEB0;     // HighProcess vtbl+0xE8: thiscall void (proc, float seconds)
-constexpr uintptr_t kProcGetDownTimeFn = 0x0073AEA0;     // HighProcess vtbl+0xE4: thiscall float (proc)
+// PlayerCharacter's OnHealthDamage (vtbl+0x4A8): Actor's (0x0071C320, a kill below 1 health), then IsDead.
+constexpr uintptr_t kPlayerHealthDamageSlot = 0x00E18114 + 0x4A8;
+constexpr uintptr_t kPlayerHealthDamage = 0x0076CC80;    // thiscall void (Actor*, Actor* attacker, float damage)
+// What DisablePlayerControls (disable 1) and EnablePlayerControls (0) call: +0x5DC, then the HUD,
+// the weapon put away (fighting) and sneaking ended to match (0x00780C20).
+constexpr uintptr_t kPlayerSetControls = 0x00784160;     // thiscall void (PlayerCharacter*, bool disable, uint8_t mask)
 constexpr uintptr_t kActorEquipItem = 0x007198E0;        // thiscall void (Actor*, TESForm*, u32, ExtraDataList*, u32, bool, u32)
 constexpr uintptr_t kActorUnequipItem = 0x007133E0;      // thiscall void (Actor*, TESForm*, u32, ExtraDataList*, u32, bool, u32)
 constexpr uintptr_t kActorEquipItemNow = 0x00713470;     // the two above, minus the high process's equip queue (0x0075DAC0)
@@ -171,7 +164,6 @@ constexpr uintptr_t kVtIsDead = 0x22C;   // Actor vtbl: thiscall bool (Actor*, b
 constexpr uintptr_t kVtModAV = 0x3A8;    // Actor vtbl: thiscall void (Actor*, uint32_t av, float delta, Actor* attacker)
 constexpr uintptr_t kActorTeammate = 0x181;  // uint8_t: SetPlayerTeammate (RE: GetPlayerTeammate eval 0x005135E0)
 constexpr uintptr_t kActorLifeState = 0xFC;  // uint32_t: 0 alive, 1 dying, 2 dead, 3 unconscious, 5 restrained, 6 essential down
-constexpr uint32_t kNpcFlagEssential = 0x2;  // TESActorBaseData flags (TESNPC+0x34), what SetEssential sets (0x00528EA0)
 constexpr uintptr_t kRefLoadedData = 0x5C;   // TESObjectREFR: loaded-state data, +0x14 its 3D root (RE: ResurrectActor 0x00531AA0)
 constexpr uint32_t kAvLimbFirst = 0x19;      // PerceptionCondition .. BrainCondition (0x1F)
 // AnimData::ApplySequence: every animation an actor starts goes through these four calls.
@@ -371,11 +363,8 @@ using RefU32Fn = void(__thiscall*)(void* ref, uint32_t value);
 using TermRefBoolFn = bool(__thiscall*)(void* terminal, void* ref);
 using TermRefFn = void(__thiscall*)(void* terminal, void* ref);
 using TermResetFn = void(__cdecl*)(void* ref, bool keep);
-using VatsCamFn = void(__thiscall*)(void* cam);
-using VatsCamEntryFn = void*(__thiscall*)(void* cam);
-using VatsCamEndFn = void(__thiscall*)(void* cam, bool evenDeathCam, bool keepTime);
-using VatsCamModeFn = void(__thiscall*)(void* cam, uint32_t mode);
-using TimeMultSetFn = void(__thiscall*)(void* tm, float mult, bool b);
+using PlayerHealthDamageFn = void(__thiscall*)(void* actor, void* attacker, float damage);
+using PlayerSetControlsFn = void(__thiscall*)(void* player, uint32_t disable, uint32_t mask);
 using ExtraGetByTypeFn = void*(__thiscall*)(void* extraList, uint32_t type);
 using RefSetLeveledFn = void(__thiscall*)(void* ref, void* base, void* pick);
 using RefSetFormFn = void(__thiscall*)(void* ref, void* form);
@@ -392,9 +381,7 @@ using AvGetIntFn = int32_t(__thiscall*)(void* avOwner, uint32_t av);
 using AvGetFloatFn = float(__thiscall*)(void* avOwner, uint32_t av);
 using ActorIsDeadFn = bool(__thiscall*)(void* actor, bool dyingOnly);
 using ActorModAVFn = void(__thiscall*)(void* actor, uint32_t av, float delta, void* attacker);
-using ActorSetLifeStateFn = void(__thiscall*)(void* actor, uint32_t state);
 using ProcSetFloatFn = void(__thiscall*)(void* proc, float value);
-using ProcGetFloatFn = float(__thiscall*)(void* proc);
 
 template <class T>
 T at(uintptr_t base, uintptr_t offset) {
@@ -1391,80 +1378,30 @@ uint32_t lifeStateUnsafe(void* ref) {
   return actor ? at<uint32_t>(reinterpret_cast<uintptr_t>(actor), kActorLifeState) : kNoLifeState;
 }
 
-int playerEssentialUnsafe() {
-  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
-  if (!player) return -1;
-  const auto npc = at<uintptr_t>(player, kRefBaseForm);
-  if (!npc) return -1;
-  return (at<uint32_t>(npc, kNpcBaseFlags) & kNpcFlagEssential) ? 1 : 0;
-}
+// The controls a player who is down loses: moving, fighting (VATS too), the Pip-Boy, activating.
+// Looking around stays.
+constexpr uint8_t kDownedControls = 0x01 | 0x04 | 0x08 | 0x20;
+uint8_t gHeldControls = 0;  // the ones we turned off (main thread)
 
-// The bit itself, as SetEssential would set it but without marking the form changed: the save
-// hook clears it again before every save, so it never reaches a .fos.
-bool setPlayerEssentialUnsafe(bool on) {
-  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+bool holdPlayerControlsUnsafe(bool on) {
+  void* player = *reinterpret_cast<void* const*>(kThePlayer);
   if (!player) return false;
-  const auto npc = at<uintptr_t>(player, kRefBaseForm);
-  if (!npc) return false;
-  uint32_t& flags = refAt<uint32_t>(npc, kNpcBaseFlags);
-  flags = on ? (flags | kNpcFlagEssential) : (flags & ~kNpcFlagEssential);
+  const uint8_t off = at<uint8_t>(reinterpret_cast<uintptr_t>(player), kPlayerDisabledControls);
+  if (on) {
+    // Only what is still on: a control a script turned off stays the script's to turn on.
+    const uint8_t add = static_cast<uint8_t>(kDownedControls & ~off);
+    if (add) reinterpret_cast<PlayerSetControlsFn>(kPlayerSetControls)(player, 1, add);
+    gHeldControls = static_cast<uint8_t>(gHeldControls | add);
+  } else if (gHeldControls) {
+    reinterpret_cast<PlayerSetControlsFn>(kPlayerSetControls)(player, 0, gHeldControls);
+    gHeldControls = 0;
+  }
   return true;
 }
 
-// The essential down timer lives on HighProcess; any other process class has other functions in
-// those vtable slots, so the slot must hold the known function.
-void* downTimerProcess(void* actor, uintptr_t slot, uintptr_t fn) {
-  const auto proc = at<uintptr_t>(reinterpret_cast<uintptr_t>(actor), kActorProcess);
-  if (!proc) return nullptr;
-  const auto vtbl = *reinterpret_cast<const uintptr_t* const*>(proc);
-  return vtbl && vtbl[slot / 4] == fn ? reinterpret_cast<void*>(proc) : nullptr;
-}
-
-bool setDownTimeUnsafe(void* ref, float seconds) {
-  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
-  if (!actor) return false;
-  void* proc = downTimerProcess(actor, 0xE8, kProcSetDownTimeFn);
-  if (!proc) return false;
-  reinterpret_cast<ProcSetFloatFn>(kProcSetDownTimeFn)(proc, seconds);
-  return true;
-}
-
-float downTimeUnsafe(void* ref) {
-  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
-  if (!actor) return -1.0f;
-  void* proc = downTimerProcess(actor, 0xE4, kProcGetDownTimeFn);
-  return proc ? reinterpret_cast<ProcGetFloatFn>(kProcGetDownTimeFn)(proc) : -1.0f;
-}
-
-// What the game does when an essential actor's down timer runs out (0x007120B2): alive again,
-// health back above zero. The knocked-down state then gets up by itself.
-bool wakeEssentialUnsafe(void* ref) {
-  void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
-  if (!actor) return false;
-  if (at<uint32_t>(reinterpret_cast<uintptr_t>(actor), kActorLifeState) != kLifeEssentialDown) return false;
-  reinterpret_cast<ActorSetLifeStateFn>(kActorSetLifeState)(actor, kLifeAlive);
-  if (void* proc = downTimerProcess(actor, 0xE8, kProcSetDownTimeFn)) reinterpret_cast<ProcSetFloatFn>(kProcSetDownTimeFn)(proc, 0.0f);
-  reinterpret_cast<ActorFn>(kActorHealthFloor)(actor);
-  return true;
-}
-
-// The player's death camera is playing (slow time, no controls).
-bool deathCamOnUnsafe() {
-  if (*reinterpret_cast<const uint32_t*>(kVatsCameraMode) == 0) return false;
-  void* cam = reinterpret_cast<void*>(kVatsCamera);
-  const auto entry = reinterpret_cast<uintptr_t>(reinterpret_cast<VatsCamEntryFn>(kVatsCameraCurrent)(cam));
-  return entry && at<uint32_t>(entry, 0) == kDeathCamEntry;
-}
-
-// What loading a game does to a VATS camera still playing (0x006D4C91): ends it, mode 0, time
-// back to normal. For the death camera of a player who is not dead after all.
-bool endDeathCamUnsafe() {
-  if (!deathCamOnUnsafe()) return false;
-  void* cam = reinterpret_cast<void*>(kVatsCamera);
-  reinterpret_cast<VatsCamEndFn>(kVatsCameraEnd)(cam, true, false);
-  reinterpret_cast<VatsCamModeFn>(kVatsCameraSetMode)(cam, 0);
-  reinterpret_cast<TimeMultSetFn>(kTimeMultiplierSet)(reinterpret_cast<void*>(kTimeMultiplier), 1.0f, true);
-  return true;
+// The player's controls turned off by anyone but us (a script, a scene).
+uint8_t controlsOffByOthers(uintptr_t player) {
+  return static_cast<uint8_t>(at<uint8_t>(player, kPlayerDisabledControls) & ~gHeldControls);
 }
 
 // What the SetUnconscious command does (0x00534FE0).
@@ -1995,7 +1932,7 @@ bool readDisplayMenuRectUnsafe(float& xFrac, float& yFrac, float& wFrac, float& 
 bool teleportPlayerToUnsafe(uint32_t worldspaceId, uint32_t cellId, const float* pos, float yaw) {
   void* player = *reinterpret_cast<void* const*>(kThePlayer);
   if (!player) return false;
-  if ((at<uint8_t>(reinterpret_cast<uintptr_t>(player), kPlayerDisabledControls) & kDisableMovementBit) != 0) return false;
+  if ((controlsOffByOthers(reinterpret_cast<uintptr_t>(player)) & kDisableMovementBit) != 0) return false;
 
   // Offset slightly behind the teammate so the two players do not overlap on arrival.
   float dstPos[3] = {
@@ -2095,7 +2032,7 @@ bool closeDialogMenuUnsafe() {
 bool isInCutsceneUnsafe() {
   const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
   if (!player) return false;
-  return (at<uint8_t>(player, kPlayerDisabledControls) & kDisableMovementBit) != 0;
+  return (controlsOffByOthers(player) & kDisableMovementBit) != 0;
 }
 
 bool isAnyMenuOpenUnsafe() {
@@ -2339,13 +2276,7 @@ bool setActorHealthPctGuarded(void* ref, float pct) { GUARDED(setActorHealthPctU
 bool isActorDeadGuarded(void* ref) { GUARDED(isActorDeadUnsafe(ref), false) }
 bool killActorGuarded(void* ref, void* killer) { GUARDED(killActorUnsafe(ref, killer), false) }
 uint32_t lifeStateGuarded(void* ref) { GUARDED(lifeStateUnsafe(ref), kNoLifeState) }
-int playerEssentialGuarded() { GUARDED(playerEssentialUnsafe(), -1) }
-bool setPlayerEssentialGuarded(bool on) { GUARDED(setPlayerEssentialUnsafe(on), false) }
-bool setDownTimeGuarded(void* ref, float seconds) { GUARDED(setDownTimeUnsafe(ref, seconds), false) }
-float downTimeGuarded(void* ref) { GUARDED(downTimeUnsafe(ref), -1.0f) }
-bool wakeEssentialGuarded(void* ref) { GUARDED(wakeEssentialUnsafe(ref), false) }
-bool deathCamOnGuarded() { GUARDED(deathCamOnUnsafe(), false) }
-bool endDeathCamGuarded() { GUARDED(endDeathCamUnsafe(), false) }
+bool holdPlayerControlsGuarded(bool on) { GUARDED(holdPlayerControlsUnsafe(on), false) }
 bool setUnconsciousGuarded(void* ref, bool on) { GUARDED(setUnconsciousUnsafe(ref, on), false) }
 size_t weaponDiagGuarded(void* ref, char* buf, size_t cap) { GUARDED(weaponDiagUnsafe(ref, buf, cap), size_t{0}) }
 uint32_t actorWeaponInHandGuarded(void* ref) { GUARDED(actorWeaponInHandUnsafe(ref), 0u) }
@@ -2451,21 +2382,32 @@ uint32_t __fastcall onActorMoverGetFlags(void* mover, void* /*edx*/) {
   return gActorMoverGetFlagsNext(mover);
 }
 
-// ——— The player's death camera ———
-VatsCamFn gStartDeathCamNext = nullptr;
+// ——— Downed players: the killing blow ———
+std::atomic<bool> gDownGuard{false};  // a killing blow takes the player down
+std::atomic<bool> gHeldDown{false};   // one did: the player is down
+std::atomic<uint32_t> gBlowsHeld{0};
+PlayerHealthDamageFn gPlayerHealthDamageNext = nullptr;
 
-bool playerIsDownUnsafe() {
-  const auto p = *reinterpret_cast<const uintptr_t*>(kThePlayer);
-  return p && at<uint32_t>(p, kActorLifeState) == kLifeEssentialDown;
+// Health back to 1 for a player alive below it: what Actor::OnHealthDamage would kill.
+bool holdPlayerUpUnsafe(void* actor) {
+  if (at<uint32_t>(reinterpret_cast<uintptr_t>(actor), kActorLifeState) != kLifeAlive) return false;
+  float cur = 0, max = 0;
+  if (!readHealthPoints(actor, cur, max) || cur >= 1.0f) return false;
+  reinterpret_cast<ActorRestoreAVFn>(kActorRestoreAV)(actor, kAvHealth, 1.0f - cur);
+  return true;
 }
 
-bool playerIsDownGuarded() { GUARDED(playerIsDownUnsafe(), false) }
+bool holdPlayerUpGuarded(void* actor) { GUARDED(holdPlayerUpUnsafe(actor), false) }
 
-// The player's update starts the death camera whenever IsDead(0), which counts a player who is down
-// (life state 6): not for one, who gets up again.
-void __fastcall onPlayerDeathCam(void* cam, void* /*edx*/) {
-  if (playerIsDownGuarded()) return;
-  gStartDeathCamNext(cam);
+// Every health loss of the player ends here, whatever dealt it (a hit, a fall, an explosion,
+// DamageActorValue), and on whichever thread applied it.
+void __fastcall onPlayerHealthDamage(void* actor, void* /*edx*/, void* attacker, float damage) {
+  if ((gDownGuard.load() || gHeldDown.load()) && holdPlayerUpGuarded(actor)) {
+    gHeldDown.store(true);
+    gBlowsHeld.fetch_add(1);
+    return;
+  }
+  gPlayerHealthDamageNext(actor, attacker, damage);
 }
 
 // ——— Leveled actors: the picks the game's leveling gives ———
@@ -2951,18 +2893,24 @@ size_t actorsOutsideCells(uint32_t* out, size_t cap) {
   return n;
 }
 uint32_t lifeState(void* ref) { return ref ? lifeStateGuarded(ref) : kNoLifeState; }
-int playerEssential() { return playerEssentialGuarded(); }
-bool setPlayerEssential(bool on) { return setPlayerEssentialGuarded(on); }
-bool setDownTime(void* ref, float seconds) { return ref && std::isfinite(seconds) && setDownTimeGuarded(ref, seconds); }
-float downTime(void* ref) { return ref ? downTimeGuarded(ref) : -1.0f; }
-bool wakeEssential(void* ref) { return ref && wakeEssentialGuarded(ref); }
-bool deathCamOn() { return deathCamOnGuarded(); }
-bool endDeathCam() { return endDeathCamGuarded(); }
-bool installDeathCamHook() {
-  if (!gStartDeathCamNext)
-    gStartDeathCamNext = reinterpret_cast<VatsCamFn>(
-        patch::hookCall(kPlayerDeathCamCall, reinterpret_cast<void*>(&onPlayerDeathCam), kStartDeathCam, "player-death-cam"));
-  return gStartDeathCamNext != nullptr;
+void setDownGuard(bool on) { gDownGuard.store(on); }
+bool playerHeldDown() { return gHeldDown.load(); }
+uint32_t blowsHeld() { return gBlowsHeld.load(); }
+void releasePlayerDown() {
+  gHeldDown.store(false);
+  gBlowsHeld.store(0);
+}
+bool holdPlayerControls(bool on) { return holdPlayerControlsGuarded(on); }
+void forgetHeldControls() { gHeldControls = 0; }
+uint8_t playerControlsOff() {
+  const auto player = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  return player ? at<uint8_t>(player, kPlayerDisabledControls) : 0;
+}
+bool installDownedHook() {
+  if (!gPlayerHealthDamageNext)
+    gPlayerHealthDamageNext = reinterpret_cast<PlayerHealthDamageFn>(
+        patch::hookVtable(kPlayerHealthDamageSlot, reinterpret_cast<void*>(&onPlayerHealthDamage), kPlayerHealthDamage, "player-health-damage"));
+  return gPlayerHealthDamageNext != nullptr;
 }
 bool setUnconscious(void* ref, bool on) { return ref && setUnconsciousGuarded(ref, on); }
 

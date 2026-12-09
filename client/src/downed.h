@@ -8,15 +8,16 @@
 
 // Downed instead of dead (0.2.3).
 //
-// While a teammate in the session is still up, the local player is marked essential, so a killing
-// blow from anything (an enemy, a fall, a grenade) takes them down instead: Actor::Kill leaves an
-// essential actor down (life state 6), out of the fight, ignored by enemies and unkillable.
-// PlayerState carries pstate::kDowned, so teammates see them collapse. A teammate who crouches
-// next to them for a moment helps them up; otherwise they get up after a while, next to a
-// teammate when none is around. When every teammate is down too, nobody can help: the flag comes
-// off and death is death, with the load menu as always.
+// While a teammate in the session is still up, a killing blow from anything (an enemy, a fall, a
+// grenade) takes the local player down instead: the game's health-loss hook holds them at 1 health,
+// and they lose moving, fighting, the Pip-Boy and activating. To the game they stay alive (not the
+// essential "unconscious" state, which kept a player stuck once up, 2026-12-09), and every later
+// blow is held the same way. PlayerState carries pstate::kDowned, so teammates see them collapse.
+// A teammate who crouches next to them for a moment helps them up; otherwise they get up after a
+// while, next to a teammate when none is around. When every teammate is down too, nobody can help:
+// a killing blow kills again, with the load menu as always.
 //
-// The flag is never saved: the save hook takes it off before the game writes and puts it back after.
+// The controls go back before every save (the save hook) and off again after, so no save keeps them.
 class Downed {
 public:
   // Gets the player to a teammate; false when they cannot be reached.
@@ -33,16 +34,15 @@ public:
   // Around every save (the save hook).
   void beforeSave();
   void afterSave();
-  // A save was loaded or a new game started: the player and its base form are new. When the
-  // session ends, the next frame (not active) gets the player up and takes the flag off.
+  // A save was loaded or a new game started: whoever was down is not any more, and the controls
+  // are the save's.
   void worldChanged();
 
 private:
-  void setEssential(bool want);
+  void setGuard(bool want);
   void getUp(const char* why);
 
   fo3coop::DownedRules rules_;
-  bool flagOurs_ = false;          // we set the essential flag (it was off), so it is ours to clear
-  bool clearedForSave_ = false;
+  bool guard_ = false;
   uint64_t lastLogAt_ = 0;
 };

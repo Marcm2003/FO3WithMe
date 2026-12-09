@@ -7,9 +7,6 @@ using namespace fo3coop;
 
 namespace {
 
-// The game gets an essential actor up after fEssentialDeathTime (10 s) once its knocked-down
-// state lets that timer run. The rules decide instead, so the timer is kept from running out.
-constexpr float kHoldDownSeconds = 60.0f;
 // Health on getting up, as a fraction of the maximum.
 constexpr float kUpHealth = 0.3f;
 constexpr uint64_t kLogEveryMs = 2000;
@@ -20,22 +17,22 @@ void Downed::frame(uint64_t nowMs, bool active, bool inCutscene, const std::vect
                    const NameFn& nameOf, const NotifyFn& notify) {
   void* me = game::playerRef();
   if (!me) return;
-  const uint32_t life = game::lifeState(me);
-  const bool engineDown = life == game::kLifeEssentialDown;
 
-  // Down already: the flag stays until we are up. Otherwise only with a teammate up to help, and
-  // not in a cutscene (the game will not take a player down while it holds their controls anyway).
-  setEssential(active && (rules_.down() || (!inCutscene && DownedRules::mayGoDown(mates))));
+  // Down already: held until we are up. Otherwise only with a teammate up to help, and not in a
+  // cutscene (a scene that holds the player's controls is the game's).
+  setGuard(active && (rules_.down() || (!inCutscene && DownedRules::mayGoDown(mates))));
 
   if (!active) {
     if (rules_.down()) {
       rules_.reset();
       getUp("the session is over");
+    } else if (game::playerHeldDown()) {
+      game::releasePlayerDown();
     }
     return;
   }
 
-  const DownedRules::Step step = rules_.update(nowMs, engineDown, mates);
+  const DownedRules::Step step = rules_.update(nowMs, game::playerHeldDown(), mates);
   auto name = [&](uint8_t slot) { return nameOf ? nameOf(slot) : std::string("A teammate"); };
   auto say = [&](const std::string& text) {
     if (notify) notify(text);
@@ -44,8 +41,8 @@ void Downed::frame(uint64_t nowMs, bool active, bool inCutscene, const std::vect
     case DownedRules::Action::None:
       break;
     case DownedRules::Action::WentDown:
-      game::setDownTime(me, kHoldDownSeconds);
-      LOG_INFO("downed: down instead of dead (%zu teammate(s) in the session)", mates.size());
+      game::holdPlayerControls(true);
+      LOG_INFO("downed: down instead of dead (%zu teammate(s) in the session), controls off %02X", mates.size(), game::playerControlsOff());
       say("You are down. A teammate can crouch next to you to help you up.");
       break;
     case DownedRules::Action::Helping:
@@ -70,69 +67,57 @@ void Downed::frame(uint64_t nowMs, bool active, bool inCutscene, const std::vect
       }
       break;
     case DownedRules::Action::UpByGame:
-      LOG_INFO("downed: the game got the player up by itself (life state %u)", life);
-      if (game::playerHealthPct() < kUpHealth) game::setActorHealthPct(me, kUpHealth);
+      // Nothing of ours lets a player who is down go; only a load does, and that resets the rules.
+      getUp("no longer held");
       break;
   }
 
-  // Alive with the death camera on (slow time, no controls) is a player stuck for good: the game
-  // only ever ends it by loading a save. It starts for a player who is down, as for a dead one.
-  if (life == game::kLifeAlive && game::deathCamOn() && game::endDeathCam())
-    LOG_INFO("downed: the death camera was still on with the player up: ended it");
-
   if (rules_.down()) {
-    game::setDownTime(me, kHoldDownSeconds);
+    // Again every frame: a script that gives the controls back (EnablePlayerControls) does not get
+    // a player who is down walking.
+    game::holdPlayerControls(true);
     if (nowMs - lastLogAt_ >= kLogEveryMs) {
       lastLogAt_ = nowMs;
       float cur = 0, max = 0;
       game::actorHealthPoints(me, cur, max);
-      LOG_INFO("downed: down %llu ms, life state %u, health %.0f/%.0f, death camera %s",
-               static_cast<unsigned long long>(nowMs - rules_.downSince()), life, cur, max, game::deathCamOn() ? "on" : "off");
+      LOG_INFO("downed: down %llu ms, health %.0f/%.0f, life state %u, controls off %02X, %u blow(s) held",
+               static_cast<unsigned long long>(nowMs - rules_.downSince()), cur, max, game::lifeState(me), game::playerControlsOff(),
+               game::blowsHeld());
     }
   }
 }
 
 void Downed::getUp(const char* why) {
+  game::holdPlayerControls(false);
+  game::releasePlayerDown();
   void* me = game::playerRef();
   if (!me) return;
-  const bool woke = game::wakeEssential(me);
   if (game::playerHealthPct() < kUpHealth) game::setActorHealthPct(me, kUpHealth);
-  const bool cam = game::endDeathCam();
-  LOG_INFO("downed: up (%s)%s, life state %u%s", why, woke ? "" : ", the game had the player up already", game::lifeState(me),
-           cam ? ", death camera ended" : "");
+  float cur = 0, max = 0;
+  game::actorHealthPoints(me, cur, max);
+  LOG_INFO("downed: up (%s), health %.0f/%.0f, life state %u, controls off %02X", why, cur, max, game::lifeState(me),
+           game::playerControlsOff());
 }
 
-void Downed::setEssential(bool want) {
-  const int cur = game::playerEssential();
-  if (cur < 0) return;
-  if (want && cur == 0) {
-    if (game::setPlayerEssential(true)) {
-      flagOurs_ = true;
-      LOG_INFO("downed: a killing blow takes the player down now (essential)");
-    }
-  } else if (!want && cur == 1 && flagOurs_) {
-    if (game::setPlayerEssential(false)) {
-      flagOurs_ = false;
-      LOG_INFO("downed: a killing blow kills the player again");
-    }
-  }
-  // Essential already and not by us (a mod, a quest): not ours to touch.
+void Downed::setGuard(bool want) {
+  if (want == guard_) return;
+  guard_ = want;
+  game::setDownGuard(want);
+  LOG_INFO("downed: %s", want ? "a killing blow takes the player down now" : "a killing blow kills the player again");
 }
 
 void Downed::beforeSave() {
-  if (!flagOurs_ || game::playerEssential() != 1) return;
-  if (game::setPlayerEssential(false)) clearedForSave_ = true;
+  if (rules_.down()) game::holdPlayerControls(false);
 }
 
 void Downed::afterSave() {
-  if (!clearedForSave_) return;
-  clearedForSave_ = false;
-  game::setPlayerEssential(true);
+  if (rules_.down()) game::holdPlayerControls(true);
 }
 
 void Downed::worldChanged() {
-  // The flag may or may not have come back with the loaded base form; frame() sets it again when
-  // it should be on. flagOurs_ stays: a base form a load left untouched still carries our bit.
+  // The loaded player is whoever the save holds: not down, their controls the save's. The guard
+  // stays as it is; frame() sets it again.
   rules_.reset();
-  clearedForSave_ = false;
+  game::forgetHeldControls();
+  game::releasePlayerDown();
 }

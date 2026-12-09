@@ -16,8 +16,8 @@ struct DownedMate {
 };
 
 // Downed instead of dead (0.2.3): when a player who would have died is down, who helps them up,
-// and when and where they get up on their own. No game calls: the client asks the game whether
-// the player is down and carries out what this decides.
+// and when and where they get up on their own. No game calls: the client tells this whether a
+// killing blow has the player down and carries out what this decides.
 class DownedRules {
 public:
   static constexpr uint64_t kDownMs = 30000;       // down this long without help: up anyway
@@ -30,21 +30,21 @@ public:
 
   enum class Action {
     None,
-    WentDown,     // the game just took the player down
+    WentDown,     // a killing blow just took the player down
     Helping,      // `slot` started helping (crouching next to us)
     HelpedUp,     // `slot` helped us up: get up now
     GotUp,        // down long enough: get up where we are
     GotUpNextTo,  // down long enough and nobody around: get up next to `slot`
-    UpByGame,     // the game got the player up by itself
+    UpByGame,     // the player is no longer held down without us getting them up
   };
   struct Step {
     Action action = Action::None;
     uint8_t slot = kNoSlot;
   };
 
-  // Once per frame. `engineDown`: the game has the player down (essential, life state 6).
+  // Once per frame. `heldDown`: a killing blow has the player down (held at 1 health).
   // HelpedUp, GotUp and GotUpNextTo leave the rules up already: the caller gets the player up.
-  Step update(uint64_t nowMs, bool engineDown, const std::vector<DownedMate>& mates);
+  Step update(uint64_t nowMs, bool heldDown, const std::vector<DownedMate>& mates);
 
   bool down() const { return down_; }
   uint64_t downSince() const { return downAt_; }
@@ -63,15 +63,15 @@ inline bool DownedRules::mayGoDown(const std::vector<DownedMate>& mates) {
   return false;
 }
 
-inline DownedRules::Step DownedRules::update(uint64_t nowMs, bool engineDown, const std::vector<DownedMate>& mates) {
+inline DownedRules::Step DownedRules::update(uint64_t nowMs, bool heldDown, const std::vector<DownedMate>& mates) {
   if (!down_) {
-    if (!engineDown) return {};
+    if (!heldDown) return {};
     down_ = true;
     downAt_ = nowMs;
     helper_ = kNoSlot;
     return {Action::WentDown, kNoSlot};
   }
-  if (!engineDown) {
+  if (!heldDown) {
     reset();
     return {Action::UpByGame, kNoSlot};
   }

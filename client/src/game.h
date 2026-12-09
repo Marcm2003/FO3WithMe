@@ -316,30 +316,28 @@ bool isPlayerTeammate(void* ref);
 size_t actorsOutsideCells(uint32_t* out, size_t cap);
 
 // ——— Downed players (0.2.3) ———
-// An essential actor that would die goes down instead (Actor::Kill, life state 6) until its down
-// timer runs out; the AI takes it for dead meanwhile and nothing can kill it. A player marked
-// essential does the same, which is what a downed player is.
 inline constexpr uint32_t kLifeAlive = 0;
 inline constexpr uint32_t kLifeUnconscious = 3;    // SetUnconscious
 inline constexpr uint32_t kLifeRestrained = 5;     // SetRestrained (puppets)
-inline constexpr uint32_t kLifeEssentialDown = 6;  // an essential actor's "death"
 inline constexpr uint32_t kNoLifeState = 0xFFFFFFFFu;
 uint32_t lifeState(void* ref);
-// The local player's essential flag (on its TESNPC base): 1, 0, or -1 when there is no player.
-int playerEssential();
-// Never marks the form changed; the caller keeps it out of saves.
-bool setPlayerEssential(bool on);
-// Seconds left until an essential actor that is down gets up (-1 when it cannot be read).
-float downTime(void* ref);
-bool setDownTime(void* ref, float seconds);
-// Gets an essential actor that is down back up now, as its timer running out does.
-bool wakeEssential(void* ref);
-// The player's death camera (slow time, third person, no controls) is playing.
-bool deathCamOn();
-// Ends it as loading a game does, time back to normal. False when it was not playing.
-bool endDeathCam();
-// The game starts it for a player who is down, as for a dead one: not with this hook.
-bool installDeathCamHook();
+// While the guard is on, a killing blow to the player (anything that leaves them below 1 health:
+// a hit, a fall, an explosion) holds them at 1 health and marks them down instead of killing them.
+// The game never knows: they stay alive (life state 0), and every later blow is held the same way
+// until releasePlayerDown. Needs installDownedHook.
+void setDownGuard(bool on);
+bool playerHeldDown();
+uint32_t blowsHeld();  // since the player went down
+void releasePlayerDown();
+bool installDownedHook();
+// Moving, fighting (VATS too), the Pip-Boy and activating off for a player who is down, the way
+// DisablePlayerControls turns them off; `on` false gives back the ones this turned off. They do not
+// count as a cutscene (isInCutscene), and the game saves them: take them back before a save.
+bool holdPlayerControls(bool on);
+// A save was loaded or a new game started: the controls are the save's now, none of them ours.
+void forgetHeldControls();
+// PlayerCharacter+0x5DC: the controls off, by anyone (a diagnostic).
+uint8_t playerControlsOff();
 // What the SetUnconscious command does: collapses the actor (life state 3) or gets it up.
 bool setUnconscious(void* ref, bool on);
 
@@ -398,7 +396,8 @@ UiDiagState readUiDiag();
 bool isAtMainMenu();
 // True while Fallout 3's LoadingMenu (0x03EF) is visible.
 bool isLoadingMenuOpen();
-// True while Fallout 3 has disabled player controls (cutscenes, Metro ride, VR pod, abductions).
+// True while Fallout 3 has disabled player movement (cutscenes, Metro ride, VR pod, abductions);
+// not for a player who is down (holdPlayerControls).
 bool isInCutscene();
 // True while a modal menu (Pip-Boy, Dialog, Barter, Pause, Message, Loading, etc.) is open.
 bool isAnyMenuOpen();

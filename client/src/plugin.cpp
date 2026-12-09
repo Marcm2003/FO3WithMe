@@ -153,7 +153,7 @@ public:
     if (!game::installWeaponActionHooks()) LOG_ERROR("anim: no weapon action hook; firing and reloading will not be shared");
     if (!combat::install()) LOG_ERROR("combat: no hit hook; hits between worlds will not be shared");
     if (!game::installLeveledHook()) LOG_ERROR("leveled: no hook on the game's leveling; guests' leveled actors keep their own picks");
-    if (!game::installDeathCamHook()) LOG_ERROR("downed: no hook on the player's death camera; a player who is down sees it");
+    if (!game::installDownedHook()) LOG_ERROR("downed: no hook on the player's health loss; a killing blow kills, teammate or not");
     NativeUI::install();
     Overlay::install();
     quests_.install([this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
@@ -445,9 +445,9 @@ public:
     ++frames_;
     if (now - lastReport_ >= 5000) {
       if (inWorld)
-        LOG_INFO("me: cell %08X ws %08X at (%.0f, %.0f, %.0f) move=%04X weap=%u | rtt %u ms | %.0f fps", p.cellId, p.worldspaceId, p.pos[0],
-                 p.pos[1], p.pos[2], p.moveFlags, p.weaponState, net_.rttMs(),
-                 lastReport_ ? frames_ * 1000.0 / static_cast<double>(now - lastReport_) : 0.0);
+        LOG_INFO("me: cell %08X ws %08X at (%.0f, %.0f, %.0f) move=%04X weap=%u life=%u ctrl=%02X | rtt %u ms | %.0f fps", p.cellId,
+                 p.worldspaceId, p.pos[0], p.pos[1], p.pos[2], p.moveFlags, p.weaponState, game::lifeState(game::playerRef()),
+                 game::playerControlsOff(), net_.rttMs(), lastReport_ ? frames_ * 1000.0 / static_cast<double>(now - lastReport_) : 0.0);
       for (const auto& [slot, s] : remote_) {
         const auto it = session_.players().find(slot);
         LOG_INFO("player %u (%s): cell %08X at (%.0f, %.0f, %.0f)", slot, it == session_.players().end() ? "?" : it->second.name.c_str(),
@@ -475,7 +475,7 @@ public:
   void enablePuppets(bool on) { puppetsEnabled_ = on; }
 
   // Right before the game writes a save (save hook): puppets must never end up in it, nor the
-  // essential flag that makes the player go down instead of dying.
+  // controls a player who is down has lost.
   void beforeSave() {
     LOG_INFO("saving: removing puppets and releasing synced NPCs first");
     interact_.reset();
