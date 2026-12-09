@@ -298,7 +298,7 @@ one. Not checked in game yet.
 
 ### Downed players (`client/src/downed.cpp`)
 
-RE, 2026-12-06. Not checked in game yet.
+RE, 2026-12-06. Seen in game on 2026-12-09 (a fall): down and up as planned, apart from the death camera below.
 
 | Symbol | Address | Kind | Source |
 |---|---|---|---|
@@ -311,6 +311,7 @@ RE, 2026-12-06. Not checked in game yet.
 | Down timer | `HighProcess+0xA4` (`float`): get `vtbl+0xE4` (`0x0073AEA0`), set `vtbl+0xE8` (`0x0073AEB0`), tick `vtbl+0xE0` (`0x00749FB0`, minus the frame time `0x01090BAC`) | field | RE: `0x00711D60` ticks it only while the knocked state (`process->vtbl+0x408`) is 3 (down); at 0 or below: `SetLifeState(0)`, then `0x006F6A80` (health back up to 1 when it fell to 0 or below) |
 | `Actor::SetUnconscious(bool)` | `0x00701080` | thiscall | RE: `SetLifeState(3)`, or `SetLifeState(0)` from 3. `Cmd_SetUnconscious` (`0x00534FE0`) also calls `vtbl+0x428(0)`, `process->vtbl+0x60C(0x800)`, `+0x710(0)`, `StopMoving`, `process->vtbl+0x334(-1.0f)`; puppets of downed players use it |
 | Player death reload | `fPlayerDeathReloadTime` (`0x00F5EC10`, 5 s) | setting | RE: `PlayerCharacter` update (`0x0078B1A7`): only life states 1 and 2 start the timer at `0x00F6EA20`, then the load menu; a player down (6) never gets there |
+| Player death camera | `0x007D08A0` | thiscall `(VATSCameraData*)` at `0x0108D098` | RE, 2026-12-09, after a downed host stayed in slow motion without controls once up: the `PlayerCharacter` update (`0x0078AD15..0x0078AD52`) starts it every frame while `IsDead(0)`, which counts a player who is down (6), unless the camera already plays an entry of type `0xF` (`0x007CF350` gives the entry playing, mode `4` at `0x0108D0A0`). It slows time through the global time multiplier (`0x01090BA0`, setter `0x0086C220(float, bool)`, what `sgtm` calls). Only loading a game ends it (`0x006D4C91`: `0x007D0710(1, 0)`, `SetMode(0)` `0x007CFB90`, time multiplier `1.0`). The plugin hooks the call at `0x0078AD52` (no camera while the player's life state is 6) and ends one still playing on getting up the same way |
 
 ### Shared props (`client/src/props.cpp`)
 

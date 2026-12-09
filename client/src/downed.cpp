@@ -75,14 +75,19 @@ void Downed::frame(uint64_t nowMs, bool active, bool inCutscene, const std::vect
       break;
   }
 
+  // Alive with the death camera on (slow time, no controls) is a player stuck for good: the game
+  // only ever ends it by loading a save. It starts for a player who is down, as for a dead one.
+  if (life == game::kLifeAlive && game::deathCamOn() && game::endDeathCam())
+    LOG_INFO("downed: the death camera was still on with the player up: ended it");
+
   if (rules_.down()) {
     game::setDownTime(me, kHoldDownSeconds);
     if (nowMs - lastLogAt_ >= kLogEveryMs) {
       lastLogAt_ = nowMs;
       float cur = 0, max = 0;
       game::actorHealthPoints(me, cur, max);
-      LOG_INFO("downed: down %llu ms, life state %u, health %.0f/%.0f", static_cast<unsigned long long>(nowMs - rules_.downSince()), life,
-               cur, max);
+      LOG_INFO("downed: down %llu ms, life state %u, health %.0f/%.0f, death camera %s",
+               static_cast<unsigned long long>(nowMs - rules_.downSince()), life, cur, max, game::deathCamOn() ? "on" : "off");
     }
   }
 }
@@ -92,7 +97,9 @@ void Downed::getUp(const char* why) {
   if (!me) return;
   const bool woke = game::wakeEssential(me);
   if (game::playerHealthPct() < kUpHealth) game::setActorHealthPct(me, kUpHealth);
-  LOG_INFO("downed: up (%s)%s, life state %u", why, woke ? "" : ", the game had the player up already", game::lifeState(me));
+  const bool cam = game::endDeathCam();
+  LOG_INFO("downed: up (%s)%s, life state %u%s", why, woke ? "" : ", the game had the player up already", game::lifeState(me),
+           cam ? ", death camera ended" : "");
 }
 
 void Downed::setEssential(bool want) {

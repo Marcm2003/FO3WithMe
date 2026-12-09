@@ -334,6 +334,12 @@ float downTime(void* ref);
 bool setDownTime(void* ref, float seconds);
 // Gets an essential actor that is down back up now, as its timer running out does.
 bool wakeEssential(void* ref);
+// The player's death camera (slow time, third person, no controls) is playing.
+bool deathCamOn();
+// Ends it as loading a game does, time back to normal. False when it was not playing.
+bool endDeathCam();
+// The game starts it for a player who is down, as for a dead one: not with this hook.
+bool installDeathCamHook();
 // What the SetUnconscious command does: collapses the actor (life state 3) or gets it up.
 bool setUnconscious(void* ref, bool on);
 

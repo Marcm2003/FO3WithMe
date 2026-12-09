@@ -153,6 +153,7 @@ public:
     if (!game::installWeaponActionHooks()) LOG_ERROR("anim: no weapon action hook; firing and reloading will not be shared");
     if (!combat::install()) LOG_ERROR("combat: no hit hook; hits between worlds will not be shared");
     if (!game::installLeveledHook()) LOG_ERROR("leveled: no hook on the game's leveling; guests' leveled actors keep their own picks");
+    if (!game::installDeathCamHook()) LOG_ERROR("downed: no hook on the player's death camera; a player who is down sees it");
     NativeUI::install();
     Overlay::install();
     quests_.install([this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });

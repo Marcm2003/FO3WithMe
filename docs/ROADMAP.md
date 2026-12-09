@@ -100,6 +100,12 @@ keep it true: update it in every release commit.
 - [ ] Dragged corpses (from 0.2.2): check in game whether a ragdoll's reference position follows
       it (the log names a corpse whose body lies away from its reference), then share corpses like
       props
+- [x] Downed, seen in game for the first time (2026-12-09, the host fell from a height): down for
+      30 s as planned and the guest saw them collapse, but up again the host stayed stuck in slow
+      motion without controls. The game took the player down for dead (`IsDead(0)` counts life
+      state 6) and played its death camera, which only a load ever ends. It no longer starts for a
+      player who is down, and getting up ends one still playing
+- [ ] In game: down and up again with the camera and the controls back, in normal time
 - [x] Leveled NPCs: the host's pick for everyone. The host announces which raider, mutant or
       creature each leveled actor around it is (`LeveledPick` world events, protocol 15), and again
       after a cell reset levels it anew. A guest's game levels with the host's pick instead of its

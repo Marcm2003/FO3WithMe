@@ -19,6 +19,16 @@ constexpr uintptr_t kDataHandler = 0x0106CDCC;           // DataHandler**
 constexpr uintptr_t kNiRenderer = 0x0108F048;            // NiDX9Renderer**
 constexpr uintptr_t kWorldSceneGraph = 0x0107A224;       // SceneGraph**
 constexpr uintptr_t kVatsCameraMode = 0x0108D0A0;        // uint32_t (4 = VATS camera active)
+// The player's death camera (RE-NOTES "Downed players"): a VATS camera entry of type 0xF, slow time.
+constexpr uintptr_t kVatsCamera = 0x0108D098;            // VATSCameraData (mode at +8)
+constexpr uintptr_t kVatsCameraCurrent = 0x007CF350;     // thiscall entry* (cam): the entry playing, +0 its type
+constexpr uintptr_t kVatsCameraEnd = 0x007D0710;         // thiscall void (cam, bool evenDeathCam, bool keepTime)
+constexpr uintptr_t kVatsCameraSetMode = 0x007CFB90;     // thiscall void (cam, uint32_t mode)
+constexpr uintptr_t kTimeMultiplier = 0x01090BA0;        // the global time multiplier (sgtm)
+constexpr uintptr_t kTimeMultiplierSet = 0x0086C220;     // thiscall void (tm, float, bool)
+constexpr uintptr_t kStartDeathCam = 0x007D08A0;         // thiscall void (cam)
+constexpr uintptr_t kPlayerDeathCamCall = 0x0078AD52;    // in the player's update: when IsDead(0)
+constexpr uint32_t kDeathCamEntry = 0x0F;
 constexpr uintptr_t kInterfaceManager = 0x01075B24;      // InterfaceManager**
 constexpr uintptr_t kHudMainMenu = 0x010762B4;           // HUDMainMenu**
 constexpr uintptr_t kHudColorData = 0x01075B78;          // Setting uHUDColor:Interface .data.u (RGBA)
@@ -361,6 +371,11 @@ using RefU32Fn = void(__thiscall*)(void* ref, uint32_t value);
 using TermRefBoolFn = bool(__thiscall*)(void* terminal, void* ref);
 using TermRefFn = void(__thiscall*)(void* terminal, void* ref);
 using TermResetFn = void(__cdecl*)(void* ref, bool keep);
+using VatsCamFn = void(__thiscall*)(void* cam);
+using VatsCamEntryFn = void*(__thiscall*)(void* cam);
+using VatsCamEndFn = void(__thiscall*)(void* cam, bool evenDeathCam, bool keepTime);
+using VatsCamModeFn = void(__thiscall*)(void* cam, uint32_t mode);
+using TimeMultSetFn = void(__thiscall*)(void* tm, float mult, bool b);
 using ExtraGetByTypeFn = void*(__thiscall*)(void* extraList, uint32_t type);
 using RefSetLeveledFn = void(__thiscall*)(void* ref, void* base, void* pick);
 using RefSetFormFn = void(__thiscall*)(void* ref, void* form);
@@ -1433,6 +1448,25 @@ bool wakeEssentialUnsafe(void* ref) {
   return true;
 }
 
+// The player's death camera is playing (slow time, no controls).
+bool deathCamOnUnsafe() {
+  if (*reinterpret_cast<const uint32_t*>(kVatsCameraMode) == 0) return false;
+  void* cam = reinterpret_cast<void*>(kVatsCamera);
+  const auto entry = reinterpret_cast<uintptr_t>(reinterpret_cast<VatsCamEntryFn>(kVatsCameraCurrent)(cam));
+  return entry && at<uint32_t>(entry, 0) == kDeathCamEntry;
+}
+
+// What loading a game does to a VATS camera still playing (0x006D4C91): ends it, mode 0, time
+// back to normal. For the death camera of a player who is not dead after all.
+bool endDeathCamUnsafe() {
+  if (!deathCamOnUnsafe()) return false;
+  void* cam = reinterpret_cast<void*>(kVatsCamera);
+  reinterpret_cast<VatsCamEndFn>(kVatsCameraEnd)(cam, true, false);
+  reinterpret_cast<VatsCamModeFn>(kVatsCameraSetMode)(cam, 0);
+  reinterpret_cast<TimeMultSetFn>(kTimeMultiplierSet)(reinterpret_cast<void*>(kTimeMultiplier), 1.0f, true);
+  return true;
+}
+
 // What the SetUnconscious command does (0x00534FE0).
 bool setUnconsciousUnsafe(void* ref, bool on) {
   void* actor = cast(ref, kTD_TESObjectREFR, kTD_Actor);
@@ -2310,6 +2344,8 @@ bool setPlayerEssentialGuarded(bool on) { GUARDED(setPlayerEssentialUnsafe(on), 
 bool setDownTimeGuarded(void* ref, float seconds) { GUARDED(setDownTimeUnsafe(ref, seconds), false) }
 float downTimeGuarded(void* ref) { GUARDED(downTimeUnsafe(ref), -1.0f) }
 bool wakeEssentialGuarded(void* ref) { GUARDED(wakeEssentialUnsafe(ref), false) }
+bool deathCamOnGuarded() { GUARDED(deathCamOnUnsafe(), false) }
+bool endDeathCamGuarded() { GUARDED(endDeathCamUnsafe(), false) }
 bool setUnconsciousGuarded(void* ref, bool on) { GUARDED(setUnconsciousUnsafe(ref, on), false) }
 size_t weaponDiagGuarded(void* ref, char* buf, size_t cap) { GUARDED(weaponDiagUnsafe(ref, buf, cap), size_t{0}) }
 uint32_t actorWeaponInHandGuarded(void* ref) { GUARDED(actorWeaponInHandUnsafe(ref), 0u) }
@@ -2413,6 +2449,23 @@ uint32_t __fastcall onActorMoverGetFlags(void* mover, void* /*edx*/) {
     if (it != gMoveOverrides.end()) return it->second;
   }
   return gActorMoverGetFlagsNext(mover);
+}
+
+// ——— The player's death camera ———
+VatsCamFn gStartDeathCamNext = nullptr;
+
+bool playerIsDownUnsafe() {
+  const auto p = *reinterpret_cast<const uintptr_t*>(kThePlayer);
+  return p && at<uint32_t>(p, kActorLifeState) == kLifeEssentialDown;
+}
+
+bool playerIsDownGuarded() { GUARDED(playerIsDownUnsafe(), false) }
+
+// The player's update starts the death camera whenever IsDead(0), which counts a player who is down
+// (life state 6): not for one, who gets up again.
+void __fastcall onPlayerDeathCam(void* cam, void* /*edx*/) {
+  if (playerIsDownGuarded()) return;
+  gStartDeathCamNext(cam);
 }
 
 // ——— Leveled actors: the picks the game's leveling gives ———
@@ -2903,6 +2956,14 @@ bool setPlayerEssential(bool on) { return setPlayerEssentialGuarded(on); }
 bool setDownTime(void* ref, float seconds) { return ref && std::isfinite(seconds) && setDownTimeGuarded(ref, seconds); }
 float downTime(void* ref) { return ref ? downTimeGuarded(ref) : -1.0f; }
 bool wakeEssential(void* ref) { return ref && wakeEssentialGuarded(ref); }
+bool deathCamOn() { return deathCamOnGuarded(); }
+bool endDeathCam() { return endDeathCamGuarded(); }
+bool installDeathCamHook() {
+  if (!gStartDeathCamNext)
+    gStartDeathCamNext = reinterpret_cast<VatsCamFn>(
+        patch::hookCall(kPlayerDeathCamCall, reinterpret_cast<void*>(&onPlayerDeathCam), kStartDeathCam, "player-death-cam"));
+  return gStartDeathCamNext != nullptr;
+}
 bool setUnconscious(void* ref, bool on) { return ref && setUnconsciousGuarded(ref, on); }
 
 bool worldToScreen(const float worldPos[3], float& normX, float& normY) { return worldToScreenGuarded(worldPos, normX, normY); }
