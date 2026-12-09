@@ -25,7 +25,8 @@ keep it true: update it in every release commit.
 | 0.2.1 | Fast travel fixed, NPCs fire for everyone, every loaded cell outside, limbs/fire/poison, the host's old corpses for guests, companions' hits count |
 | 0.2.2 | A death in any player's world counts for everyone at once, shared doors (Vault gear doors too) and props, patrolling eyebots and travelling NPCs shared outside |
 | 0.2.3 | Downed instead of dead while a teammate is up, deaths where the NPC fell, a teammate's weapon in their hands with their shots, reloads and aim, objects move for everyone while they move |
-| **0.2.4** | **In progress:** shared locks, dragged corpses, the host's pick of leveled NPCs |
+| 0.2.4 | Revive a teammate who is down with a Stimpak, a player who is down stays down (and is no longer stuck once up), shared locks, the host's pick of leveled NPCs for everyone |
+| **0.2.5** | **In progress:** dragged corpses |
 
 ## 0.2.2
 
@@ -89,7 +90,7 @@ keep it true: update it in every release commit.
       the other worlds show it following instead of jumping once it rests. In game (2026-12-08)
 - [ ] Locks, dragged corpses and leveled NPCs (moved to 0.2.4)
 
-## 0.2.4 — in progress
+## 0.2.4
 
 - [x] Locks: a door, container, safe or terminal that someone unlocks (lockpick, key, hacking, a
       terminal or script) is unlocked in every world as soon as it opens, the way the `Unlock`
@@ -97,9 +98,9 @@ keep it true: update it in every release commit.
       Only unlocks travel: nothing is locked again for a teammate
 - [ ] In game: a safe the guest picks opens for the host; a terminal the host hacks is open for
       the guest; a door opened with a key
-- [ ] Dragged corpses (from 0.2.2): check in game whether a ragdoll's reference position follows
-      it (the log names a corpse whose body lies away from its reference), then share corpses like
-      props
+- [x] Dragged corpses (from 0.2.2): the log names a corpse whose body lies away from its
+      reference, to check in game whether a ragdoll's reference position follows it; sharing
+      them moves to 0.2.5
 - [x] Downed, seen in game for the first time (2026-12-09, falls): down for 30 s as planned and
       teammates saw them collapse, but the player had all their health back at once, and once up
       they stayed stuck on the spot (in slow motion the first time: the death camera) until a
@@ -124,6 +125,11 @@ keep it true: update it in every release commit.
       Corpses keep their look
 - [ ] In game: the raiders of a camp both players reach are the same raiders for both; the guest's
       log has `leveled:` lines (loaded as the host's pick, or leveled again)
+
+## 0.2.5 — in progress
+
+- [ ] Dragged corpses: once the log shows whether a ragdoll's reference position follows its
+      body, share corpses like props
 
 ---
 
