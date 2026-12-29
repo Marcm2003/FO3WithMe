@@ -27,7 +27,8 @@ keep it true: update it in every release commit.
 | 0.2.3 | Downed instead of dead while a teammate is up, deaths where the NPC fell, a teammate's weapon in their hands with their shots, reloads and aim, objects move for everyone while they move |
 | 0.2.4 | Revive a teammate who is down with a Stimpak, a player who is down stays down (and is no longer stuck once up), shared locks, the host's pick of leveled NPCs for everyone |
 | 0.2.5 | Teammate shots aim where they look, smooth walking/running animations without sliding, steady compass pills, and physics prop 3D tracking |
-| **0.2.6** | **In progress:** dragged corpses |
+| 0.2.6 | GOG support (GOG and Steam players play together), Auto Setup under Wine, Linux package fixes |
+| **0.2.7** | **In progress:** dragged corpses |
 
 ## 0.2.2
 
@@ -134,7 +135,18 @@ keep it true: update it in every release commit.
 - [x] Steady teammate compass pills: attached directly to `compass_window` at `depth = -7.5` and painted each frame so Fallout 3's HUD no longer overrides their color or flickers them green
 - [x] Shared physics props track their drawn 3D node position when the reference position lags behind, and jittering props settle after a `3 s` grace window (`PropTracker::kOursGraceMs`) 🤖
 
-## 0.2.6 — in progress
+## 0.2.6
+
+- [x] GOG: the Anniversary Patcher's GOG delta turns GOG's 1.7.0.3 into the same `Fallout3.exe` as
+      Steam's, so the doctor, `setup-game.ps1` and `setup-linux.sh` apply it and GOG and Steam
+      players pass the same exe check
+- [x] Under Wine (Proton, Winlator) Auto Setup no longer runs PowerShell: it does the steps that
+      need no download and says how to patch the exe and install FOSE by hand
+- [x] Linux package: ships `FO3WithMe-Launcher.exe` (what `./play-linux.sh` opens), and
+      `setup-linux.sh` stamps the DLC dates the doctor checks
+- [ ] In game: a GOG player patched by Auto Setup joins a Steam player
+
+## 0.2.7 — in progress
 
 - [ ] Dragged corpses: once the log shows whether a ragdoll's reference position follows its
       body, share corpses like props
