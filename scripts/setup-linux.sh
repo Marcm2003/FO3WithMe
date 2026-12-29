@@ -244,7 +244,7 @@ ok "installed into ${GAME_DIR}"
 
 # ——— 3. FO3WithMe plugin, menus, textures, steam_appid & load order ———
 step "FO3WithMe plugin, Pip-Boy UI & load order"
-[[ -f "${PKG_DIR}/fo3coop_fose.dll" ]] || die "fo3coop_fose.dll not found in ${PKG_DIR}. Run this script from the extracted FO3WithMe Windows release folder."
+[[ -f "${PKG_DIR}/fo3coop_fose.dll" ]] || die "fo3coop_fose.dll not found in ${PKG_DIR}. Run this script from the extracted FO3WithMe Linux package folder."
 mkdir -p "${GAME_DIR}/Data/FOSE/Plugins"
 cp -f "${PKG_DIR}/fo3coop_fose.dll" "${GAME_DIR}/Data/FOSE/Plugins/fo3coop_fose.dll"
 ok "plugin installed (Data/FOSE/Plugins/fo3coop_fose.dll)"
@@ -262,13 +262,16 @@ ok "native Pip-Boy UI menus and textures installed"
 printf '%s\n' "${APP_ID}" > "${GAME_DIR}/steam_appid.txt"
 ok "steam_appid.txt written (${APP_ID})"
 
-# Stamp official DLC timestamps in vanilla release order so compat matches Windows hosts.
+# Stamp official DLC timestamps in vanilla release order so compat matches Windows hosts. The same
+# dates `fo3coop doctor` checks and sets (canonicalTime in launcher/src/main.cpp): 2008-10-28
+# 12:00 UTC plus each DLC's days after it, or the launcher reports the load order as not fixed.
 MASTERS=(Fallout3.esm Anchorage.esm ThePitt.esm BrokenSteel.esm PointLookout.esm Zeta.esm)
-BASE_EPOCH=1225152000  # 2008-10-28 00:00:00 UTC
+BASE_EPOCH=1225195200  # 2008-10-28 12:00:00 UTC
+DAYS=(0 91 147 189 238 279)
 i=0
 for esm in "${MASTERS[@]}"; do
   if [[ -f "${GAME_DIR}/Data/${esm}" ]]; then
-    touch -d "@$((BASE_EPOCH + i * 86400))" "${GAME_DIR}/Data/${esm}"
+    touch -d "@$((BASE_EPOCH + DAYS[i] * 86400))" "${GAME_DIR}/Data/${esm}"
   fi
   i=$((i + 1))
 done

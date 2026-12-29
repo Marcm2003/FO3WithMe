@@ -115,6 +115,7 @@ def cmd_package(args):
         (os.path.join(args.linux_bin, "fo3coop-server"), "fo3coop-server", 0o755),
         (os.path.join(args.linux_bin, "fo3coop-bot"), "fo3coop-bot", 0o755),
         (os.path.join(args.win_bin, "fo3coop_fose.dll"), "fo3coop_fose.dll", 0o644),
+        (os.path.join(args.win_bin, "FO3WithMe-Launcher.exe"), "FO3WithMe-Launcher.exe", 0o644),  # what ./play-linux.sh opens
         (os.path.join(args.win_bin, "fo3coop.exe"), "fo3coop.exe", 0o644),
         (os.path.join(args.win_bin, "fo3coop-server.exe"), "fo3coop-server.exe", 0o644),
         (os.path.join(ROOT, "README.md"), "README.md", 0o644),

@@ -121,8 +121,15 @@ export FO3COOP_GAME_DIR="${GAME_DIR_WIN}"
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+${WINEDLLOVERRIDES};}d3d9=n,b"
 
 cd "${PKG_DIR}"
-if [[ $# -eq 0 && -f "${PKG_DIR}/FO3WithMe-Launcher.exe" ]]; then
+if [[ $# -eq 0 ]]; then
+  # No arguments: the launcher. fo3coop.exe alone only prints its usage and closes at once.
+  if [[ ! -f "${PKG_DIR}/FO3WithMe-Launcher.exe" ]]; then
+    echo "ERROR: FO3WithMe-Launcher.exe not found in ${PKG_DIR}." >&2
+    echo "  Re-extract the FO3WithMe Linux package, or start a session without it:" >&2
+    echo "    ./play-linux.sh host --name YourName" >&2
+    echo "    ./play-linux.sh join --server HOST_IP:7850 --name YourName" >&2
+    exit 1
+  fi
   exec "${PROTON_BIN}" run "${PKG_DIR}/FO3WithMe-Launcher.exe"
-else
-  exec "${PROTON_BIN}" run "${PKG_DIR}/fo3coop.exe" "$@"
 fi
+exec "${PROTON_BIN}" run "${PKG_DIR}/fo3coop.exe" "$@"
