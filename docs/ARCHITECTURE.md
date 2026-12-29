@@ -37,8 +37,8 @@ saving or loading by guests, and dropping in before the host has left Vault 101.
 
 | Layer | Choice | Why |
 |---|---|---|
-| Game | Fallout 3 GOTY, Steam | What the group owns. |
-| Executable | **1.7.0.3**, produced from Steam's 1.7.0.4 by the *Fallout Anniversary Patcher* (Nexus 24913) | Steam's October 2021 update (1.7.0.4, GFWL removed, rebuilt with VS2019) broke every script extender. The patcher turns it back into 1.7.0.3 without GFWL and makes it load FOSE by itself. FOSE's own site points to it. |
+| Game | Fallout 3 GOTY, Steam or GOG | What the group owns. |
+| Executable | **1.7.0.3**, produced from Steam's 1.7.0.4 or GOG's 1.7.0.3 by the *Fallout Anniversary Patcher* (Nexus 24913) | Steam's October 2021 update (1.7.0.4, GFWL removed, rebuilt with VS2019) broke every script extender. The patcher turns it back into 1.7.0.3 without GFWL and makes it load FOSE by itself. Its GOG delta (a few hundred bytes) gives the very same file, so the session's exe check lets Steam and GOG players play together. FOSE's own site points to it. |
 | Script extender | **FOSE 1.3 beta 2** (`fose_1_7.dll`) | Supports only 1.7.0.3, includes the NVSE-style messaging interface (load/save/new-game/exit events). Installed from its official site — its readme asks mods not to bundle it. |
 | Our code in the game | `fo3coop_fose.dll`, a FOSE plugin in `Data\FOSE\Plugins` | Loaded by FOSE; **completely inert unless a session started it** (no `FO3COOP_ROLE` in the environment = solo play is untouched). |
 | Language | C++20, MSVC, **Win32 (x86)** | `Fallout3.exe` is 32-bit and its classes are C++ with `thiscall` methods and vtables. Server and tools share the same code and build (one toolchain, one protocol implementation). |

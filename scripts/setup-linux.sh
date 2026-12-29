@@ -10,6 +10,8 @@ set -euo pipefail
 PATCHER_COMMIT="cfffc7130ece6a4d1eea317aa1dd014b36880f60"
 PATCH_URL="https://raw.githubusercontent.com/c6-dev/FalloutAnniversaryPatcher/${PATCHER_COMMIT}/code/bin/patch_steam.vcdiff"
 PATCH_SHA256="b12c343af73c8374d956d989febcb87c31d6782faca7c2a10fca0b62882ffde3"
+PATCH_GOG_URL="https://raw.githubusercontent.com/c6-dev/FalloutAnniversaryPatcher/${PATCHER_COMMIT}/code/bin/patch_gog.vcdiff"
+PATCH_GOG_SHA256="6b1dce2a7d61755cf495c4ed08fe7b66d881b98cf0eaf7776fda253ac5876529"
 
 XDELTA_URL="https://github.com/jmacd/xdelta-gpl/releases/download/v3.1.0/xdelta3-3.1.0-x86_64.exe.zip"
 XDELTA_SHA256="b10e0d1df3e212e5a2d37d5c088d2f72ecec760bc3c26caeca51499c3118b93a"
@@ -19,6 +21,7 @@ FOSE_SHA256="67be7d78fac301acac0491d34020ed2a0b98b9b06ce0b4f5ea26d9da21351e04"
 
 EXE_STEAM_1704="6d09781426a5c61aed59addec130a8009849e3c7"
 EXE_PATCHED="2e57141a77a5aee21518755eb32245663036eef4"
+EXE_GOG_1703="feb875f0eec87d2d4854c56dd9cf1f75ec07a3b3"
 
 RESHADE_URL="https://reshade.me/downloads/ReShade_Setup_6.8.0.exe"
 RESHADE_SHA256="207aea16205fbf952bc8fe1879966672454cf04002e7ad34237c7990a5b3c0b4"
@@ -194,13 +197,21 @@ EXE="${GAME_DIR}/Fallout3.exe"
 EXE_SHA="$(sha1_of "${EXE}")"
 if [[ "${EXE_SHA}" == "${EXE_PATCHED}" ]]; then
   ok "already 1.7.0.3 (Anniversary Patcher)"
-elif [[ "${EXE_SHA}" == "${EXE_STEAM_1704}" ]]; then
-  PATCH_FILE="${CACHE_DIR}/patch_steam.vcdiff"
-  download_pinned "${PATCH_URL}" "${PATCH_SHA256}" "${PATCH_FILE}"
+elif [[ "${EXE_SHA}" == "${EXE_STEAM_1704}" || "${EXE_SHA}" == "${EXE_GOG_1703}" ]]; then
+  # The GOG delta gives the very same file as the Steam one, so GOG and Steam players can play together.
+  if [[ "${EXE_SHA}" == "${EXE_STEAM_1704}" ]]; then
+    EXE_FROM="Steam's 1.7.0.4"
+    PATCH_FILE="${CACHE_DIR}/patch_steam.vcdiff"
+    download_pinned "${PATCH_URL}" "${PATCH_SHA256}" "${PATCH_FILE}"
+  else
+    EXE_FROM="GOG's 1.7.0.3"
+    PATCH_FILE="${CACHE_DIR}/patch_gog.vcdiff"
+    download_pinned "${PATCH_GOG_URL}" "${PATCH_GOG_SHA256}" "${PATCH_FILE}"
+  fi
 
   BACKUP="${GAME_DIR}/Fallout3_backup.exe"
   [[ -f "${BACKUP}" ]] || cp "${EXE}" "${BACKUP}"
-  [[ "$(sha1_of "${BACKUP}")" == "${EXE_STEAM_1704}" ]] || die "${BACKUP} exists but is not Steam's 1.7.0.4."
+  [[ "$(sha1_of "${BACKUP}")" == "${EXE_SHA}" ]] || die "${BACKUP} exists but is not ${EXE_FROM}."
 
   PATCHED_OUT="${CACHE_DIR}/Fallout3.patched.exe"
   rm -f "${PATCHED_OUT}"
@@ -224,9 +235,9 @@ elif [[ "${EXE_SHA}" == "${EXE_STEAM_1704}" ]]; then
 
   [[ -f "${PATCHED_OUT}" && "$(sha1_of "${PATCHED_OUT}")" == "${EXE_PATCHED}" ]] || die "Patched executable SHA-1 mismatch. Fallout3.exe was not modified."
   cp -f "${PATCHED_OUT}" "${EXE}"
-  ok "patched to 1.7.0.3 (original kept as Fallout3_backup.exe)"
+  ok "patched ${EXE_FROM} to 1.7.0.3 (original kept as Fallout3_backup.exe)"
 else
-  die "Fallout3.exe has an unknown SHA-1 (${EXE_SHA}). Expected Steam 1.7.0.4 or patched 1.7.0.3."
+  die "Fallout3.exe has an unknown SHA-1 (${EXE_SHA}). Expected Steam's 1.7.0.4, GOG's 1.7.0.3 or the patched 1.7.0.3."
 fi
 
 # ——— 2. FOSE 1.3 beta 2 ———

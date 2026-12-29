@@ -2,16 +2,19 @@
 
 ## For every player (once per PC)
 
-1. **Fallout 3 GOTY on Steam**, installed and started once from Steam (it writes its INI files).
+1. **Fallout 3 GOTY on Steam or GOG**, installed and started once (it writes its INI files).
    Make sure all five DLCs are ticked in the launcher's *Data Files*.
 2. **Run `scripts\setup-game.ps1`** (from a normal PowerShell window). It is safe to run again;
    every step checks first and skips what is already done:
-   - **Fallout3.exe 1.7.0.4 → 1.7.0.3.** Steam's version is 1.7.0.4, which no script extender
-     supports. The script applies the [Fallout Anniversary Patcher](https://www.nexusmods.com/fallout3/mods/24913)'s
-     own delta ([source](https://github.com/c6-dev/FalloutAnniversaryPatcher), pinned commit) with
-     the official xdelta3, and checks the result against the patcher's SHA-1. The original is kept
-     as `Fallout3_backup.exe`; Steam's *Verify integrity of game files* also restores it. The
-     patched exe has no Games for Windows Live and loads FOSE on its own.
+   - **Fallout3.exe → the Anniversary Patcher's 1.7.0.3.** Steam's version is 1.7.0.4, which no
+     script extender supports; GOG's is 1.7.0.3 already, but does not load FOSE by itself. The
+     script applies the [Fallout Anniversary Patcher](https://www.nexusmods.com/fallout3/mods/24913)'s
+     own delta for either one ([source](https://github.com/c6-dev/FalloutAnniversaryPatcher), pinned
+     commit) with the official xdelta3, and checks the result against the patcher's SHA-1. Both
+     give the very same file, so Steam and GOG players can play together. The original is kept as
+     `Fallout3_backup.exe`; Steam's *Verify integrity of game files* (or GOG Galaxy's *Verify /
+     Repair*) also restores it. The patched exe has no Games for Windows Live and loads FOSE on
+     its own.
    - **FOSE 1.3 beta 2** from https://fose.silverlock.org/ (`beta/fose_v1_3_beta2.7z`, hash-checked).
    - **The FO3 Co-op plugin and the load-order fix**, through `fo3coop.exe doctor --fix`.
 

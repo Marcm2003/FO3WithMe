@@ -55,6 +55,7 @@ constexpr UINT WM_DOCTOR_DONE = WM_APP + 1;
 constexpr UINT WM_SETUP_DONE = WM_APP + 2;
 constexpr UINT WM_GAME_DONE = WM_APP + 3;
 constexpr UINT WM_VISUALS_DONE = WM_APP + 4;
+constexpr WPARAM kSetupInstallerSkipped = 1;  // WM_SETUP_DONE: the exe/FOSE step needs doing by hand
 
 // Control IDs
 enum CtrlId : int {
@@ -129,7 +130,7 @@ constexpr COLORREF kColBtnDarkText = RGB(6, 20, 11);
 
 struct DoctorSummary {
   bool ready = false;
-  bool needsScriptSetup = false;  // 1.7.0.4 downgrade or FOSE missing
+  bool needsScriptSetup = false;  // Steam 1.7.0.4 or GOG exe to patch, or FOSE missing
   bool needsDoctorFix = false;    // plugin/assets/load-order/appid
   std::wstring summary;
   std::wstring detail;
@@ -181,6 +182,13 @@ fs::path selfDir() {
   wchar_t buf[MAX_PATH] = {};
   GetModuleFileNameW(nullptr, buf, MAX_PATH);
   return fs::path(buf).parent_path();
+}
+
+// Wine (Proton on Linux, Winlator on Android) has no Windows PowerShell, so the installer script can't run there:
+// powershell.exe is at best a stub that opens a blank console and closes.
+bool underWine() {
+  const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  return ntdll && GetProcAddress(ntdll, "wine_get_version") != nullptr;
 }
 
 fs::path findScript(const wchar_t* name) {
@@ -394,8 +402,8 @@ DoctorSummary parseDoctorJson(const std::string& json) {
         text.push_back(item[i++]);
       }
     }
-    if (text.find("1.7.0.4") != std::string::npos || text.find("FOSE is not installed") != std::string::npos ||
-        text.find("beta 2 is needed") != std::string::npos)
+    if (text.find("1.7.0.4") != std::string::npos || text.find("not yet patched") != std::string::npos ||
+        text.find("FOSE is not installed") != std::string::npos || text.find("beta 2 is needed") != std::string::npos)
       r.needsScriptSetup = true;
     else if (text.find("plugin") != std::string::npos || text.find("Native Pip-Boy") != std::string::npos ||
              text.find("Load order") != std::string::npos || text.find("steam_appid") != std::string::npos)
@@ -590,30 +598,32 @@ void runAutoSetup() {
   const bool needScript = g.doctorNeedsScript;
 
   std::thread([dir, needScript]() {
-    if (needScript) {
-      const fs::path script = findScript(L"setup-game.ps1");
-      if (!script.empty()) {
-        const std::wstring psCmd = L"$code = 0; try { & " + quotePs(script.wstring()) + L" -GameDir " + quotePs(dir) + L" -Build " +
-                                   quotePs(selfDir().wstring()) +
-                                   L"; $code = $LASTEXITCODE } catch { Write-Host $_ -ForegroundColor Red; $code = 1 }; "
-                                   L"if ($code -ne 0) { Read-Host 'Setup did not finish. Press Enter to close' }; exit $code";
-        std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command " + quoteArg(psCmd);
-        STARTUPINFOW si{};
-        si.cb = sizeof si;
-        PROCESS_INFORMATION pi{};
-        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, selfDir().c_str(), &si, &pi)) {
-          WaitForSingleObject(pi.hProcess, INFINITE);
-          CloseHandle(pi.hProcess);
-          CloseHandle(pi.hThread);
-        }
+    bool scriptRan = false;
+    const fs::path script = needScript && !underWine() ? findScript(L"setup-game.ps1") : fs::path();
+    if (!script.empty()) {
+      const std::wstring psCmd = L"$code = 0; try { & " + quotePs(script.wstring()) + L" -GameDir " + quotePs(dir) + L" -Build " +
+                                 quotePs(selfDir().wstring()) +
+                                 L"; $code = $LASTEXITCODE } catch { Write-Host $_ -ForegroundColor Red; $code = 1 }; "
+                                 L"if ($code -ne 0) { Read-Host 'Setup did not finish. Press Enter to close' }; exit $code";
+      std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -Command " + quoteArg(psCmd);
+      STARTUPINFOW si{};
+      si.cb = sizeof si;
+      PROCESS_INFORMATION pi{};
+      if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, selfDir().c_str(), &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        scriptRan = true;
       }
-    } else {
+    }
+    if (!scriptRan) {
+      // The script ends with this anyway; without it, still do everything that needs no download.
       const fs::path exe = selfDir() / L"fo3coop.exe";
       std::string out;
       DWORD code = 0;
       runCapture(exe, L"doctor --fix --game-dir " + quoteArg(dir), out, code);
     }
-    PostMessageW(g.hwnd, WM_SETUP_DONE, 0, 0);
+    PostMessageW(g.hwnd, WM_SETUP_DONE, needScript && !scriptRan ? kSetupInstallerSkipped : 0, 0);
   }).detach();
 }
 
@@ -1271,6 +1281,20 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       refreshVisualsState();
       saveGraphicsToIni();
       startDoctorCheck();
+      if (msg == WM_SETUP_DONE && wp == kSetupInstallerSkipped)
+        MessageBoxW(hwnd,
+                    underWine()
+                        ? L"Auto Setup could not patch Fallout3.exe or install FOSE here: that part needs Windows PowerShell, "
+                          L"which Wine does not have.\n\n"
+                          L"Linux / Steam Deck: run ./setup-linux.sh from the FO3WithMe folder.\n\n"
+                          L"Other Wine setups: put the Fallout Anniversary Patcher (nexusmods.com/fallout3/mods/24913) in your "
+                          L"Fallout 3 folder and run it, install FOSE 1.3 beta 2 from fose.silverlock.org, then click "
+                          L"Auto Setup / Fix again.\n\nThe plugin, menus and load order are set up already."
+                        : L"Auto Setup could not start its installer (setup-game.ps1 through Windows PowerShell).\n\n"
+                          L"Reinstall FO3WithMe, or run the Fallout Anniversary Patcher (nexusmods.com/fallout3/mods/24913) "
+                          L"and install FOSE 1.3 beta 2 from fose.silverlock.org by hand.\n\n"
+                          L"The plugin, menus and load order are set up already.",
+                    L"FO3WithMe", MB_OK | MB_ICONINFORMATION);
       return 0;
 
     case WM_GAME_DONE:

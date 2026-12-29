@@ -128,9 +128,14 @@ Report doctor(bool fix, std::optional<fs::path> gameDirOverride) {
   else if (sha == kExeSha1Steam1704)
     r.checks.push_back({false, true, "Fallout3.exe is Steam's 1.7.0.4, which FOSE does not support",
                         "Run scripts\\setup-game.ps1 (applies the Anniversary Patcher's downgrade), or the patcher from nexusmods.com/fallout3/mods/24913."});
+  else if (sha == kExeSha1Gog1703)
+    // Already 1.7.0.3, but only the patched exe loads FOSE by itself, and the patcher's GOG delta turns it into
+    // the very same file Steam players have, so GOG and Steam players can share a session.
+    r.checks.push_back({false, true, "Fallout3.exe is GOG's 1.7.0.3, not yet patched by the Anniversary Patcher",
+                        "Run scripts\\setup-game.ps1 (applies the Anniversary Patcher's GOG patch), or the patcher from nexusmods.com/fallout3/mods/24913."});
   else
     r.checks.push_back({false, true, "Fallout3.exe is not a known version (SHA-1 " + sha + ")",
-                        "Verify the game files in Steam, then run scripts\\setup-game.ps1."});
+                        "Verify the game files in Steam or GOG Galaxy, then run scripts\\setup-game.ps1."});
 
   // FOSE.
   const fs::path fose = game / "fose_1_7.dll";

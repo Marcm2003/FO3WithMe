@@ -60,8 +60,8 @@
 ## Requirements
 
 - **OS:** Windows 10 / 11, or **Linux / Steam Deck** via Steam Proton ([Linux & Steam Deck Guide](docs/LINUX.md))
-- **Game:** **Fallout 3: Game of the Year Edition (Steam)** with all 5 DLCs active (`Anchorage`, `ThePitt`, `BrokenSteel`, `PointLookout`, `Zeta`)
-- **Executable:** **1.7.0.3** (downgraded from Steam's 1.7.0.4 via Fallout Anniversary Patcher)
+- **Game:** **Fallout 3: Game of the Year Edition (Steam or GOG)** with all 5 DLCs active (`Anchorage`, `ThePitt`, `BrokenSteel`, `PointLookout`, `Zeta`)
+- **Executable:** **1.7.0.3** from the Fallout Anniversary Patcher (Steam's 1.7.0.4 and GOG's 1.7.0.3 both become the same file, so Steam and GOG players can play together)
 - **Script Extender:** **FOSE 1.3 beta 2** (`fose_1_7.dll`)
 
 > All players in a session need the same game executable, the same masters in the same DLC load order, and byte-identical mods. The official masters may be in any language: Fallout 3 keeps its text inside them, so friends playing in Spanish and in English can play together. The server verifies compatibility at handshake and reports any mismatch.
@@ -75,7 +75,7 @@
 ### Option A — Manual Extract (Recommended)
 1. Download **`FO3WithMe-0.2.5-win32.zip`** from [**Releases**](https://github.com/Marcm2003/FO3WithMe/releases/latest) (or Nexus Mods) and extract it anywhere.
 2. Start Fallout 3 once from Steam (verify all 5 DLCs are checked in *Data Files*), then double-click **`FO3WithMe-Launcher.exe`**.
-3. Pick your Fallout 3 folder (auto-detected for Steam) and click **`Auto Setup / Fix`** once — it downgrades `Fallout3.exe` `1.7.0.4 → 1.7.0.3` (backing up the original), installs FOSE 1.3 beta 2, installs the plugin & native UI menus/textures, and fixes the DLC load order.
+3. Pick your Fallout 3 folder (auto-detected for Steam) and click **`Auto Setup / Fix`** once — it patches `Fallout3.exe` to the Anniversary Patcher's `1.7.0.3` (Steam's `1.7.0.4` or GOG's; the original is backed up), installs FOSE 1.3 beta 2, installs the plugin & native UI menus/textures, and fixes the DLC load order.
 4. Enter your player name, choose **Host Session** (copy your IP to share with friends over LAN, port-forwarded UDP `7850`, or Tailscale/WireGuard) or **Join Session**, and click **`LAUNCH FALLOUT 3`**.
 
 ### Option B — Vortex / Mod Organizer 2 (FOMOD Installer)
@@ -250,7 +250,7 @@ Outputs `fo3coop-server`, `fo3coop-bot`, and `fo3coop_tests` in `build/linux-rel
 FO3WithMe stands on these projects:
 
 - [FOSE](https://fose.silverlock.org/), the Fallout Script Extender, which loads the plugin. Its ABI is re-declared in `client/src/fose_abi.h`; none of its code is included.
-- [Fallout Anniversary Patcher](https://github.com/c6-dev/FalloutAnniversaryPatcher) by c6-dev. `setup-game.ps1` applies its 1.7.0.4 → 1.7.0.3 delta with [xdelta3](https://github.com/jmacd/xdelta-gpl).
+- [Fallout Anniversary Patcher](https://github.com/c6-dev/FalloutAnniversaryPatcher) by c6-dev. `setup-game.ps1` applies its Steam and GOG deltas with [xdelta3](https://github.com/jmacd/xdelta-gpl).
 - [ENet](https://github.com/lsalzman/enet) for networking and [doctest](https://github.com/doctest/doctest) for tests, both MIT.
 - [ReShade](https://reshade.me/), [reshade-shaders](https://github.com/crosire/reshade-shaders) and [qUINT](https://github.com/martymcmodding/qUINT) for the optional visuals preset.
 
