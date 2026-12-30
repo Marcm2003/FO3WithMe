@@ -174,6 +174,11 @@ keep it true: update it in every release commit.
 
 ## 0.2.8 — in progress
 
+- [x] The co-op logo in the main and pause menus and the co-op loading screen show at every
+      texture quality: their DDS files had no mipmaps, so below High textures
+      (`iTexMipMapSkip` 1 or 2) the game found nothing left to load and showed its
+      "file not found" picture. Both now carry the full mipmap chain
+- [ ] In game: with Medium textures the logo and the loading screen show
 - [ ] A teammate is no longer seen looking at the Pip-Boy when they are not
 - [ ] NPCs look the same (face, hair, outfit) in every world
 - [ ] The per-player tutorial quest (CGTutorial, `00059C85`) is not shared: its notices, such as
