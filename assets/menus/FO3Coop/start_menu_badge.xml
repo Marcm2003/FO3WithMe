@@ -1,4 +1,5 @@
-<!-- FO3 Co-op: Native StartMenu logo, version & Discord button (injected into NOGLOW_BRANCH) -->
+<!-- FO3 Co-op: Native StartMenu logo, version & Discord button (injected into NOGLOW_BRANCH), bottom
+     right, under the main list: the left side is the game's own title -->
 <rect name="FO3Coop_StartBadge">
 	<!-- Shown with the main list only. StartMenu (Fallout - Misc.bsa, menus\options\start_menu.xml)
 	     has no options_container / save_load_container, and main_title never sets visible: the old
@@ -12,7 +13,9 @@
 	<width> 220 </width>
 	<height> 252 </height>
 	<x>
-		<copy src="parent()" trait="_x_buffer"/>
+		<copy src="parent()" trait="width"/>
+		<sub src="me()" trait="width"/>
+		<sub src="parent()" trait="_x_buffer"/>
 	</x>
 	<y>
 		<copy src="parent()" trait="height"/>

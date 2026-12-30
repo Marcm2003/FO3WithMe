@@ -179,6 +179,10 @@ keep it true: update it in every release commit.
       (`iTexMipMapSkip` 1 or 2) the game found nothing left to load and showed its
       "file not found" picture. Both now carry the full mipmap chain
 - [ ] In game: with Medium textures the logo and the loading screen show
+- [x] The co-op logo and Discord button sit at the bottom right of the main and pause menus,
+      under the game's own list, instead of over the text on the left
+- [x] The loading screen tip says the colored compass markers are your friends, each in the
+      color they picked in the launcher, instead of naming only cyan
 - [ ] A teammate is no longer seen looking at the Pip-Boy when they are not
 - [ ] NPCs look the same (face, hair, outfit) in every world
 - [ ] The per-player tutorial quest (CGTutorial, `00059C85`) is not shared: its notices, such as

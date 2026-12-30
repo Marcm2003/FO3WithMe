@@ -130,7 +130,7 @@ constexpr uint32_t kMenuLoading = 0x03EF;
 constexpr const char* kCoopSlideRelDds = "Interface\\Loading\\fo3coop_slide.dds";
 constexpr const char* kCoopLoadingTips[] = {
     "Open your Pip-Boy and select DATA -> Online to form a Party, Fast Travel to teammates, or toggle Co-op options.",
-    "Cyan compass ticks mark your Party members. Amber ticks mark other Wastelanders in your session.",
+    "Colored compass ticks are your friends, each in the color they picked in the launcher (Auto: cyan for your Party, amber for the rest).",
     "Form separate Parties in Pip-Boy DATA -> Online to run different questlines independently.",
     "While a teammate speaks with an NPC, that NPC is busy and you can follow the live conversation on your HUD.",
     "NPC positions in the host's cell stay synced across teammates and automatically release when anyone speaks or saves.",
