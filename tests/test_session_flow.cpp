@@ -56,6 +56,7 @@ struct Player final : SessionHooks {
   std::map<uint8_t, uint8_t> partyMap;
   std::vector<ContainerGrant> grants;
   std::vector<CombatMsg> hits;
+  std::vector<WorldClock> clocks;
   std::map<uint32_t, uint8_t> owners;
   bool gotSnapshot = false;
   std::vector<uint8_t> snapshot;
@@ -84,6 +85,7 @@ struct Player final : SessionHooks {
   }
   void onContainerGrant(const ContainerGrant& g) override { grants.push_back(g); }
   void onCombat(const CombatMsg& m) override { hits.push_back(m); }
+  void onWorldClock(const WorldClock& c) override { clocks.push_back(c); }
   void onCellOwner(uint32_t cell, uint8_t owner) override { owners[cell] = owner; }
   void onSnapshotRequested(uint32_t id) override {
     if (abortsLeft > 0) {
@@ -667,4 +669,30 @@ TEST_CASE("party system: create, invite, accept, kick, leave, leader promotion")
   net.pump();
   CHECK(a.partyMap.count(b.session.slot()) == 0);
   CHECK(b.partyMap.count(b.session.slot()) == 0);
+}
+
+TEST_CASE("the host's clock reaches every guest; a guest's is dropped") {
+  Net net;
+  Player host("Marc"), a("Pau"), b("Joan");
+  net.connect(host, Role::Host, "token");
+  net.hostEnters(host, false);
+  net.connect(a, Role::Guest);
+  net.connect(b, Role::Guest);
+  WorldClock c;
+  c.gameHour = 21.5f;
+  c.weather = 0x0004A0DE;
+  c.worldspace = 0x3C;
+  host.session.sendWorldClock(c);
+  net.pump();
+  REQUIRE(a.clocks.size() == 1);
+  REQUIRE(b.clocks.size() == 1);
+  CHECK(a.clocks[0].gameHour == doctest::Approx(21.5f));
+  CHECK(b.clocks[0].weather == 0x0004A0DE);
+  CHECK(host.clocks.empty());  // never echoed back
+
+  a.session.sendWorldClock(c);  // a guest's session does not send it
+  a.link.send(Channel::State, encode(c));  // nor does the server relay one that does
+  net.pump();
+  CHECK(host.clocks.empty());
+  CHECK(b.clocks.size() == 1);
 }

@@ -201,6 +201,12 @@ void ClientSession::onMessage(const std::vector<uint8_t>& data) {
       hooks_.onPropMotion(m);
       break;
     }
+    case Msg::WorldClock: {
+      WorldClock m;
+      if (!(ok = decode(data, m))) break;
+      hooks_.onWorldClock(m);
+      break;
+    }
     case Msg::Party: {
       PartyMsg m;
       if (!(ok = decode(data, m))) break;
@@ -299,6 +305,10 @@ void ClientSession::sendNpcBatch(const NpcBatch& batch) {
 
 void ClientSession::sendPropMotion(const PropMotion& motion) {
   if (phase_ == Phase::Live) send(motion);
+}
+
+void ClientSession::sendWorldClock(const WorldClock& clock) {
+  if (phase_ == Phase::Live && isHost()) send(clock);
 }
 
 void ClientSession::sendParty(const PartyMsg& party) {

@@ -205,6 +205,14 @@ void ServerCore::onReceive(PeerId peer, Channel ch, const std::vector<uint8_t>& 
       broadcast(m, [from](const Client& x) { return x.phase == Phase::Live && x.peer != from; });
       break;
     }
+    case Msg::WorldClock: {
+      WorldClock m;
+      if (!(ok = c.isHost && decode(data, m))) break;
+      if (c.phase != Phase::Live) break;
+      const PeerId from = c.peer;
+      broadcast(m, [from](const Client& x) { return x.phase == Phase::Live && x.peer != from; });
+      break;
+    }
     case Msg::PropMotion: {
       PropMotion m;
       if (!(ok = decode(data, m))) break;

@@ -3234,4 +3234,153 @@ bool setQuestObjective(uint32_t questId, uint32_t index, fo3coop::QuestObjective
 uint32_t activeDialogNpc() { return activeDialogNpcGuarded(); }
 bool closeDialogMenu() { return closeDialogMenuGuarded(); }
 
+// ——— Clock, sky and VATS (0.2.7) ———
+
+namespace {
+
+// RE (docs/RE-NOTES.md, "Clock, sky and VATS"): 0x006E2840 fills it with LookupFormByID(0x35..0x3A).
+constexpr uintptr_t kTimeGlobals = 0x01079F68;
+constexpr uintptr_t kTimeHour = 0x0C;        // TESGlobal* GameHour
+constexpr uintptr_t kTimeDaysPassed = 0x10;  // TESGlobal* GameDaysPassed
+constexpr uintptr_t kTimeScale = 0x14;       // TESGlobal* TimeScale
+constexpr uintptr_t kGlobalValue = 0x24;     // TESGlobal: float
+// thiscall void (TimeGlobals*, float realSeconds), ret 4: the clock's own update, which rolls the
+// day, month and year over and moves GameDaysPassed along.
+constexpr uintptr_t kTimeAdvance = 0x006E28B0;
+constexpr uintptr_t kSkyGet = 0x0043C230;          // cdecl Sky* ()
+constexpr uintptr_t kSkyCurrentWeather = 0x10;     // TESWeather*
+constexpr uintptr_t kSkyOverrideWeather = 0x1C;    // TESWeather*: what SetWeather w 1 sets, ReleaseWeatherOverride clears
+constexpr uintptr_t kSkyForceWeather = 0x0057DD70;  // thiscall void (Sky*, TESWeather*, bool override), ret 8: ForceWeather
+constexpr uintptr_t kSkyHurryTransition = 0x0057ACD0;  // thiscall void (Sky*, bool), ret 4: what SetWeather calls after
+constexpr uint8_t kFormType_Weather = 0x35;
+// The only call of the VATS entry (cdecl bool (): true when VATS opened), from the player's VATS
+// key handling. False plays "UIVATSEnterFail".
+constexpr uintptr_t kVatsEnterCall = 0x0078A2EC;
+constexpr uintptr_t kVatsTryEnter = 0x00693AA0;
+
+using TimeAdvanceFn = void(__thiscall*)(void* timeGlobals, float seconds);
+using SkyGetFn = void*(__cdecl*)();
+using SkyForceWeatherFn = void(__thiscall*)(void* sky, void* weather, bool override);
+using SkyBoolFn = void(__thiscall*)(void* sky, bool on);
+using VatsTryEnterFn = bool(__cdecl*)();
+
+VatsTryEnterFn gVatsTryEnterNext = nullptr;
+std::atomic<bool> gVatsBlocked{false};
+std::atomic<bool> gVatsRefused{false};
+
+bool __cdecl onVatsTryEnter() {
+  if (gVatsBlocked.load()) {
+    gVatsRefused.store(true);
+    return false;
+  }
+  return gVatsTryEnterNext();
+}
+
+float* globalValue(uintptr_t slot) {
+  const auto g = at<uintptr_t>(kTimeGlobals, slot);
+  return g ? &refAt<float>(g, kGlobalValue) : nullptr;
+}
+
+bool readClockUnsafe(Clock& out) {
+  const float* hour = globalValue(kTimeHour);
+  const float* days = globalValue(kTimeDaysPassed);
+  const float* scale = globalValue(kTimeScale);
+  if (!hour || !days || !scale || !std::isfinite(*hour) || !std::isfinite(*days) || !std::isfinite(*scale)) return false;
+  out.hour = *hour;
+  out.daysPassed = *days;
+  out.timeScale = *scale;
+  return true;
+}
+
+bool advanceClockUnsafe(float hours) {
+  const float* scale = globalValue(kTimeScale);
+  if (!scale || !(*scale > 0.001f) || !globalValue(kTimeHour) || !globalValue(kTimeDaysPassed)) return false;
+  reinterpret_cast<TimeAdvanceFn>(kTimeAdvance)(reinterpret_cast<void*>(kTimeGlobals), hours * 3600.0f / *scale);
+  return true;
+}
+
+// Back within the day; across midnight the date stays a day ahead (only the hour shows).
+bool rewindClockUnsafe(float hours) {
+  float* hour = globalValue(kTimeHour);
+  float* days = globalValue(kTimeDaysPassed);
+  if (!hour || !days) return false;
+  float h = *hour - hours;
+  while (h < 0.0f) h += 24.0f;
+  *hour = h;
+  if (*days > hours / 24.0f) *days -= hours / 24.0f;
+  return true;
+}
+
+bool setTimeScaleUnsafe(float scale) {
+  float* v = globalValue(kTimeScale);
+  if (!v) return false;
+  *v = scale;
+  return true;
+}
+
+uintptr_t skyUnsafe() { return reinterpret_cast<uintptr_t>(reinterpret_cast<SkyGetFn>(kSkyGet)()); }
+
+void* weatherForm(uint32_t id) {
+  void* form = reinterpret_cast<LookupFormByIDFn>(kLookupFormByID)(id);
+  return form && at<uint8_t>(reinterpret_cast<uintptr_t>(form), kFormTypeID) == kFormType_Weather ? form : nullptr;
+}
+
+uint32_t currentWeatherUnsafe() {
+  const auto sky = skyUnsafe();
+  return sky ? idOf(at<uintptr_t>(sky, kSkyCurrentWeather)) : 0;
+}
+
+bool forceWeatherUnsafe(uint32_t id) {
+  const auto sky = skyUnsafe();
+  void* w = weatherForm(id);
+  if (!sky || !w) return false;
+  reinterpret_cast<SkyForceWeatherFn>(kSkyForceWeather)(reinterpret_cast<void*>(sky), w, true);
+  return true;
+}
+
+bool overrideWeatherUnsafe(uint32_t id) {
+  const auto sky = skyUnsafe();
+  void* w = weatherForm(id);
+  if (!sky || !w) return false;
+  refAt<void*>(sky, kSkyOverrideWeather) = w;
+  reinterpret_cast<SkyBoolFn>(kSkyHurryTransition)(reinterpret_cast<void*>(sky), true);
+  return true;
+}
+
+bool releaseWeatherUnsafe(uint32_t id) {
+  const auto sky = skyUnsafe();
+  if (!sky || !id || idOf(at<uintptr_t>(sky, kSkyOverrideWeather)) != id) return false;
+  refAt<void*>(sky, kSkyOverrideWeather) = nullptr;
+  return true;
+}
+
+bool readClockGuarded(Clock& out) { GUARDED(readClockUnsafe(out), false) }
+bool advanceClockGuarded(float hours) { GUARDED(advanceClockUnsafe(hours), false) }
+bool rewindClockGuarded(float hours) { GUARDED(rewindClockUnsafe(hours), false) }
+bool setTimeScaleGuarded(float scale) { GUARDED(setTimeScaleUnsafe(scale), false) }
+uint32_t currentWeatherGuarded() { GUARDED(currentWeatherUnsafe(), 0u) }
+bool forceWeatherGuarded(uint32_t id) { GUARDED(forceWeatherUnsafe(id), false) }
+bool overrideWeatherGuarded(uint32_t id) { GUARDED(overrideWeatherUnsafe(id), false) }
+bool releaseWeatherGuarded(uint32_t id) { GUARDED(releaseWeatherUnsafe(id), false) }
+
+}  // namespace
+
+bool readClock(Clock& out) { return readClockGuarded(out); }
+bool advanceClock(float hours) { return std::isfinite(hours) && hours > 0.0f && hours < 48.0f && advanceClockGuarded(hours); }
+bool rewindClock(float hours) { return std::isfinite(hours) && hours > 0.0f && hours < 24.0f && rewindClockGuarded(hours); }
+bool setTimeScale(float scale) { return std::isfinite(scale) && scale >= 0.0f && scale <= 10000.0f && setTimeScaleGuarded(scale); }
+uint32_t currentWeather() { return currentWeatherGuarded(); }
+bool forceWeather(uint32_t weatherId) { return weatherId && forceWeatherGuarded(weatherId); }
+bool overrideWeather(uint32_t weatherId) { return weatherId && overrideWeatherGuarded(weatherId); }
+bool releaseWeather(uint32_t weatherId) { return weatherId && releaseWeatherGuarded(weatherId); }
+
+bool installVatsHook() {
+  if (!gVatsTryEnterNext)
+    gVatsTryEnterNext =
+        reinterpret_cast<VatsTryEnterFn>(patch::hookCall(kVatsEnterCall, reinterpret_cast<void*>(&onVatsTryEnter), kVatsTryEnter, "vats-enter"));
+  return gVatsTryEnterNext != nullptr;
+}
+void setVatsBlocked(bool on) { gVatsBlocked.store(on); }
+bool takeVatsRefused() { return gVatsRefused.exchange(false); }
+
 }  // namespace game

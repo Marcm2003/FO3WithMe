@@ -372,6 +372,39 @@ TEST_CASE("prop motion: poses survive, rides the state channel, and refuses too 
   CHECK_FALSE(decode(w.data(), pm2));
 }
 
+TEST_CASE("world clock: the host's hour and sky survive, ride the state channel, and refuse nonsense") {
+  WorldClock c;
+  c.gameHour = 13.75f;
+  c.daysPassed = 42.5f;
+  c.timeScale = 30.0f;
+  c.worldspace = 0x3C;
+  c.weather = 0x0004A0DE;
+  WorldClock c2;
+  REQUIRE(decode(encode(c), c2));
+  CHECK(c2.gameHour == doctest::Approx(13.75f));
+  CHECK(c2.daysPassed == doctest::Approx(42.5f));
+  CHECK(c2.timeScale == doctest::Approx(30.0f));
+  CHECK(c2.worldspace == 0x3C);
+  CHECK(c2.weather == 0x0004A0DE);
+  CHECK(channelOf(Msg::WorldClock) == Channel::State);
+
+  WorldClock bad = c;
+  bad.gameHour = 25.0f;
+  CHECK_FALSE(decode(encode(bad), c2));
+  bad = c;
+  bad.gameHour = -1.0f;
+  CHECK_FALSE(decode(encode(bad), c2));
+  bad = c;
+  bad.daysPassed = -3.0f;
+  CHECK_FALSE(decode(encode(bad), c2));
+  bad = c;
+  bad.timeScale = 1e6f;
+  CHECK_FALSE(decode(encode(bad), c2));
+  bad = c;
+  bad.gameHour = std::numeric_limits<float>::quiet_NaN();
+  CHECK_FALSE(decode(encode(bad), c2));
+}
+
 TEST_CASE("combat hits refuse negative, huge and unknown damage") {
   CombatMsg out;
   CombatMsg bad;

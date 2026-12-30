@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <limits>
 
 #include <doctest/doctest.h>
 #include "fo3coop/death_sync.h"
@@ -9,6 +10,7 @@
 #include "fo3coop/prop_sync.h"
 #include "fo3coop/quest_sync.h"
 #include "fo3coop/remote_tracker.h"
+#include "fo3coop/world_clock.h"
 #include "fo3coop/world_presence.h"
 
 using namespace fo3coop;
@@ -701,4 +703,57 @@ TEST_CASE("downed: the game getting the player up ends it") {
   r.update(200, true, {});
   r.reset();
   CHECK_FALSE(r.down());
+}
+
+TEST_CASE("clock: a guest follows the host's hour the short way around the dial") {
+  CHECK(followHostHour(10.0f, 10.01f).kind == ClockStep::Kind::None);  // within two game minutes
+  auto s = followHostHour(10.0f, 11.5f);
+  CHECK(s.kind == ClockStep::Kind::Advance);
+  CHECK(s.hours == doctest::Approx(1.5f));
+  s = followHostHour(18.0f, 10.0f);  // the guest waited eight hours
+  CHECK(s.kind == ClockStep::Kind::Rewind);
+  CHECK(s.hours == doctest::Approx(8.0f));
+  s = followHostHour(23.5f, 0.5f);  // across midnight: an hour on, not 23 back
+  CHECK(s.kind == ClockStep::Kind::Advance);
+  CHECK(s.hours == doctest::Approx(1.0f));
+  s = followHostHour(0.5f, 23.5f);
+  CHECK(s.kind == ClockStep::Kind::Rewind);
+  CHECK(s.hours == doctest::Approx(1.0f));
+  CHECK(followHostHour(std::numeric_limits<float>::quiet_NaN(), 3.0f).kind == ClockStep::Kind::None);
+}
+
+TEST_CASE("clock: the host's hour runs on while the message travels, and a wait is a jump") {
+  CHECK(hourLater(12.0f, 30.0f, 120000) == doctest::Approx(13.0f));  // two real minutes at 30x
+  CHECK(hourLater(23.9f, 30.0f, 24000) == doctest::Approx(0.1f).epsilon(0.01));  // past midnight
+  CHECK_FALSE(clockJumped(12.0f, 12.0f + 30.0f / 3600.0f, 30.0f, 1000));  // a second's worth
+  CHECK(clockJumped(12.0f, 20.0f, 30.0f, 1000));                           // waited eight hours
+  CHECK(clockJumped(23.0f, 7.0f, 30.0f, 1000));                            // slept past midnight
+}
+
+TEST_CASE("weather: held while outside in the host's worldspace, forced right after a load") {
+  using S = WeatherFollower::Step;
+  WeatherFollower w;
+  constexpr uint32_t kAnchorage = 0x5D2, kClear = 0x0004A0DE, kRain = 0x0001A40D;
+  CHECK(w.step(kWasteland, kClear, 0, kRain) == S::None);  // we are inside: as it is
+  CHECK(w.step(kWasteland, kClear, kWasteland, kRain) == S::Force);  // first time out: at once
+  CHECK(w.held() == kClear);
+  CHECK(w.step(kWasteland, kClear, kWasteland, kClear) == S::None);
+  CHECK(w.step(kWasteland, kRain, kWasteland, kClear) == S::Override);  // the host's sky changes: ours over time
+  CHECK(w.held() == kRain);
+  CHECK(w.step(0, kRain, kWasteland, kRain) == S::None);  // the host went inside: keep it
+  CHECK(w.step(kAnchorage, kClear, kWasteland, kRain) == S::Release);  // other worldspaces
+  w.released();
+  CHECK(w.held() == 0);
+  CHECK(w.step(kAnchorage, kClear, kWasteland, kRain) == S::None);
+  CHECK(w.step(kWasteland, kClear, kWasteland, kRain) == S::Force);  // together again: at once
+
+  // A save taken out the override; after it the same weather is held again, over time.
+  w.released();
+  CHECK(w.step(kWasteland, kClear, kWasteland, kClear) == S::Override);
+  // Another save loaded: at once again, unless the sky already shows it.
+  w.reset();
+  CHECK(w.step(kWasteland, kClear, kWasteland, kClear) == S::Override);
+  w.reset();
+  CHECK(w.step(kWasteland, kClear, kWasteland, kRain) == S::Force);
+  CHECK(w.step(kWasteland, 0, kWasteland, kRain) == S::None);  // no weather heard
 }

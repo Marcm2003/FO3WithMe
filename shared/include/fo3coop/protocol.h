@@ -58,6 +58,7 @@ enum class Msg : uint8_t {
   Interact = 36,
   Combat = 37,
   PropMotion = 38,
+  WorldClock = 39,
 };
 
 enum class Role : uint8_t { Guest = 0, Host = 1 };
@@ -624,6 +625,19 @@ struct PropMotion {
   uint32_t worldspace = 0;
   uint32_t cell = 0;       // the sender's cell (interiors: where every prop listed is)
   std::vector<PropPose> props;
+  void write(ByteWriter& w) const;
+  bool read(ByteReader& r);
+};
+
+// Host → Guests, once a second and at once when its clock jumps: the host's clock and sky, which
+// are everyone's (world_clock.h, protocol 17). Unreliable: the next one is a second away.
+struct WorldClock {
+  static constexpr Msg kType = Msg::WorldClock;
+  float gameHour = 0;   // 0..24
+  float daysPassed = 0;
+  float timeScale = 30;
+  uint32_t worldspace = 0;  // the host's, 0 inside
+  uint32_t weather = 0;     // the host sky's weather (TESWeather id), 0 none
   void write(ByteWriter& w) const;
   bool read(ByteReader& r);
 };

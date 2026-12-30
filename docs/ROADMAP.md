@@ -28,7 +28,7 @@ keep it true: update it in every release commit.
 | 0.2.4 | Revive a teammate who is down with a Stimpak, a player who is down stays down (and is no longer stuck once up), shared locks, the host's pick of leveled NPCs for everyone |
 | 0.2.5 | Teammate shots aim where they look, smooth walking/running animations without sliding, steady compass pills, and physics prop 3D tracking |
 | 0.2.6 | GOG support (GOG and Steam players play together), Auto Setup under Wine, Linux package fixes |
-| **0.2.7** | **In progress:** dragged corpses |
+| **0.2.7** | **In progress:** dragged corpses, the host's time of day and weather for everyone, V.A.T.S. off while playing together |
 
 ## 0.2.2
 
@@ -157,6 +157,19 @@ keep it true: update it in every release commit.
       own. The log's `corpses:` lines say where the body and its reference are while it moves
 - [ ] In game: the guest drags a raider's corpse and drops it; it moves for the host while it is
       dragged and lies where the guest left it, also after the host leaves the cell and comes back
+- [x] The host's clock and sky: the host sends its game hour, time scale and weather once a
+      second (`WorldClock`, protocol 17), and at once when its clock jumps because it waited or
+      slept. A guest's hour follows it the short way around the dial: forward through the game's
+      own clock update, so days roll over as they do, and back when the guest waited or slept
+      themselves (they still heal), once their menu closes. Outside in the host's worldspace the
+      host's weather is held as the guest's sky override, the way `SetWeather id 1` holds it, so
+      their region never picks another; right after a load it is forced at once. The override is
+      taken out before every save. The log's `clock:` and `sky:` lines say what was followed
+- [x] V.A.T.S. is off while someone else is in the game: it would stop time in that player's
+      world only. Pressing the key plays the game's own "can't enter" sound and says why
+- [ ] In game: the guest loads at another hour; their sky turns to the host's hour and weather.
+      The host waits 3 hours: the guest's clock follows. The guest waits 3 hours: it goes back.
+      V.A.T.S. says it is off for both, and works again once the other player has left
 
 ---
 
@@ -238,7 +251,7 @@ Guests play in the host's world with their own persistent characters.
       for real, harmless, and their aim follows their look (0.2.3)
 - [ ] Cosmetic projectiles; explosions and grenades
 - [x] Player downed → get up next to a teammate (0.2.3)
-- [ ] VATS disabled with a clear message
+- [x] VATS disabled with a clear message (0.2.7)
 - [ ] Checklist: clear Super-Duper Mart with 3 players; nobody sees an enemy alive that another
       sees dead; no enemy ignores a guest; owner leaves mid-fight → fight continues
 
@@ -267,7 +280,8 @@ everyone. The state of the world is what is shared: doors, locks, deaths, where 
       - Mothership Zeta — abduction pulls the whole group
       - Project Purity finale / Broken Steel continuation — host-led, guests follow
 - [x] Fast travel per player, to a teammate too (0.1.4, 0.2.1)
-- [ ] Time/weather/sleep from the host
+- [x] Time/weather/sleep from the host (0.2.7: a guest who waits or sleeps heals, and their clock
+      goes back to the host's)
 - [ ] Checklist: play the main quest from Megaton to Rivet City with two players; audits report
       zero repairs on main-quest items (each repair found becomes a hook)
 

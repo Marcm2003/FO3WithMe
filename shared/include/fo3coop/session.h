@@ -33,6 +33,7 @@ public:
   virtual void onTalk(const Talk&) {}
   virtual void onNpcBatch(const NpcBatch&) {}
   virtual void onPropMotion(const PropMotion&) {}
+  virtual void onWorldClock(const WorldClock&) {}
   virtual void onParty(const PartyMsg&) {}
   virtual void onInteract(const InteractMsg&) {}
   virtual void onCombat(const CombatMsg&) {}
@@ -70,6 +71,7 @@ public:
   void sendTalk(const Talk& talk);
   void sendNpcBatch(const NpcBatch& batch);
   void sendPropMotion(const PropMotion& motion);
+  void sendWorldClock(const WorldClock& clock);  // host only
   void sendParty(const PartyMsg& party);
   void sendInteract(const InteractMsg& msg);
   void sendCombat(const CombatMsg& msg);

@@ -277,6 +277,19 @@ bool PropMotion::read(ByteReader& r) {
   });
 }
 
+void WorldClock::write(ByteWriter& w) const {
+  w.f32(gameHour);
+  w.f32(daysPassed);
+  w.f32(timeScale);
+  w.u32(worldspace);
+  w.u32(weather);
+}
+
+bool WorldClock::read(ByteReader& r) {
+  if (!r.f32(gameHour) || !r.f32(daysPassed) || !r.f32(timeScale) || !r.u32(worldspace) || !r.u32(weather)) return false;
+  return gameHour >= 0.0f && gameHour <= 24.0f && daysPassed >= 0.0f && timeScale >= 0.0f && timeScale <= 10000.0f;
+}
+
 void CombatMsg::write(ByteWriter& w) const {
   w.u8(static_cast<uint8_t>(op));
   w.u8(fromSlot);
@@ -364,6 +377,7 @@ Channel channelOf(Msg m) {
     case Msg::PlayerState:
     case Msg::NpcSync:
     case Msg::PropMotion:
+    case Msg::WorldClock:
       return Channel::State;
     default:
       return Channel::World;

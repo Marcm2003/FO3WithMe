@@ -488,4 +488,33 @@ uint32_t activeDialogNpc();
 // Forces DialogMenu closed (used when server reports Busy).
 bool closeDialogMenu();
 
+// ——— Clock, sky and VATS (0.2.7) ———
+
+struct Clock {
+  float hour = 0;        // GameHour, 0..24
+  float daysPassed = 0;  // GameDaysPassed
+  float timeScale = 30;  // game seconds per real second
+};
+bool readClock(Clock& out);
+// The game's own clock update, as if that many game hours had gone by (days roll over).
+bool advanceClock(float hours);
+// Back that many hours (less than a day).
+bool rewindClock(float hours);
+bool setTimeScale(float scale);
+
+// The sky's current weather (TESWeather id), or 0.
+uint32_t currentWeather();
+// That weather at once, held as the override (what `ForceWeather id 1` does).
+bool forceWeather(uint32_t weatherId);
+// That weather as the override, which the sky changes to over time (what `SetWeather id 1` does).
+bool overrideWeather(uint32_t weatherId);
+// Clears the override if it is still that weather (what ReleaseWeatherOverride does).
+bool releaseWeather(uint32_t weatherId);
+
+// A hook on the player entering VATS: while blocked, the game refuses it with its own "cannot"
+// sound, and takeVatsRefused says it happened.
+bool installVatsHook();
+void setVatsBlocked(bool on);
+bool takeVatsRefused();
+
 }  // namespace game

@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 
+#include "clock.h"
 #include "combat.h"
 #include "deaths.h"
 #include "dev_multi.h"
@@ -155,6 +156,7 @@ public:
     if (!game::installLeveledHook()) LOG_ERROR("leveled: no hook on the game's leveling; guests' leveled actors keep their own picks");
     if (!game::installDownedHook()) LOG_ERROR("downed: no hook on the player's health loss; a killing blow kills, teammate or not");
     if (!game::installReviveHooks()) LOG_ERROR("downed: no Revive hooks; a Stimpak cannot get a teammate who is down up (crouching still can)");
+    if (!game::installVatsHook()) LOG_ERROR("vats: no hook on entering V.A.T.S.; it stays on in co-op and stops time in that world only");
     NativeUI::install();
     Overlay::install();
     quests_.install([this](EventKind kind, std::vector<uint8_t> payload) { session_.proposeEvent(kind, std::move(payload)); });
@@ -303,6 +305,18 @@ public:
         [this](const PropMotion& m) { session_.sendPropMotion(m); });
     downed_.frame(now, active, inCutscene, downedMates(p, inWorld), [this](uint8_t slot) { return teleportToTeammate(slot); },
                   [this](uint8_t slot) { return playerNameOf(slot); }, [this](const std::string& text) { notify(text, 6.0f); });
+    // 0.2.7: the host's clock and sky for everyone, and no V.A.T.S. while someone else is here:
+    // it would stop time in this world only.
+    clock_.frame(now, active, session_.isHost(), p, [this](const WorldClock& c) { session_.sendWorldClock(c); },
+                 [this](const std::string& text) { notify(text, 5.0f); });
+    game::setVatsBlocked(active && !remote_.empty());
+    if (game::takeVatsRefused()) {
+      LOG_INFO("vats: refused, someone else is in the game");
+      if (now - vatsNoticeAt_ >= 4000) {
+        vatsNoticeAt_ = now;
+        notify("V.A.T.S. is off in co-op: it would stop time in your world only.");
+      }
+    }
     combatActive_ = active && puppetsEnabled_;
     {
       combat::View cv;
@@ -490,6 +504,7 @@ public:
     npcs_.releaseAll();
     puppets_.despawnAll("saving");
     downed_.beforeSave();
+    clock_.beforeSave();
   }
   // Right after the save is written.
   void afterSave() { downed_.afterSave(); }
@@ -537,6 +552,7 @@ public:
     locks_.worldChanged();
     leveled_.worldChanged();
     props_.worldChanged();
+    clock_.worldChanged();
     downed_.worldChanged();
     puppets_.worldChanged();
     quests_.reset();
@@ -645,6 +661,7 @@ public:
       locks_.reset();
       leveled_.reset();
       props_.reset();
+      clock_.reset();
     }
     if (phase == Phase::Ended) {
       remote_.clear();
@@ -676,6 +693,8 @@ public:
   void onNpcBatch(const NpcBatch& batch) override { npcs_.onBatch(batch, nowMs()); }
 
   void onPropMotion(const PropMotion& m) override { props_.onMotion(m, nowMs()); }
+
+  void onWorldClock(const WorldClock& c) override { clock_.onClock(c, nowMs()); }
 
   void onParty(const PartyMsg& m) override {
     switch (m.op) {
@@ -874,6 +893,8 @@ private:
   SharedLocks locks_;
   SharedLeveled leveled_;
   SharedProps props_;
+  SharedClock clock_;
+  ULONGLONG vatsNoticeAt_ = 0;
   Downed downed_;
   Quests quests_;
   Dialogue dialogue_;

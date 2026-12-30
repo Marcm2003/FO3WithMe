@@ -337,6 +337,19 @@ RE, 2026-12-05.
 
 Pushable clutter is `MSTT` (`Tire01` `0x0001D0DD`, `ShoppingCart01` `0x0001D357`, `Barrel01` `0x00014E7E`, `TrafficCone01` `0x00020564`); the `STAT` look-alikes (`Tire01Static`, `TireStack01`) never move.
 
+### Clock, sky and V.A.T.S. (`client/src/clock.cpp`, `client/src/game.cpp`)
+
+RE, 2026-12-30. Not confirmed in game yet.
+
+| Symbol | Address | Kind | Source |
+|---|---|---|---|
+| Time globals | `0x01079F68` | data | RE: filled by `0x006E2840` with `LookupFormByID(0x35..0x3A)`: `+0x00` GameYear, `+0x04` GameMonth, `+0x08` GameDay, `+0x0C` GameHour, `+0x10` GameDaysPassed, `+0x14` TimeScale (each a `TESGlobal*`, its float at `+0x24`). `GetCurrentTime` (`0x0050F250`) reads GameHour through `0x006E2A90` |
+| Clock update | `0x006E28B0` | thiscall `(TimeGlobals*, float realSeconds)`, ret 4 | RE: adds `TimeScale * seconds / 3600` hours to GameHour, rolls the day, month and year over, and adds the same over 24 to GameDaysPassed. A guest's clock goes forward through it |
+| Sky | `0x0043C230` | cdecl `Sky* ()` | RE: `Sky+0x10` current weather, `+0x14` the one it changes from, `+0x18` default, `+0x1C` override |
+| ForceWeather | `0x0057DD70` | thiscall `(Sky*, TESWeather*, bool override)`, ret 8 | RE: `Cmd_ForceWeather_Execute`. Sets the current weather (and `+0x1C` with the bool, `+0x18` without), clears `+0x14` and puts the change at its end (`+0xF4` = 1): the sky shows it at once |
+| SetWeather with override | `+0x1C`, then `0x0057ACD0` | thiscall `(Sky*, bool)`, ret 4 | RE: `Cmd_SetWeather_Execute` (`0x00531040`) with the flag writes the weather to `+0x1C` and calls `0x0057ACD0(true)`; the sky then changes to it over time. `ReleaseWeatherOverride` (`0x00531170`) writes `+0x1C` = 0. Weather form type `0x35` |
+| V.A.T.S. entry | call at `0x0078A2EC` to `0x00693AA0` | cdecl `bool ()` | RE: the only call, from the player's V.A.T.S. key handling (`GetControlState(0x10, 1)`, the fight control bit `[player+0x5DC] & 8`, the mode at `0x0108D0A0`). False plays `UIVATSEnterFail` (`0x0078A3D8`), as when no target is in sight. Hooked: false while someone else is in the game |
+
 ## Known from FOSE, not used yet
 
 | Symbol | Address | Source |
