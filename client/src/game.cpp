@@ -988,8 +988,34 @@ bool isPropType(uint8_t t) {
          t == kFormType_Ingredient || t == kFormType_Key || t == kFormType_Note;
 }
 
+bool readRefHeadPosUnsafe(void* ref, float* outPos);
+
+bool isActorRefType(uint8_t t) { return t >= kFormType_NPC && t <= kFormType_LeveledNpc; }
+
+// A corpse with its 3D, read like a prop: its body is where its head bone is drawn, since the
+// ragdoll moves the body however far the reference stays behind. False for the living, and for a
+// body without a head bone.
+bool readCorpseUnsafe(uintptr_t r, uint32_t id, PropReading& p) {
+  void* actor = cast(reinterpret_cast<void*>(r), kTD_TESObjectREFR, kTD_Actor);
+  if (!actor || !isDeadActor(actor)) return false;
+  float body[3];
+  if (!readRefHeadPosUnsafe(reinterpret_cast<void*>(r), body)) return false;
+  p = PropReading{};
+  p.refId = id;
+  placeOf(r, p.cellId, p.worldspaceId);
+  for (int i = 0; i < 3; ++i) {
+    p.pos[i] = at<float>(r, kRefPos + 4 * i);
+    p.rot[i] = at<float>(r, kRefRot + 4 * i);
+    p.nodePos[i] = body[i];
+  }
+  p.hasNodePos = true;
+  p.corpse = true;
+  return true;
+}
+
 // One prop with its 3D: where its reference says it is, and where its 3D is drawn.
 void readPropUnsafe(uintptr_t r, uint32_t id, PropReading& p) {
+  p = PropReading{};
   p.refId = id;
   placeOf(r, p.cellId, p.worldspaceId);
   for (int i = 0; i < 3; ++i) {
@@ -1004,21 +1030,27 @@ void readPropUnsafe(uintptr_t r, uint32_t id, PropReading& p) {
   }
 }
 
-// The props around the player that have their 3D (no 3D, no physics).
+// The props around the player that have their 3D (no 3D, no physics), and the corpses (0.2.7).
 size_t readCellPropsUnsafe(PropReading* out, size_t cap) {
   size_t n = 0;
   forEachLoadedRef([&](uintptr_t r, uint32_t id) {
     const auto base = at<uintptr_t>(r, kRefBaseForm);
-    if (!base || !isPropType(at<uint8_t>(base, kFormTypeID)) || !has3D(r)) return true;
-    readPropUnsafe(r, id, out[n++]);
+    if (!base || !has3D(r)) return true;
+    const uint8_t type = at<uint8_t>(base, kFormTypeID);
+    if (isPropType(type))
+      readPropUnsafe(r, id, out[n++]);
+    else if (isActorRefType(type) && readCorpseUnsafe(r, id, out[n]))
+      ++n;
     return n < cap;
   });
   return n;
 }
 
+// A living actor is no prop: false until it is a corpse.
 bool readPropOneUnsafe(void* ref, PropReading& out) {
   const auto r = reinterpret_cast<uintptr_t>(ref);
   if ((at<uint32_t>(r, kFormFlags) & kFlagDisabled) || !has3D(r)) return false;
+  if (cast(ref, kTD_TESObjectREFR, kTD_Actor)) return readCorpseUnsafe(r, idOf(r), out);
   readPropUnsafe(r, idOf(r), out);
   return true;
 }

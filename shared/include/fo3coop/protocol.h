@@ -224,7 +224,8 @@ struct LeveledPickEvent {
 };
 
 // EventKind::PropRest: a loose object came to rest here after someone moved it, and lies here for
-// everyone (prop_sync.h).
+// everyone (prop_sync.h). A corpse is one too (protocol 17): its place is where its body (its head
+// bone) is, not its reference, and its rotation is not applied.
 struct PropRestEvent {
   uint32_t refId = 0;
   PropPlace place;
@@ -614,7 +615,8 @@ struct PropPose {
 
 // Any player → the others: the loose objects moving in the sender's world right now (carried,
 // pushed, rolling, falling), about 20 times a second, so the others see them move instead of
-// jumping once they stop. Unreliable; the PropRest event still says where each one ends up.
+// jumping once they stop. Unreliable; the PropRest event still says where each one ends up. A
+// dragged corpse is one too (protocol 17), its pose its body.
 struct PropMotion {
   static constexpr Msg kType = Msg::PropMotion;
   uint8_t slot = kNoSlot;  // filled in by the server

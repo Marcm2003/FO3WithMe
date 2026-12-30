@@ -540,6 +540,25 @@ TEST_CASE("prop tracker: one we placed that never reads still is ours only for a
   CHECK(restProp(t, kTire, outside(60, 0), now));             // and dropped: news
 }
 
+TEST_CASE("prop tracker: a corpse falling where it died is no news, a drag after it is") {
+  PropTracker t;
+  uint64_t now = 0;
+  CHECK_FALSE(scanProp(t, kRaider, outside(0, 0, 120), now));  // its body as it dies: the head up high
+  CHECK_FALSE(t.restedHere(kRaider));                          // not to be moved here yet
+  now += 250;
+  CHECK_FALSE(scanProp(t, kRaider, outside(60, 0, 40), now));  // falling
+  CHECK_FALSE(t.movingHere(kRaider));
+  now += 250;
+  CHECK_FALSE(restProp(t, kRaider, outside(130, 0, 8), now));  // on the ground: where it lies
+  CHECK(t.restedHere(kRaider));
+  CHECK_FALSE(scanProp(t, kRaider, outside(180, 20, 8), now)); // dragged away
+  CHECK(t.movingHere(kRaider));
+  now += 250;
+  CHECK(restProp(t, kRaider, outside(400, 60, 8), now));       // and left: news
+  t.endScan();                                                 // a scan without it: unloaded
+  CHECK_FALSE(t.restedHere(kRaider));                          // back to settling when it loads
+}
+
 TEST_CASE("prop tracker: moving it to the shared place is not news") {
   PropTracker t;
   uint64_t now = 0;

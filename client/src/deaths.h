@@ -1,5 +1,4 @@
 #pragma once
-#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -36,8 +35,7 @@ public:
   void reset();
 
 private:
-  void scan(uint64_t nowMs, const ProposeFn& propose);
-  void watchCorpses(const uint32_t* dead, size_t count);
+  void scan(const ProposeFn& propose);
   void enforce(uint64_t nowMs, uint8_t mySlot, uint32_t localDialogNpc, const PuppetRefFn& puppetRefOf);
 
   struct Attempt {
@@ -49,8 +47,4 @@ private:
   std::map<uint32_t, Attempt> attempts_;
   std::map<uint32_t, fo3coop::PropPlace> fellAt_;  // where it fell in the world that announced it
   uint64_t lastScanAt_ = 0;
-  // Dragged corpses (0.2.4): whether a body's reference follows the body, from the log.
-  std::map<uint32_t, std::array<float, 3>> corpseLogged_;  // body position at the last line
-  uint64_t lastCorpseWatchAt_ = 0;
-  uint32_t corpseLogs_ = 0;
 };

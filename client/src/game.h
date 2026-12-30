@@ -219,11 +219,16 @@ struct PropReading {
   // the reference's own position lags behind.
   float nodePos[3] = {0, 0, 0};
   bool hasNodePos = false;
+  // A dead actor (0.2.7): nodePos is where its body is, its head bone, which the ragdoll moves
+  // away from the reference.
+  bool corpse = false;
 };
 // The non-dynamic loose objects with their 3D in the loaded cells around the player: the things
-// a player picks up, and the moveable statics (tires, carts, barrels). Returns how many were written.
+// a player picks up, the moveable statics (tires, carts, barrels), and the corpses. Returns how
+// many were written.
 size_t readCellProps(PropReading* out, size_t maxCount);
-// One loaded object read the same way. False when it is disabled or has no 3D.
+// One loaded object read the same way. False when it is disabled, has no 3D, or is an actor
+// still alive.
 bool readProp(void* ref, PropReading& out);
 // Puts a loaded object (and its physics body) at `pos`, rotated `rot` radians on X, Y and Z.
 bool placeRef(void* ref, const float pos[3], const float rot[3]);

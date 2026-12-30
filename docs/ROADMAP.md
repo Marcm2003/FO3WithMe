@@ -148,8 +148,15 @@ keep it true: update it in every release commit.
 
 ## 0.2.7 — in progress
 
-- [ ] Dragged corpses: once the log shows whether a ragdoll's reference position follows its
-      body, share corpses like props
+- [x] Dragged corpses: a corpse someone drags, pushes or blasts away lies in the same place for
+      everyone, and the others see it move while it is dragged. Corpses are props now
+      (`PropRest`, `PropMotion`, protocol 17), placed by their body (the head bone) instead of
+      their reference, so it works whether or not the reference follows the ragdoll: the
+      reference moves by as much as the body has to, the way `MoveTo` moves a corpse. Only a body
+      that has come to rest is moved, and where a corpse falls when it dies is still each world's
+      own. The log's `corpses:` lines say where the body and its reference are while it moves
+- [ ] In game: the guest drags a raider's corpse and drops it; it moves for the host while it is
+      dragged and lies where the guest left it, also after the host leaves the cell and comes back
 
 ---
 

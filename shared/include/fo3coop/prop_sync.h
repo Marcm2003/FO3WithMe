@@ -20,7 +20,8 @@ struct PropPlace {
 // rest in the same place in every world (ROADMAP 0.2.2). Every player reads the loose objects
 // around them and announces the ones that came to rest away from where they last rested
 // (EventKind::PropRest). The server keeps the order, the latest announcement for an object is
-// where it rests for everyone, and each world puts its copy there once it is loaded.
+// where it rests for everyone, and each world puts its copy there once it is loaded. Corpses are
+// props too (0.2.7): their place is where their body is, not their reference.
 //
 // This class is the bookkeeping, free of the game: which readings are someone moving an object
 // here, and which objects still have to move here.
@@ -95,6 +96,13 @@ public:
     const Seen& s = it->second;
     return s.known && s.moved && (s.rest.worldspace != s.last.worldspace || s.rest.cell != s.last.cell ||
                                   distSq(s.rest, s.last) > kStreamUnits * kStreamUnits);
+  }
+
+  // Has come to rest here at least once since it loaded (a corpse: since it fell): from then on,
+  // what our scans see is the object as it lies, not one still settling.
+  bool restedHere(uint32_t refId) const {
+    const auto it = seen_.find(refId);
+    return it != seen_.end() && it->second.known;
   }
 
   // Still loaded, but not read this scan: nothing changes until it is.
