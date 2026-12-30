@@ -28,7 +28,8 @@ keep it true: update it in every release commit.
 | 0.2.4 | Revive a teammate who is down with a Stimpak, a player who is down stays down (and is no longer stuck once up), shared locks, the host's pick of leveled NPCs for everyone |
 | 0.2.5 | Teammate shots aim where they look, smooth walking/running animations without sliding, steady compass pills, and physics prop 3D tracking |
 | 0.2.6 | GOG support (GOG and Steam players play together), Auto Setup under Wine, Linux package fixes |
-| **0.2.7** | **In progress:** dragged corpses, the host's time of day and weather for everyone, V.A.T.S. off while playing together |
+| 0.2.7 | Dragged corpses move for everyone, the host's time of day and weather for everyone, V.A.T.S. off while playing together |
+| **0.2.8** | **In progress:** fixes from players' reports (teammates seen looking at the Pip-Boy, NPC looks, the tutorial quest, corpses killed in another world) |
 
 ## 0.2.2
 
@@ -146,7 +147,7 @@ keep it true: update it in every release commit.
       `setup-linux.sh` stamps the DLC dates the doctor checks
 - [ ] In game: a GOG player patched by Auto Setup joins a Steam player
 
-## 0.2.7 — in progress
+## 0.2.7
 
 - [x] Dragged corpses: a corpse someone drags, pushes or blasts away lies in the same place for
       everyone, and the others see it move while it is dragged. Corpses are props now
@@ -170,6 +171,15 @@ keep it true: update it in every release commit.
 - [ ] In game: the guest loads at another hour; their sky turns to the host's hour and weather.
       The host waits 3 hours: the guest's clock follows. The guest waits 3 hours: it goes back.
       V.A.T.S. says it is off for both, and works again once the other player has left
+
+## 0.2.8 — in progress
+
+- [ ] A teammate is no longer seen looking at the Pip-Boy when they are not
+- [ ] NPCs look the same (face, hair, outfit) in every world
+- [ ] The per-player tutorial quest (CGTutorial, `00059C85`) is not shared: its notices, such as
+      "crippled", are each player's own
+- [ ] A corpse killed in another player's world no longer floats in the air for a while before
+      it falls
 
 ---
 
