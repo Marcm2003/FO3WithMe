@@ -29,7 +29,8 @@ keep it true: update it in every release commit.
 | 0.2.5 | Teammate shots aim where they look, smooth walking/running animations without sliding, steady compass pills, and physics prop 3D tracking |
 | 0.2.6 | GOG support (GOG and Steam players play together), Auto Setup under Wine, Linux package fixes |
 | 0.2.7 | Dragged corpses move for everyone, the host's time of day and weather for everyone, V.A.T.S. off while playing together |
-| **0.2.8** | **In progress:** fixes from players' reports (teammates seen looking at the Pip-Boy, NPC looks, the tutorial quest, corpses killed in another world) |
+| 0.2.8 | The co-op logo and loading screen show without a mod manager's archive invalidation, the logo and Discord button on the right of the menus, a loading tip for every marker color |
+| **0.2.9** | **In progress:** fixes from players' reports (teammates seen looking at the Pip-Boy, NPC looks, the tutorial quest, corpses killed in another world) |
 
 ## 0.2.2
 
@@ -172,18 +173,21 @@ keep it true: update it in every release commit.
       The host waits 3 hours: the guest's clock follows. The guest waits 3 hours: it goes back.
       V.A.T.S. says it is off for both, and works again once the other player has left
 
-## 0.2.8 — in progress
+## 0.2.8
 
 - [x] The co-op logo in the main and pause menus and the co-op loading screen show without a
       mod manager's archive invalidation: with Fallout.ini's `bInvalidateOlderFiles=0` a menu
       looks for its pictures in the BSAs only, so these loose files showed the game's
       "file not found" picture. The plugin turns that setting on in memory, as archive
       invalidation does (the Fallout.ini file is left alone). Both textures also carry mipmaps now
-- [ ] In game: with `bInvalidateOlderFiles=0` the logo and the loading screen show
+- [x] In game: with `bInvalidateOlderFiles=0` the logo shows (2026-12-30)
 - [x] The co-op logo and Discord button sit at the bottom right of the main and pause menus,
       under the game's own list, instead of over the text on the left
 - [x] The loading screen tip says the colored compass markers are your friends, each in the
       color they picked in the launcher, instead of naming only cyan
+
+## 0.2.9 — in progress
+
 - [ ] A teammate is no longer seen looking at the Pip-Boy when they are not
 - [ ] NPCs look the same (face, hair, outfit) in every world
 - [ ] The per-player tutorial quest (CGTutorial, `00059C85`) is not shared: its notices, such as
