@@ -337,7 +337,7 @@ RE, 2026-12-05.
 
 Pushable clutter is `MSTT` (`Tire01` `0x0001D0DD`, `ShoppingCart01` `0x0001D357`, `Barrel01` `0x00014E7E`, `TrafficCone01` `0x00020564`); the `STAT` look-alikes (`Tire01Static`, `TireStack01`) never move.
 
-### Clock, sky and V.A.T.S. (`client/src/clock.cpp`, `client/src/game.cpp`)
+### Clock, sky, V.A.T.S. and menu pictures (`client/src/clock.cpp`, `client/src/game.cpp`, `client/src/native_ui.cpp`)
 
 RE, 2026-12-30. Not confirmed in game yet.
 
@@ -348,6 +348,8 @@ RE, 2026-12-30. Not confirmed in game yet.
 | Sky | `0x0043C230` | cdecl `Sky* ()` | RE: `Sky+0x10` current weather, `+0x14` the one it changes from, `+0x18` default, `+0x1C` override |
 | ForceWeather | `0x0057DD70` | thiscall `(Sky*, TESWeather*, bool override)`, ret 8 | RE: `Cmd_ForceWeather_Execute`. Sets the current weather (and `+0x1C` with the bool, `+0x18` without), clears `+0x14` and puts the change at its end (`+0xF4` = 1): the sky shows it at once |
 | SetWeather with override | `+0x1C`, then `0x0057ACD0` | thiscall `(Sky*, bool)`, ret 4 | RE: `Cmd_SetWeather_Execute` (`0x00531040`) with the flag writes the weather to `+0x1C` and calls `0x0057ACD0(true)`; the sky then changes to it over time. `ReleaseWeatherOverride` (`0x00531170`) writes `+0x1C` = 0. Weather form type `0x35` |
+| Menu image file lookup | `0x00BFD588..0x00BFD63F` | code | RE, 2026-12-30: a tile image builds `"Data\Textures\" + filename`, tries the texture cache (`0x00829350`), then `FileFinder::FindFile(path, out, 6, -1)` (`0x00BC7D50` on `[0x011785D0]`); not found → the path becomes `sMissingImage` (`[0x00F62E20]`, `Data\Textures\Interface\Shared\missing_image.dds`, the "PIP-OS error -26 file not found" picture) |
+| FindFile flags and archive invalidation | `0x00BC7A40`; `bUseArchives` byte `0x01069080`, `bInvalidateOlderFiles` byte `0x01069081` | thiscall | RE, 2026-12-30: flag `1` clear → search the BSAs first (`0x00BCB4A0`). Then, if `bUseArchives` is on and `bInvalidateOlderFiles` off, the flags stay; flag `2` set skips the loose `_access` check and flag `4` the extra search paths. So with Fallout.ini's `bInvalidateOlderFiles=0` a menu never finds a loose texture. The bytes are set from the `[Archive]` settings by `0x006E4E40` (`0x00BC8960`, `0x00BC8A10`). The plugin sets `0x01069081` to 1, as a mod manager's archive invalidation does |
 | V.A.T.S. entry | call at `0x0078A2EC` to `0x00693AA0` | cdecl `bool ()` | RE: the only call, from the player's V.A.T.S. key handling (`GetControlState(0x10, 1)`, the fight control bit `[player+0x5DC] & 8`, the mode at `0x0108D0A0`). False plays `UIVATSEnterFail` (`0x0078A3D8`), as when no target is in sight. Hooked: false while someone else is in the game |
 
 ## Known from FOSE, not used yet

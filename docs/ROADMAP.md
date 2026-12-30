@@ -174,11 +174,12 @@ keep it true: update it in every release commit.
 
 ## 0.2.8 — in progress
 
-- [x] The co-op logo in the main and pause menus and the co-op loading screen show at every
-      texture quality: their DDS files had no mipmaps, so below High textures
-      (`iTexMipMapSkip` 1 or 2) the game found nothing left to load and showed its
-      "file not found" picture. Both now carry the full mipmap chain
-- [ ] In game: with Medium textures the logo and the loading screen show
+- [x] The co-op logo in the main and pause menus and the co-op loading screen show without a
+      mod manager's archive invalidation: with Fallout.ini's `bInvalidateOlderFiles=0` a menu
+      looks for its pictures in the BSAs only, so these loose files showed the game's
+      "file not found" picture. The plugin turns that setting on in memory, as archive
+      invalidation does (the Fallout.ini file is left alone). Both textures also carry mipmaps now
+- [ ] In game: with `bInvalidateOlderFiles=0` the logo and the loading screen show
 - [x] The co-op logo and Discord button sit at the bottom right of the main and pause menus,
       under the game's own list, instead of over the text on the left
 - [x] The loading screen tip says the colored compass markers are your friends, each in the

@@ -46,6 +46,11 @@ constexpr uintptr_t kTileReadXML = 0x00BF37B0;             // thiscall Tile* (Ti
 constexpr uintptr_t kAddTileFromTemplate = 0x00BFD250;     // thiscall Tile* (Menu*, Tile* parent, const char* tmpl, u32)
 constexpr uintptr_t kFindTileChild = 0x00BEB8C0;           // cdecl Tile* (Tile* parent, const char* name)
 constexpr uintptr_t kTraitNameToID = 0x00BECD70;           // cdecl uint32_t (const char* name, int unk)
+// [Archive] bInvalidateOlderFiles as the file finder reads it (bool, set from the INI by 0x006E4E40).
+// A menu image looks its file up with FindFile flags 6 (0x00BFD5EF), and while bUseArchives is on and
+// this is off, those flags search the BSAs only (0x00BC7A8C): a loose texture such as the co-op logo
+// or loading slide is "not found" and the game draws its sMissingImage picture instead.
+constexpr uintptr_t kInvalidateOlderFiles = 0x01069081;
 
 constexpr uintptr_t kMenuTileMenu = 0x04;
 constexpr uintptr_t kIfaceActiveTile = 0xBC;
@@ -251,6 +256,19 @@ void __fastcall onStartHandleClick(void* startMenu, void* /*edx*/, uint32_t butt
     return;
   }
   gStartHandleClickNext(startMenu, buttonId, clickedTile);
+}
+
+// Lets menu images find loose files, as archive invalidation in a mod manager (or
+// bInvalidateOlderFiles=1 in Fallout.ini) does. True when it was off and is on now.
+bool allowLooseInterfaceTexturesGuarded() {
+  __try {
+    auto* flag = reinterpret_cast<volatile uint8_t*>(kInvalidateOlderFiles);
+    if (*flag) return false;
+    *flag = 1;
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
 }
 
 void updateStartMenuBadgeGuarded(const char* versionLabel) {
@@ -874,6 +892,8 @@ void NativeUI::frame(bool active, const std::vector<Puppets::TagInfo>& tags, con
 
   char verStr[32];
   std::snprintf(verStr, sizeof verStr, "v%s", fo3coop::kModVersion);
+  if (allowLooseInterfaceTexturesGuarded())
+    LOG_INFO("native-ui: menus may use loose textures now (bInvalidateOlderFiles was off): the co-op logo and loading slide are loose files");
   updateStartMenuBadgeGuarded(verStr);
   updateLoadingTipGuarded();
   updateCompassAndDialogueGuarded(active, compItems, nComp, dlgSnap);
