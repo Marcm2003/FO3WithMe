@@ -41,6 +41,16 @@ Write-Host "Build: $Build"
 & $launcher doctor --fix
 if ($LASTEXITCODE -ne 0) { throw 'The install is not ready; see doctor above (scripts\setup-game.ps1 fixes it).' }
 
+# Two full-screen copies fight over the display and the first one hangs: both run windowed.
+$prefs = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Fallout3\FalloutPrefs.ini'
+if (Test-Path $prefs) {
+  $ini = Get-Content -LiteralPath $prefs
+  if ($ini -match '^\s*bFull Screen\s*=\s*1') {
+    $ini -replace '^\s*bFull Screen\s*=\s*1', 'bFull Screen=0' | Set-Content -LiteralPath $prefs -Encoding Default
+    Write-Host 'Fallout 3 set to windowed (bFull Screen=0 in FalloutPrefs.ini). Tick Full screen in the launcher to play full screen again.'
+  }
+}
+
 $hostArgs = @('host', '--local-only', '--dev-multi', '--port', $Port, '--name', $HostName)
 if ($HostColor) { $hostArgs += @('--color', $HostColor) }
 $guestArgs = @('join', '--dev-multi', '--server', "127.0.0.1:$Port", '--name', $GuestName)
