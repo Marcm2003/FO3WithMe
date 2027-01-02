@@ -134,7 +134,7 @@ fo3coop.exe join --server <host-ip>:7850 --name "Vault101Buddy"
 .\scripts\two-instances.ps1
 ```
 
-Fallout 3 normally refuses to start a second copy; the script launches both with `--dev-multi`, which lifts that for testing, and runs the game windowed (`bFull Screen=0` in `FalloutPrefs.ini`, since two full-screen copies fight over the display). Set `bAlwaysActive=1` in `FALLOUT.INI` so the window without focus keeps running.
+Fallout 3 normally refuses to start a second copy; the script launches both with `--dev-multi`, which lifts that for testing, and runs the game windowed (`bFull Screen=0` in `FalloutPrefs.ini`, since two full-screen copies fight over the display). Set `bAlwaysActive=1` in `FALLOUT.INI` so the window without focus keeps running. With `-Gamepad`, both windows are played at once: the host with the keyboard and mouse (keep it in front), the guest with a gamepad (the script sets `bBackground Keyboard=0`, so the keyboard stops reaching both).
 
 ### 5. Optional Remaster Graphics (ReShade 6.8 SSGI + Reflections)
 

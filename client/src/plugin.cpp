@@ -1028,6 +1028,10 @@ bool FOSEPlugin_Load(const fose::FOSEInterface* fose) {
            config->role == Role::Host ? "host" : "guest", GetCurrentProcessId(), GetCurrentThreadId());
   if (files::env("FO3COOP_DEV_MULTI") == "1")
     LOG_INFO("dev-multi: second instance on this PC %s", game::allowSecondInstance() ? "allowed" : "NOT allowed (imports not found)");
+  if (const std::string input = files::env("FO3COOP_INPUT"); input == "keyboard")
+    LOG_INFO("input: keyboard and mouse only, the gamepad is %s", game::ignoreGamepad() ? "left to the other window" : "STILL read (XInput imports not found)");
+  else if (input == "gamepad")
+    LOG_INFO("input: the gamepad, also while this window is in the background");
 
   gHandle = fose->GetPluginHandle();
   auto* messaging = static_cast<fose::FOSEMessagingInterface*>(fose->QueryInterface(fose::kInterface_Messaging));

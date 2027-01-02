@@ -286,6 +286,7 @@ struct SessionOptions {
   std::string color;  // optional 6-hex RRGGBB player compass/tag pill color
   bool localOnly = false;
   bool devMulti = false;  // let a second Fallout 3 run on this PC (testing host + guest on one machine)
+  std::string input;      // testing two windows at once: "keyboard" (no gamepad) or "gamepad"
   std::optional<fs::path> gameDir;
 };
 
@@ -357,6 +358,7 @@ int runSession(const SessionOptions& o) {
   };
   if (!color.empty()) vars.push_back({L"FO3COOP_PLAYER_COLOR", files::widen(color)});
   if (o.devMulti) vars.push_back({L"FO3COOP_DEV_MULTI", L"1"});
+  if (!o.input.empty()) vars.push_back({L"FO3COOP_INPUT", files::widen(o.input)});
 
   // The server lives in a job that closes with this process: no orphan servers, ever.
   HANDLE job = CreateJobObjectW(nullptr, nullptr);
@@ -417,7 +419,9 @@ void usage() {
       "fo3coop host [--port 7850] [--name NAME] [--id ID] [--color RRGGBB] [--local-only] [--game-dir DIR]\n"
       "fo3coop join --server HOST[:PORT] [--name NAME] [--id ID] [--color RRGGBB] [--game-dir DIR]\n"
       "With FO3COOP_NET=host|client and FO3COOP_NET_PORT set, no command is needed.\n"
-      "--dev-multi (host/join): allow a second Fallout 3 on this PC, for testing.");
+      "--dev-multi (host/join): allow a second Fallout 3 on this PC, for testing.\n"
+      "--input keyboard|gamepad (host/join): testing two windows at once, keyboard and mouse in one\n"
+      "  (it ignores the gamepad), the gamepad in the other.");
 }
 
 }  // namespace
@@ -450,6 +454,7 @@ int wmain(int argc, wchar_t** argv) {
     else if (a == L"--json") json = true;
     else if (a == L"--local-only") o.localOnly = true;
     else if (a == L"--dev-multi") o.devMulti = true;
+    else if (a == L"--input" && v && (args[i + 1] == L"keyboard" || args[i + 1] == L"gamepad")) o.input = files::narrow(args[++i]);
     else if (a == L"--port" && v) o.port = static_cast<uint16_t>(_wtoi(args[++i].c_str()));
     else if (a == L"--server" && v) o.server = files::narrow(args[++i]);
     else if (a == L"--name" && v) o.name = files::narrow(args[++i]);

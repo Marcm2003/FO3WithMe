@@ -14,4 +14,12 @@ namespace game {
 // True when both import entries were patched.
 bool allowSecondInstance();
 
+// Development only, for two windows played at once (launcher --input keyboard, FO3COOP_INPUT):
+// this window ignores the gamepad, so the other window (--input gamepad) is played with it while
+// this one takes the keyboard and mouse. The game polls XInput whether or not its window is active
+// (OSInputGlobals 0x00BE8FD0, no focus check), so the gamepad window needs no change; keeping the
+// keyboard out of it is bBackground Keyboard=0 (Fallout.ini), which scripts\two-instances.ps1 sets.
+// True when both XInput import entries point at this plugin.
+bool ignoreGamepad();
+
 }  // namespace game

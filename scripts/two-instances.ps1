@@ -11,6 +11,10 @@
   Folder with fo3coop.exe (default: whichever of build\win32\bin\Debug and Release was built last).
 .PARAMETER Port
   UDP port for this test (default 7850).
+.PARAMETER Gamepad
+  Play both windows at once: the host with the keyboard and mouse (it ignores the gamepad), the
+  guest with the gamepad, also while its window is in the background. Sets bBackground Keyboard=0
+  in Fallout.ini, so the keyboard only reaches the window in front.
 #>
 param(
   [string]$Build,
@@ -18,7 +22,8 @@ param(
   [string]$HostName = 'Host',
   [string]$GuestName = 'Guest',
   [string]$HostColor = '',
-  [string]$GuestColor = ''
+  [string]$GuestColor = '',
+  [switch]$Gamepad
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -55,6 +60,21 @@ $hostArgs = @('host', '--local-only', '--dev-multi', '--port', $Port, '--name', 
 if ($HostColor) { $hostArgs += @('--color', $HostColor) }
 $guestArgs = @('join', '--dev-multi', '--server', "127.0.0.1:$Port", '--name', $GuestName)
 if ($GuestColor) { $guestArgs += @('--color', $GuestColor) }
+
+if ($Gamepad) {
+  # With bBackground Keyboard=1 the keyboard drives both windows at once.
+  $ini = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Fallout3\Fallout.ini'
+  if (Test-Path $ini) {
+    $text = Get-Content -LiteralPath $ini
+    if ($text -match '^\s*bBackground Keyboard\s*=\s*1') {
+      $text -replace '^\s*bBackground Keyboard\s*=\s*1', 'bBackground Keyboard=0' | Set-Content -LiteralPath $ini -Encoding Default
+      Write-Host 'bBackground Keyboard=0 in Fallout.ini: the keyboard only reaches the window in front now.'
+    }
+  }
+  $hostArgs += @('--input', 'keyboard')
+  $guestArgs += @('--input', 'gamepad')
+  Write-Host "$HostName plays with the keyboard and mouse (keep its window in front), $GuestName with the gamepad."
+}
 
 Start-Process -FilePath $launcher -ArgumentList $hostArgs -WorkingDirectory $Build
 Start-Sleep -Seconds 3   # the server is up 300 ms after the host launcher starts; the game takes longer

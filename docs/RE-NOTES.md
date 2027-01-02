@@ -32,6 +32,19 @@ runs (the log shows the mutex renamed ~18 ms after `FOSEPlugin_Load`). Only with
 `FO3COOP_DEV_MULTI=1`; two instances on one PC share `My Games\Fallout3` (INIs, saves), which is
 fine for testing and not something players do.
 
+Two windows played at once (`--input keyboard|gamepad`, RE 2027-01-02). With `bBackground
+Keyboard=1` (`Fallout.ini`, `[Controls]`) the keyboard reaches both windows, which is why both
+used to move together; `scripts\two-instances.ps1 -Gamepad` sets it to 0.
+
+| Address | Code | Meaning |
+|---|---|---|
+| `0x00D9B368` / `0x00D9B364` | IAT, `XINPUT1_3.dll` ordinals 2 / 3 | `XInputGetState` / `XInputSetState`, imported by ordinal; reached through the thunks `0x007F3746` (`jmp [0x00D9B368]`) and `0x00C21CE0` |
+| `0x00BE8FD0` | `OSInputGlobals` poll | saves the last pad state, then `XInputGetState(0, 0x011795A0)`; `0x011795C0` = 1 when a pad answered. No check of the window's focus: the window in the background reads the pad too |
+| `0x00D9B02C` | IAT, `DINPUT8.dll!DirectInput8Create` | keyboard and mouse |
+
+The keyboard window's plugin points both XInput entries at functions that answer
+`ERROR_DEVICE_NOT_CONNECTED`, so only the other window plays with the pad (and takes its rumble).
+
 ### FOSE 1.3b2 load messages (verified in game and in FOSE's sources)
 
 - `kMessage_PreLoadGame` and `kMessage_PostLoadGame` are declared but **never sent**:
