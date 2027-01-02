@@ -25,7 +25,7 @@ struct Settings {
   int fps = 60, megabits = 40;
   bool audio = true;
   bool grid = true;  // false: one window large
-  float sidebar = 320, bottom = 290;
+  float left = 250, right = 300, dock = 240;
 };
 
 struct Toast {
@@ -46,7 +46,7 @@ class App {
   void stopAll();
   bool anyRunning() const;
   bool launching() const { return !pending_.empty() || doctor_; }
-  Instance* add();
+  Instance* add(bool bot = false);
   void remove(Instance* i);
   Instance* host() const;
 
@@ -60,6 +60,7 @@ class App {
   void toggleRecord(Instance* i);
   bool recording(const Instance* i) const;
   const Recorder* recorder(const Instance* i) const;
+  void order(Instance* i, bool follow, bool fire);  // a companion
   void setMuted(Instance* i, bool muted);
   void setPad(Instance* i);  // after its input changed
   void saveLogs();
@@ -82,6 +83,7 @@ class App {
  private:
   void loadSettings();
   bool start(Instance& i);
+  bool startBot(Instance& i);
   void finishDoctor();
   std::filesystem::path newFile(const Instance& i, const char* extension) const;
 

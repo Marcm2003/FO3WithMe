@@ -947,7 +947,7 @@ ULONGLONG gLastFrame = 0;
 
 void runTick(bool frame) {
   if (!gCoop || GetCurrentThreadId() != gMainThread) return;
-  devkit::frame();
+  devkit::frame(frame);
   try {
     gCoop->tick(frame);
   } catch (const std::exception& e) {
@@ -1051,9 +1051,8 @@ bool FOSEPlugin_Load(const fose::FOSEInterface* fose) {
   else if (input.rfind("gamepad:", 0) == 0)
     game::routeGamepad(std::atoi(input.c_str() + 8) - 1);
   if (const std::string instance = files::env("FO3COOP_DEVKIT"); !instance.empty()) {
-    auto* console = static_cast<fose::FOSEConsoleInterface*>(fose->QueryInterface(fose::kInterface_Console));
     LOG_INFO("devkit: DirectInput %s", devkit::hookDirectInput() ? "hooked" : "NOT hooked (import not found)");
-    devkit::start(instance, console ? console->RunScriptLine : nullptr,
+    devkit::start(instance, &game::runConsoleLine,
                   [] { return gCoop ? gCoop->devkitStatus() : std::string("phase=starting"); });
   }
 

@@ -1,6 +1,7 @@
 #include "instance.h"
 
 #include <dwmapi.h>
+#include <shobjidl.h>
 #include <tlhelp32.h>
 
 #include <cstdio>
@@ -109,7 +110,8 @@ void Pipe::run(std::string path) {
 // ── Processes ───────────────────────────────────────────────────────────────────────────────────
 
 HANDLE launch(const std::wstring& exe, const std::wstring& args, const std::wstring& dir,
-              const std::vector<std::pair<std::wstring, std::wstring>>& env, std::function<void(std::string)> line, DWORD* pid) {
+              const std::vector<std::pair<std::wstring, std::wstring>>& env, std::function<void(std::string)> line, DWORD* pid,
+              HANDLE* input) {
   std::wstring block;
   wchar_t* current = GetEnvironmentStringsW();
   for (const wchar_t* p = current; *p; p += wcslen(p) + 1) {
@@ -129,7 +131,10 @@ HANDLE launch(const std::wstring& exe, const std::wstring& args, const std::wstr
   if (!CreatePipe(&read, &write, &sa, 0)) return nullptr;
   SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
 
-  // Only this handle is inherited: the output pipe of one launch must not stay open in another.
+  HANDLE inherited[2] = {write, nullptr}, feed = nullptr;
+  if (input && CreatePipe(&inherited[1], &feed, &sa, 0)) SetHandleInformation(feed, HANDLE_FLAG_INHERIT, 0);
+
+  // Only these are inherited: the output pipe of one launch must not stay open in another.
   SIZE_T size = 0;
   InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
   std::vector<uint8_t> attributes(size);
@@ -137,9 +142,10 @@ HANDLE launch(const std::wstring& exe, const std::wstring& args, const std::wstr
   si.StartupInfo.cb = sizeof si;
   si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
   si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = write;
+  si.StartupInfo.hStdInput = inherited[1];
   si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
   InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size);
-  UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &write, sizeof write, nullptr, nullptr);
+  UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, (inherited[1] ? 2 : 1) * sizeof(HANDLE), nullptr, nullptr);
 
   PROCESS_INFORMATION pi{};
   std::wstring cmd = L"\"" + exe + L"\" " + args;
@@ -148,12 +154,15 @@ HANDLE launch(const std::wstring& exe, const std::wstring& args, const std::wstr
                                  &si.StartupInfo, &pi);
   DeleteProcThreadAttributeList(si.lpAttributeList);
   CloseHandle(write);
+  if (inherited[1]) CloseHandle(inherited[1]);
   if (!ok) {
+    if (feed) CloseHandle(feed);
     line("could not start " + fo3coop::files::narrow(exe) + " (error " + std::to_string(GetLastError()) + ")");
     CloseHandle(read);
     return nullptr;
   }
   CloseHandle(pi.hThread);
+  if (input) *input = feed;
   if (pid) *pid = pi.dwProcessId;
   std::thread([read, line] {
     std::string pending;
@@ -215,6 +224,7 @@ bool alive(DWORD pid) {
 }  // namespace
 
 Instance::~Instance() {
+  if (orders) CloseHandle(orders);
   if (process) CloseHandle(process);
 }
 
@@ -223,9 +233,20 @@ std::string Instance::stat(const char* key) const {
   return it == status.end() ? std::string() : it->second;
 }
 
-const char* Instance::stateText() const {
+void Instance::order(const std::string& line) {
+  if (!orders) return;
+  const std::string text = line + "\n";
+  DWORD n = 0;
+  WriteFile(orders, text.data(), static_cast<DWORD>(text.size()), &n, nullptr);
+}
+
+std::string Instance::stateText() const {
   if (!running()) return "Stopped";
   if (stopAskedAt) return "Closing";
+  if (config.bot) {
+    std::lock_guard lock(report->mutex);
+    return report->doing.empty() ? "Starting" : report->doing;
+  }
   if (!window) return "Starting";
   if (!live()) return "Loading";
   const ULONGLONG now = GetTickCount64();
@@ -234,6 +255,9 @@ const char* Instance::stateText() const {
 }
 
 void Instance::forget() {
+  if (orders) CloseHandle(orders);
+  orders = nullptr;
+  report = std::make_shared<BotReport>();
   if (process) CloseHandle(process);
   process = nullptr;
   processId = gamePid = 0;
@@ -248,6 +272,16 @@ void Instance::update(bool) {
   pipe.poll();
   const ULONGLONG now = GetTickCount64();
   if (process && WaitForSingleObject(process, 0) == WAIT_OBJECT_0) return forget();
+  if (config.bot) {
+    if (stopAskedAt && now - stopAskedAt > 3000) kill();
+    return;
+  }
+  // Minimized, a window is not drawn and its live view freezes: put it back where it lives.
+  if (window && IsIconic(window) && now - lastRestore > 200) {
+    lastRestore = now;
+    ShowWindowAsync(window, SW_SHOWNOACTIVATE);
+    park();
+  }
   if (!process && gamePid && now - lastWindowSearch > 500 && !alive(gamePid)) return forget();
 
   if (running() && now - lastWindowSearch > 500) {
@@ -293,7 +327,8 @@ void Instance::update(bool) {
 void Instance::askStop() {
   if (!running() || stopAskedAt) return;
   stopAskedAt = GetTickCount64();
-  if (live()) pipe.send("console qqq");  // the game's own quit-to-desktop command
+  if (config.bot) order("quit");
+  else if (live()) pipe.send("console qqq");  // the game's own quit-to-desktop command
   else kill();
 }
 
@@ -306,8 +341,19 @@ void Instance::kill() {
   }
 }
 
+// A parked window has no taskbar button: clicking it there would only minimize it.
+static void showInTaskbar(HWND window, bool show) {
+  static ITaskbarList* bar = [] {
+    ITaskbarList* b = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&b)))) b->HrInit();
+    return b;
+  }();
+  if (bar) show ? bar->AddTab(window) : bar->DeleteTab(window);
+}
+
 void Instance::park() {
   if (!window) return;
+  showInTaskbar(window, false);
   // A line two pixels wide and 60 high stays on the last monitor's right edge: a window with nothing
   // to see is presented at 33 fps, whatever the game does (measured with the mock: 280 fps with the
   // line). Not in the corner itself, which Windows 11 rounds off.
@@ -332,6 +378,7 @@ void Instance::popOut() {
   if (!window) return;
   poppedOut = true;
   parked = false;
+  showInTaskbar(window, true);
   SetWindowPos(window, HWND_TOP, 60, 60, 0, 0, SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
 }
 

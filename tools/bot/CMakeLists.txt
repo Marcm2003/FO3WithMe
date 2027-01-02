@@ -1,4 +1,4 @@
-add_library(fo3coop_bot_lib STATIC bot.cpp)
+add_library(fo3coop_bot_lib STATIC bot.cpp companion.cpp)
 target_include_directories(fo3coop_bot_lib PUBLIC .)
 target_link_libraries(fo3coop_bot_lib PUBLIC fo3coop_shared)
 

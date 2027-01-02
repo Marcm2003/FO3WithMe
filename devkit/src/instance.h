@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -19,6 +20,7 @@ enum class InputKind { KeyboardMouse, Devices, Pad1, Pad2, Pad3, Pad4, None };
 struct InstanceConfig {
   std::string name = "Host";  // letters and digits: it names the log and the pipe
   bool host = false;
+  bool bot = false;  // a companion (tools/bot/companion.h): no game and no window
   float color[3] = {0.42f, 0.83f, 0.52f};
   InputKind input = InputKind::KeyboardMouse;
   std::string keyboard, mouse;  // Raw Input device paths, for InputKind::Devices
@@ -48,6 +50,13 @@ class Pipe {
   unsigned nextId_ = 1;
 };
 
+// What a companion last said about itself, written by the thread that reads its output.
+struct BotReport {
+  std::mutex mutex;
+  std::string doing;
+  int health = 100, kills = 0;
+};
+
 struct Instance {
   explicit Instance(InstanceConfig c) : config(std::move(c)) {}
   ~Instance();
@@ -64,12 +73,16 @@ struct Instance {
   bool poppedOut = false;  // left on the desktop as a normal window
   bool muted = false;
   bool configured = false;  // input sent after the pipe connected
-  ULONGLONG lastAsk = 0, stopAskedAt = 0, lastStatus = 0, lastWindowSearch = 0;
+  HANDLE orders = nullptr;  // a companion's standard input
+  std::shared_ptr<BotReport> report = std::make_shared<BotReport>();
+  bool follow = true, fire = true;
+  void order(const std::string& line);
+  ULONGLONG lastAsk = 0, stopAskedAt = 0, lastStatus = 0, lastWindowSearch = 0, lastRestore = 0;
 
   bool running() const { return process || gamePid; }
   bool live() const { return pipe.connected(); }
   std::string stat(const char* key) const;
-  const char* stateText() const;
+  std::string stateText() const;
 
   // Once per UI frame: processes, window, status.
   void update(bool mock);
@@ -89,9 +102,10 @@ struct Instance {
 };
 
 // Runs `exe args` with extra environment variables and no console window; its output goes to
-// `line`, from a thread. Returns the process handle (null: it did not start).
+// `line`, from a thread. `input` receives the write end of its standard input. Returns the process handle (null: it did not start).
 HANDLE launch(const std::wstring& exe, const std::wstring& args, const std::wstring& dir,
-              const std::vector<std::pair<std::wstring, std::wstring>>& env, std::function<void(std::string)> line, DWORD* pid);
+              const std::vector<std::pair<std::wstring, std::wstring>>& env, std::function<void(std::string)> line, DWORD* pid,
+              HANDLE* input = nullptr);
 
 std::string safeName(const std::string& name);
 

@@ -1,1 +1,2 @@
-Dear ImGui 1.91.9b (docking branch), unmodified, MIT: `imgui/LICENSE.txt`. https://github.com/ocornut/imgui
+- `imgui/`: Dear ImGui 1.91.9b (docking branch), unmodified, MIT: `imgui/LICENSE.txt`. https://github.com/ocornut/imgui
+- `fonts/`: Manrope, Sora and JetBrains Mono, Latin subset at fixed weights, SIL Open Font License 1.1: the `*-OFL.txt` files.

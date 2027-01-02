@@ -13,17 +13,34 @@ captures to the folder; exit code 0 means every check passed. Run it after any c
 
 ## Using it
 
-- **Launch all** installs the build's plugin (`fo3coop doctor --fix`), then starts the host and the guests.
+Players and scenarios on the left, the game windows in the middle, the selected player on the right,
+logs and console below. The dividers can be dragged.
+
+- **Launch** installs the build's plugin (`fo3coop doctor --fix`), then starts the host, the guests and
+  the companions. The `+` next to Players adds a game window or a companion, 8 in all.
 - **Click a window** to play it. **Right Ctrl** gives the mouse back. **Ctrl+1, Ctrl+2...** jump to a window.
-- Each player's card says what plays it: the shared keyboard and mouse, its own keyboard / mouse, or
-  gamepad 1 to 4. Players with their own devices all play at once, as soon as one is being played;
-  for players with own devices only, click any of their windows.
-- The card also sets the render size (720p to 4K) for the next launch.
-- **Logs**: every plugin, the server and the launchers in one list. A session's logs are copied to a
-  dated folder when its last game closes, or with Save logs.
+- **Player** (right): what plays it (the shared keyboard and mouse, its own keyboard / mouse, or gamepad
+  1 to 4), its render size (720p to 4K) for the next launch, quick commands, live values. Players with
+  their own devices all play at once, as soon as one is being played; for players with own devices only,
+  click any of their windows.
+- **Companions** join without a game: see below.
+- **Logs**: every plugin, the server and the launchers in one list. It follows the newest line until you
+  scroll up. A session's logs are copied to a dated folder when its last game closes, or with the save button.
 - **Console**: a console command on one window or all. What the game prints back is not shown yet.
 - **Scenarios**: one-click command lists. `devkit/scenarios.txt` is the default and explains the format.
 - **Capture**: PNG screenshots and MP4 clips (H.264, with that game's sound only).
+
+### Companions
+
+`fo3coop-bot --companion` (`tools/bot/companion.*`) is a guest with no game behind it. It follows the host,
+draws a 10mm pistol on NPCs that are hostile to the host, reloads, takes damage, goes down and can be helped
+up. The DevKit starts it and gives it orders through its standard input: `follow`, `stay`, `fire`, `hold`, `quit`.
+
+- It knows nothing about the world's geometry: it walks exactly where the host walked, and it can shoot
+  through a wall.
+- Its aim is a hit chance that falls with distance. Damage goes through the same message as a real guest's.
+- It wears the host's face and body, with combat armor.
+- The host marks hostile NPCs in its stream (`npcflag::kHostile`), so the host needs a build that has it.
 
 Files go to `Documents\My Games\Fallout3\FO3Coop\devkit`: `settings.ini`, `scenarios.txt` (your copy),
 `captures\`, `sessions\`.
@@ -40,6 +57,7 @@ Files go to `Documents\My Games\Fallout3\FO3Coop\devkit`: `settings.ini`, `scena
 | `devkit/src/capture.*`, `audio.*` | PNG (WIC), MP4 (Media Foundation), one process's sound (WASAPI) |
 | `devkit/src/logs.*`, `scenarios.*` | Following log files; reading the scenarios file |
 | `devkit/mock/mock_game.cpp` | Stands in for the game, with the plugin's real DevKit code |
+| `tools/bot/companion.*` | The companions: what they decide (`CompanionBrain`) and their connection |
 | `client/src/devkit.*` | Plugin: the pipe, DirectInput hooks, focus |
 | `client/src/devkit_capture.*` | Plugin: copies the back buffer to shared memory in `Present` |
 | `client/src/dev_multi.*` | Plugin: second instance, gamepad routing, INI overrides |
@@ -60,7 +78,7 @@ Commands run on the game's main thread, so there are no answers while it loads.
 
 | Request | Answer or effect |
 |---|---|
-| `ping`, `status` | `status`: pid, hwnd, role, phase, players, cell, position |
+| `ping`, `status` | `status`: pid, hwnd, role, phase, players, cell, position, fps |
 | `console <line>`, `notify <text>` | |
 | `input injected on\|off`, `input kbm on\|off`, `input pad <0..3\|-1>` | The app uses `injected` and `pad`; `kbm` lets the real keyboard and mouse through |
 | `keys <64 hex digits>` | 256 bits, one per `DIK_*` code |
@@ -74,6 +92,9 @@ Commands run on the game's main thread, so there are no answers while it loads.
 - **The game's window is parked on the right edge of the screen with a line two pixels wide still
   visible.** With nothing visible Windows presents it at 33 fps. Measured with the mock at 280 Hz: one
   pixel, or the rounded corner, is not enough.
+- **A minimized game is put back at once.** Windows does not draw a minimized window, so its live view
+  freezes. Parked windows have no taskbar button, and one that is minimized anyway is restored and parked.
+- **The window draws its own title bar** (`WM_NCCALCSIZE`, `WM_NCHITTEST`) and keeps Windows' other borders.
 - **Captures come from the back buffer**, so a 4K render gives a 4K clip whatever the size on screen.
 - **Losing the focus is hidden from the game** (`WM_ACTIVATE`, window procedure `0x006E5130`): it would
   open the pause menu. It also creates its devices with `GetActiveWindow()`, null in the background.
@@ -81,22 +102,25 @@ Commands run on the game's main thread, so there are no answers while it loads.
 
 ## State
 
-Checked with the self-test (mock): launching, status, live view, parking, injected keys and mouse, INI
-override, console, scenarios, 4K and 720p screenshots, two clips at once (4K and 720p, 30 fps, sound),
-closing, saved logs.
+Checked with the self-test (mock): launching, status, live view, parking, restoring a minimized window,
+injected keys and mouse, INI override, console, scenarios, the log's wheel, the title bar, a companion
+process starting and stopping, 4K and 720p screenshots, two clips at once (4K and 720p, 30 fps, sound),
+closing, saved logs. Checked with the unit tests: what companions decide, and one in a real server with a
+host bot.
 
-**Not tried in Fallout 3 yet.** First session, in this order:
+**In Fallout 3**, one short session: both games started, connected and were shown. Two problems came out
+of it, fixed since and not tried again there: windows froze when minimized, and console commands were
+refused. To try, in this order:
 
-1. Launch all. Both windows show in the live view and neither opens the pause menu.
-2. The size in the card is what the game renders: a screenshot at "As the game renders it" has that size.
-   The plugin log says how many INI settings were overridden; that the game reads its INIs after the
-   plugin loads is an assumption.
+1. Launch. Neither window opens the pause menu, and minimizing the DevKit or a popped-out game freezes nothing.
+2. The chosen size is what the game renders: a screenshot at "As the game renders it" has that size.
 3. Click a window: keys, mouse look, menus, the Pip-Boy. Right Ctrl lets go.
 4. One player on a gamepad, the other on the keyboard.
 5. Console: `tgm`. Then each scenario: the names were read from `Fallout3.esm`, but how `coc` behaves
    during a session, and the forced weather on guests, were not tried.
-6. A 1080p clip, then 4K: frame rate, colors, sound. The plugin log gives the cost per frame.
-7. Two keyboards or two mice: Raw Input assignment was never run with real devices.
+6. A companion: it follows, goes through doors, and "Host spawns raiders" makes it shoot. Then several.
+7. A 1080p clip, then 4K: frame rate, colors, sound. The plugin log gives the cost per frame.
+8. Two keyboards or two mice: Raw Input assignment was never run with real devices.
 
 Next ideas: show what the console prints; teleport one player to another; load a given save at launch;
 bookmark the position; a global hotkey to record; marks in the log when something looks wrong.

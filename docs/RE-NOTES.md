@@ -45,6 +45,24 @@ used to move together; `scripts\two-instances.ps1 -Gamepad` sets it to 0.
 The keyboard window's plugin points both XInput entries at functions that answer
 `ERROR_DEVICE_NOT_CONNECTED`, so only the other window plays with the pad (and takes its rumble).
 
+### DevKit: console lines, hostility, main loop (`client/src/devkit.cpp`, `client/src/game.cpp`)
+
+RE, 2027-01-02. FOSE 1.3b2 has no console interface for plugins (`RunScriptLine` is compiled out), so a
+line is run as the game's own console does it, in the function around `0x0062C783`:
+
+| Address | What |
+|---|---|
+| `0x0062B5D0` | `ConsoleManager` singleton, `(bool create)` |
+| `0x00517010` / `0x00519960` | `Script` constructor / destructor |
+| `0x004553B0` | marks the script temporary |
+| `0x00517450` | `Script::SetText` |
+| `0x00518D30` | compile and run: `(script, *console, 1, ref)`; `ref` is the picked reference, `[0x01075B24]+0xF0` |
+| `0x006195D0` | console print (variadic), not hooked yet |
+| `0x0050FF60` | `GetShouldAttack` evaluation, cdecl `(self, target, unused, double* result)` |
+| `0x006EEAE1` | main loop: with another window active and `bAlwaysActive` (`0x0107A550`) 0, it stops drawing and sleeps 50 ms |
+
+Not yet run in the game: the console sequence and `GetShouldAttack` called from the plugin.
+
 ### FOSE 1.3b2 load messages (verified in game and in FOSE's sources)
 
 - `kMessage_PreLoadGame` and `kMessage_PostLoadGame` are declared but **never sent**:

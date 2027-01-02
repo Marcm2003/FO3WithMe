@@ -236,6 +236,7 @@ void NpcSync::frame(uint64_t nowMs, bool active, bool isHost, bool inCutscene, c
         p.killer = combat::lastAttacker(p.refId);
       } else {
         authoritative_.insert(p.refId);
+        if ((p.flags & npcflag::kInCombat) && game::wouldAttackPlayer(p.refId)) p.flags |= npcflag::kHostile;
         const auto action = game::lastWeaponAction(p.refId);
         p.weaponAction = action.group;
         p.weaponActionSeq = action.seq;

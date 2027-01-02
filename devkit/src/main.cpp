@@ -70,6 +70,37 @@ void holdMouse(HWND hwnd, bool hold) {
   ShowCursor(!hold);
 }
 
+int frameHeight(HWND hwnd) {
+  const UINT dpi = GetDpiForWindow(hwnd);
+  return GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+// The program's icon as a texture, for the title bar.
+ID3D11ShaderResourceView* iconTexture(HINSTANCE inst) {
+  constexpr int kSide = 48;
+  HICON icon = static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_ICON, kSide, kSide, 0));
+  ICONINFO info{};
+  if (!icon || !GetIconInfo(icon, &info)) return nullptr;
+  std::vector<uint32_t> pixels(kSide * kSide);
+  BITMAPINFO bi{};
+  bi.bmiHeader = {sizeof bi.bmiHeader, kSide, -kSide, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+  HDC dc = GetDC(nullptr);
+  GetDIBits(dc, info.hbmColor, 0, kSide, pixels.data(), &bi, DIB_RGB_COLORS);
+  ReleaseDC(nullptr, dc);
+  DeleteObject(info.hbmColor);
+  DeleteObject(info.hbmMask);
+  DestroyIcon(icon);
+  const D3D11_TEXTURE2D_DESC d{kSide, kSide, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+  const D3D11_SUBRESOURCE_DATA data{pixels.data(), kSide * 4, 0};
+  ID3D11Texture2D* texture = nullptr;
+  ID3D11ShaderResourceView* view = nullptr;
+  if (SUCCEEDED(gDevice->CreateTexture2D(&d, &data, &texture))) {
+    gDevice->CreateShaderResourceView(texture, nullptr, &view);
+    texture->Release();
+  }
+  return view;
+}
+
 LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   const bool playing = gApp && gApp->input.playing();
   if (msg == WM_INPUT && gApp) {
@@ -93,8 +124,11 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   } else {
     if (gApp && msg == WM_KEYDOWN && wp >= '1' && wp <= '8' && GetKeyState(VK_CONTROL) < 0) {
       const size_t n = wp - '1';
-      if (n < gApp->instances.size()) {
-        dk::Instance* i = gApp->instances[n].get();
+      std::vector<dk::Instance*> games;
+      for (auto& g : gApp->instances)
+        if (!g->config.bot) games.push_back(g.get());
+      if (n < games.size()) {
+        dk::Instance* i = games[n];
         gApp->selected = i;
         if (i->live() && i->config.input == dk::InputKind::KeyboardMouse) gApp->input.play(gApp->instances, i);
       }
@@ -103,6 +137,23 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 1;
   }
   switch (msg) {
+    // The DevKit draws its own title bar: the window keeps its other three borders.
+    case WM_NCCALCSIZE: {
+      if (!wp) break;
+      RECT& r = reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0];
+      const LONG top = r.top;
+      DefWindowProcW(hwnd, msg, wp, lp);
+      r.top = top + (IsZoomed(hwnd) ? frameHeight(hwnd) : 0);
+      return 0;
+    }
+    case WM_NCHITTEST: {
+      const LRESULT hit = DefWindowProcW(hwnd, msg, wp, lp);
+      if (hit != HTCLIENT || playing) return hit;
+      POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+      ScreenToClient(hwnd, &p);
+      if (!IsZoomed(hwnd) && p.y < frameHeight(hwnd) / 2) return HTTOP;
+      return gUi && gUi->dragsWindow({static_cast<float>(p.x), static_cast<float>(p.y)}) ? HTCAPTION : HTCLIENT;
+    }
     case WM_SIZE:
       gHidden = wp == SIZE_MINIMIZED;
       if (gDevice && !gHidden) {
@@ -113,7 +164,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       return 0;
     case WM_GETMINMAXINFO:
-      reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize = {1100, 700};
+      reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize = {1180, 700};
       return 0;
     case WM_DPICHANGED: {
       const RECT* r = reinterpret_cast<const RECT*>(lp);
@@ -160,13 +211,18 @@ bool screenshotOfScreen(HWND hwnd, const std::filesystem::path& file) {
 // A mock session driven by the clock, without touching the real keyboard or mouse.
 class SelfTest {
  public:
-  SelfTest(dk::App& app, std::filesystem::path dir) : app_(app), dir_(std::move(dir)), report_(dir_ / "report.txt") {
+  SelfTest(dk::App& app, dk::Ui& ui, std::filesystem::path dir) : app_(app), ui_(ui), dir_(std::move(dir)), report_(dir_ / "report.txt") {
     app_.instances[0]->config.width = 3840, app_.instances[0]->config.height = 2160;
     app_.settings.captureHeight = 0;
     app_.settings.fps = 30;
     SetWindowPos(app_.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     auto& a = *app_.instances[0];
     auto& b = *app_.instances[1];
+    auto& bot = *app_.add(true);
+    // Names of its own: a DevKit in use nearby would take these windows for its Host and Guest.
+    a.config.name = "TestHost", b.config.name = "TestGuest";
+    a.pipe.open(a.config.name), b.pipe.open(b.config.name);
+    app_.selected = &a;
     wait("both mocks start and answer", 15000, [&] { return a.live() && b.live() && !a.status.empty() && !b.status.empty() && a.window && b.window; }, [&] { app_.launch(); });
     wait("window parked on the screen's edge", 3000, [&] { RECT r; GetWindowRect(a.window, &r); return !MonitorFromPoint({r.left + 20, r.top + 20}, MONITOR_DEFAULTTONULL); });
     wait("INI override gives 4K", 3000, [&] { return a.stat("size") == "3840x2160"; });
@@ -181,6 +237,29 @@ class SelfTest {
     pause(2500);  // the first second runs at full speed whatever happens
     wait("parked windows run at full speed", 6000, [&] { return std::atoi(a.stat("fps").c_str()) > 50 && std::atoi(b.stat("fps").c_str()) > 50; });
     wait("picture of the DevKit", 1000, [&] { return screenshotOfScreen(app_.hwnd, dir_ / "ui.png"); });
+    wait("the title bar moves the window, its buttons do not", 1000, [&] {
+      RECT r;
+      GetClientRect(app_.hwnd, &r);
+      auto hit = [&](int x, int y) {
+        POINT p{x, y};
+        ClientToScreen(app_.hwnd, &p);
+        return SendMessageW(app_.hwnd, WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y));
+      };
+      return hit(100, 20) == HTCAPTION && hit(r.right / 2 - 20, 22) == HTCLIENT && hit(r.right - 20, 20) == HTCLIENT && hit(r.right / 2, 300) == HTCLIENT;
+    });
+    wait("the companion answers", 5000, [&] { return bot.stateText() == "Connecting"; });
+    wait("a minimized window comes back and keeps running", 5000, [&] { return minimized_ && !IsIconic(a.window) && a.parked; }, [&] {
+      ShowWindow(a.window, SW_SHOWMINNOACTIVE);
+      minimized_ = true;
+    });
+    pause(2500);
+    wait("full speed after that", 6000, [&] { return std::atoi(a.stat("fps").c_str()) > 50; });
+    wait("the wheel scrolls the console up and it stays", 3000, [&] { return !ui_.logAtEnd && ++held_ > 20; }, [&] {
+      for (int n = 0; n < 100; ++n) app_.logs.add("console", "line " + std::to_string(n));
+      ui_.showConsole();
+      wheelSoon_ = 3;
+    });
+    wait("and back down it follows again", 3000, [&] { return ui_.logAtEnd; }, [&] { wheelSoon_ = -60; });
     wait("4K and 720p screenshots", 15000, [&] { return count(".png") == 2; }, [&] { app_.shot(nullptr); });
     wait("recording both windows", 5000, [&] { return app_.recording(&a) && app_.recording(&b) && app_.recorder(&a)->frames() > 5; }, [&] { app_.toggleRecord(&a); app_.toggleRecord(&b); });
     pause(5000);
@@ -195,6 +274,12 @@ class SelfTest {
     if (steps_.empty()) {
       for (const auto& l : app_.logs.lines) report_ << "  " << l.source << " | " << l.text << "\n";
       return PostQuitMessage(exitCode);
+    }
+    // The step before may have only just shown the list: give it a few frames.
+    if (wheelSoon_ && ++wheelWait_ > 15) {
+      ImGui::GetIO().AddMousePosEvent(ui_.logCenter.x, ui_.logCenter.y);
+      ImGui::GetIO().AddMouseWheelEvent(0, wheelSoon_);
+      wheelSoon_ = 0, wheelWait_ = 0;
     }
     Step& s = steps_.front();
     if (!s.started) {
@@ -227,9 +312,13 @@ class SelfTest {
     return n;
   }
   dk::App& app_;
+  dk::Ui& ui_;
   std::filesystem::path dir_;
   std::ofstream report_;
   std::deque<Step> steps_;
+  bool minimized_ = false;
+  int held_ = 0, wheelWait_ = 0;
+  float wheelSoon_ = 0;
 };
 
 }  // namespace
@@ -253,7 +342,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  WNDCLASSEXW wc{sizeof wc, CS_CLASSDC, wndProc, 0, 0, inst, LoadIconW(inst, MAKEINTRESOURCEW(101)), LoadCursorW(nullptr, IDC_ARROW), CreateSolidBrush(RGB(14, 17, 19)), nullptr, L"FO3WithMeDevKit", nullptr};
+  WNDCLASSEXW wc{sizeof wc, CS_CLASSDC, wndProc, 0, 0, inst, LoadIconW(inst, MAKEINTRESOURCEW(101)), LoadCursorW(nullptr, IDC_ARROW), CreateSolidBrush(RGB(9, 9, 11)), nullptr, L"FO3WithMeDevKit", nullptr};
   wc.hIconSm = wc.hIcon;
   RegisterClassExW(&wc);
   const float dpi = static_cast<float>(GetDpiForSystem()) / 96.0f;
@@ -263,8 +352,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
   HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"FO3WithMe DevKit", WS_OVERLAPPEDWINDOW, work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
   const BOOL dark = TRUE;
   DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
-  const COLORREF caption = RGB(21, 25, 28);
-  DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof caption);
+  const COLORREF border = RGB(51, 51, 55);
+  DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border, sizeof border);
+  SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   if (!createDevice(hwnd)) return MessageBoxW(hwnd, L"Direct3D 11 is not available.", L"FO3WithMe DevKit", MB_ICONERROR), 1;
 
   ImGui::CreateContext();
@@ -276,10 +366,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
   {
     dk::App app(hwnd, mock, data);
     dk::Ui ui(app);
+    ui.logo = reinterpret_cast<ImTextureID>(iconTexture(inst));
     gApp = &app;
     gUi = &ui;
     std::unique_ptr<SelfTest> test;
-    if (!testDir.empty()) test = std::make_unique<SelfTest>(app, testDir);
+    if (!testDir.empty()) test = std::make_unique<SelfTest>(app, ui, testDir);
     ShowWindow(hwnd, test ? SW_SHOWNOACTIVATE : SW_SHOWDEFAULT);
     for (bool open = true; open;) {
       MSG m;
@@ -306,7 +397,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
       ImGui::NewFrame();
       ui.draw();
       ImGui::Render();
-      const float clear[4] = {0.055f, 0.067f, 0.075f, 1};
+      const float clear[4] = {0.035f, 0.035f, 0.043f, 1};
       gContext->OMSetRenderTargets(1, &gTarget, nullptr);
       gContext->ClearRenderTargetView(gTarget, clear);
       ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

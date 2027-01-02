@@ -573,6 +573,7 @@ inline constexpr uint8_t kNoLimb = 0xFF;
 namespace npcflag {
 inline constexpr uint8_t kDead = 0x01;
 inline constexpr uint8_t kInCombat = 0x02;
+inline constexpr uint8_t kHostile = 0x04;  // in combat, and would attack the host: fair game for companions
 }  // namespace npcflag
 
 inline constexpr uint16_t kFullHealth = 0xFFFF;

@@ -39,7 +39,8 @@ App::App(HWND window, bool useMock, fs::path dataDir) : hwnd(window), mock(useMo
     add();
   }
   selected = instances.front().get();
-  for (auto& i : instances) i->pipe.open(i->config.name);  // finds games left running by an earlier DevKit
+  for (auto& i : instances)
+    if (!i->config.bot) i->pipe.open(i->config.name);  // finds games left running by an earlier DevKit
   input.attach(hwnd);
   reloadScenarios();
 }
@@ -70,15 +71,17 @@ void App::loadSettings() {
   settings.megabits = std::clamp(number("DevKit", "megabits", settings.megabits), 2, 200);
   settings.audio = number("DevKit", "audio", 1) != 0;
   settings.grid = number("DevKit", "grid", 1) != 0;
-  settings.sidebar = static_cast<float>(number("DevKit", "sidebar", 320));
-  settings.bottom = static_cast<float>(number("DevKit", "bottom", 290));
+  settings.left = static_cast<float>(number("DevKit", "left", 250));
+  settings.right = static_cast<float>(number("DevKit", "right", 300));
+  settings.dock = static_cast<float>(number("DevKit", "dock", 240));
   const int count = std::clamp(number("DevKit", "instances", 0), 0, 8);
   for (int n = 0; n < count; ++n) {
     const std::string s = "Instance" + std::to_string(n + 1);
     InstanceConfig c;
     c.name = safeName(text(s, "name", "Player" + std::to_string(n + 1)));
     if (c.name.empty() || std::any_of(instances.begin(), instances.end(), [&](auto& i) { return i->config.name == c.name; })) continue;
-    c.host = number(s, "host", n == 0) != 0 && !host();
+    c.bot = number(s, "bot", 0) != 0;
+    c.host = !c.bot && number(s, "host", n == 0) != 0 && !host();
     unsigned rgb = 0x6BD485;
     sscanf(text(s, "color", "6BD485").c_str(), "%x", &rgb);
     for (int k = 0; k < 3; ++k) c.color[k] = static_cast<float>((rgb >> (16 - 8 * k)) & 255) / 255.0f;
@@ -110,14 +113,16 @@ void App::saveSettings() {
   num("DevKit", "megabits", settings.megabits);
   num("DevKit", "audio", settings.audio);
   num("DevKit", "grid", settings.grid);
-  num("DevKit", "sidebar", static_cast<int>(settings.sidebar));
-  num("DevKit", "bottom", static_cast<int>(settings.bottom));
+  num("DevKit", "left", static_cast<int>(settings.left));
+  num("DevKit", "right", static_cast<int>(settings.right));
+  num("DevKit", "dock", static_cast<int>(settings.dock));
   num("DevKit", "instances", static_cast<int>(instances.size()));
   for (size_t n = 0; n < instances.size(); ++n) {
     const std::string s = "Instance" + std::to_string(n + 1);
     const InstanceConfig& c = instances[n]->config;
     put(s, "name", c.name);
     num(s, "host", c.host);
+    num(s, "bot", c.bot);
     put(s, "color", hexColor(c));
     num(s, "input", static_cast<int>(c.input));
     put(s, "keyboard", c.keyboard);
@@ -135,21 +140,24 @@ Instance* App::host() const {
   return nullptr;
 }
 
-Instance* App::add() {
+Instance* App::add(bool bot) {
   static constexpr float kColors[][3] = {{0.42f, 0.83f, 0.52f}, {0.98f, 0.70f, 0.30f}, {0.38f, 0.68f, 0.98f}, {0.93f, 0.45f, 0.62f}, {0.72f, 0.58f, 0.96f}, {0.35f, 0.82f, 0.80f}};
   if (instances.size() >= 8) return nullptr;
   InstanceConfig c;
-  c.host = !host();
+  c.bot = bot;
+  c.host = !bot && !host();
   auto taken = [&](const std::string& n) { return std::any_of(instances.begin(), instances.end(), [&](auto& i) { return i->config.name == n; }); };
-  c.name = c.host ? "Host" : "Guest";
-  for (int n = 2; taken(c.name); ++n) c.name = (c.host ? "Host" : "Guest") + std::to_string(n);
+  const std::string base = bot ? "Companion" : c.host ? "Host" : "Guest";
+  c.name = base;
+  for (int n = 2; taken(c.name); ++n) c.name = base + std::to_string(n);
   memcpy(c.color, kColors[instances.size() % std::size(kColors)], sizeof c.color);
   instances.push_back(std::make_unique<Instance>(c));
   return instances.back().get();
 }
 
 void App::remove(Instance* gone) {
-  if (gone->running() || instances.size() < 2) return;
+  const auto games = std::count_if(instances.begin(), instances.end(), [](auto& i) { return !i->config.bot; });
+  if (gone->running() || (!gone->config.bot && games < 2)) return;
   input.onDeviceRemoved(gone);
   std::erase(pending_, gone);
   std::erase_if(recorders_, [&](auto& r) { return r.first == gone; });
@@ -169,7 +177,8 @@ void App::launch(Instance* one) {
   if (one) queue(one);
   else {
     for (auto& i : instances) if (i->config.host) queue(i.get());
-    for (auto& i : instances) if (!i->config.host) queue(i.get());
+    for (auto& i : instances) if (!i->config.host && !i->config.bot) queue(i.get());
+    for (auto& i : instances) if (i->config.bot) queue(i.get());
   }
   if (pending_.empty()) return;
   saveSettings();
@@ -205,6 +214,40 @@ void App::finishDoctor() {
   }
 }
 
+bool App::startBot(Instance& i) {
+  const InstanceConfig& c = i.config;
+  int index = 0;  // its place in the line behind the host
+  for (auto& o : instances) {
+    if (o.get() == &i) break;
+    index += o->config.bot;
+  }
+  const fs::path dir = mock ? exeDir_ : fs::path(files::widen(settings.buildDir));
+  // The test windows have no server: port 1 keeps a mock companion out of a real game.
+  const std::wstring args = L"--companion --server 127.0.0.1:" + std::to_wstring(mock ? 1 : settings.port) + L" --name " + files::widen(c.name) + L" --index " + std::to_wstring(index) +
+                            L" --color " + files::widen(hexColor(c));
+  i.forget();
+  i.process = dk::launch((dir / "fo3coop-bot.exe").wstring(), args, dir.wstring(), {}, [this, name = c.name, report = i.report](std::string l) {
+    char doing[32];
+    int health = 0, kills = 0;
+    if (sscanf(l.c_str(), "state %31s %d %d", doing, &health, &kills) != 3) return logs.add(name, l);
+    std::lock_guard lock(report->mutex);
+    report->doing = doing;
+    report->doing[0] = static_cast<char>(toupper(static_cast<unsigned char>(doing[0])));
+    report->health = health;
+    report->kills = kills;
+  }, &i.processId, &i.orders);
+  if (!i.process) toast(c.name + " did not start: is fo3coop-bot.exe in the build folder?", true);
+  else order(&i, i.follow, i.fire);
+  return i.process != nullptr;
+}
+
+void App::order(Instance* i, bool follow, bool fire) {
+  i->follow = follow;
+  i->fire = fire;
+  i->order(follow ? "follow" : "stay");
+  i->order(fire ? "fire" : "hold");
+}
+
 bool App::start(Instance& i) {
   const InstanceConfig& c = i.config;
   const Instance* h = host();
@@ -212,6 +255,7 @@ bool App::start(Instance& i) {
     toast(c.name + " needs the host running first", true);
     return false;
   }
+  if (c.bot) return startBot(i);
   const std::wstring w = std::to_wstring(c.width), hgt = std::to_wstring(c.height);
   std::vector<std::pair<std::wstring, std::wstring>> env = {
       {L"FO3COOP_DEVKIT", files::widen(c.name)},
@@ -258,7 +302,7 @@ void App::update() {
   if (installed_ && !pending_.empty() && now >= nextLaunch_) {
     Instance* i = pending_.front();
     pending_.pop_front();
-    if (start(*i)) nextLaunch_ = now + (mock ? 300 : 3000);  // the server and the first window come up
+    if (start(*i)) nextLaunch_ = now + (mock || i->config.bot ? 300 : 3000);  // the server and the first window come up
   }
   for (auto& i : instances) {
     const bool was = i->running();
@@ -267,7 +311,7 @@ void App::update() {
       input.onDeviceRemoved(i.get());
       std::erase_if(recorders_, [&](auto& r) { return r.first == i.get(); });
       logs.add("devkit", i->config.name + " closed");
-      i->pipe.open(i->config.name);
+      if (!i->config.bot) i->pipe.open(i->config.name);
     } else if (!was && i->live() && !i->stat("pid").empty()) {
       i->gamePid = std::strtoul(i->stat("pid").c_str(), nullptr, 10);  // left running by an earlier DevKit
       session_ = true;

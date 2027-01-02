@@ -17,15 +17,15 @@
 // Commands run on the game's main thread, in devkit::frame().
 namespace devkit {
 
-using RunScriptLineFn = void (*)(const char* line);
+using RunScriptLineFn = bool (*)(const char* line);
 // key=value pairs separated by spaces, for `status`.
 using StatusFn = std::function<std::string()>;
 
-// Starts the pipe thread. `runScriptLine` is FOSE's console interface (may be null).
+// Starts the pipe thread. `runScriptLine` runs one console line (may be null).
 bool start(const std::string& instance, RunScriptLineFn runScriptLine, StatusFn status);
 bool active();
-// Main thread, every frame (and on the fallback timer).
-void frame();
+// Main thread, every frame, and on the fallback timer (`drawn` false).
+void frame(bool drawn);
 
 // The game's main window, once it exists (class "Fallout3" in this process).
 void* gameWindow();

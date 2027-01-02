@@ -29,6 +29,7 @@ std::deque<std::string> gOut;  // answers, written by the pipe thread
 RunScriptLineFn gRunScriptLine = nullptr;
 StatusFn gStatus;
 std::string gInstance;
+int gFps = 0;
 WNDPROC gWndProc = nullptr;
 
 void pipeThread(std::string name) {
@@ -288,15 +289,15 @@ void run(const std::string& line) {
     answer(id, true, "pong " + std::to_string(GetCurrentProcessId()));
   } else if (verb == "status") {
     char head[96];
-    std::snprintf(head, sizeof head, "pid=%lu hwnd=%p kbm=%d injected=%d", GetCurrentProcessId(), gameWindow(), gKbmOn ? 1 : 0,
+    std::snprintf(head, sizeof head, "pid=%lu hwnd=%p fps=%d kbm=%d injected=%d", GetCurrentProcessId(), gameWindow(), gFps, gKbmOn ? 1 : 0,
                   gInjected ? 1 : 0);
     answer(id, true, std::string(head) + (gStatus ? " " + gStatus() : ""));
   } else if (verb == "console") {
-    if (!gRunScriptLine) return answer(id, false, "FOSE console interface unavailable");
+    if (!gRunScriptLine) return answer(id, false, "no console here");
     if (args.empty()) return answer(id, false, "empty command");
     LOG_INFO("devkit: console %s", args.c_str());
-    gRunScriptLine(args.c_str());
-    answer(id, true, "");
+    const bool ok = gRunScriptLine(args.c_str());
+    answer(id, ok, ok ? "" : "the game could not run it");
   } else if (verb == "notify") {
     game::notify(args.c_str(), 4.0f);
     answer(id, true, "");
@@ -361,8 +362,16 @@ bool start(const std::string& instance, RunScriptLineFn runScriptLine, StatusFn 
 
 bool active() { return gActive; }
 
-void frame() {
+void frame(bool drawn) {
   if (!gActive) return;
+  static DWORD second = GetTickCount();
+  static int count = 0;
+  if (drawn) ++count;
+  if (const DWORD now = GetTickCount(); now - second >= 1000) {
+    gFps = static_cast<int>(count * 1000 / (now - second));
+    count = 0;
+    second = now;
+  }
   if (!gWndProc) {
     if (HWND hwnd = static_cast<HWND>(gameWindow()))
       gWndProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrA(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&devkitWndProc)));

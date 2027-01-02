@@ -398,6 +398,12 @@ bool worldToScreen(const float worldPos[3], float& normX, float& normY);
 // Returns the live IDirect3DDevice9* (opaque void* here so headers stay free of d3d9.h).
 void* getD3D9Device();
 
+// Runs one line as the in-game console does (DevKit). Main thread. False if it faulted.
+bool runConsoleLine(const char* line);
+
+// Whether this actor would attack the player: what the script function GetShouldAttack answers.
+bool wouldAttackPlayer(uint32_t refId);
+
 // Reads Fallout 3's live HUD and Pip-Boy colors (uHUDColor / uPipboyColor:Interface) as R, G, B.
 void readHudColorRgb(uint8_t& r, uint8_t& g, uint8_t& b);
 void readPipboyColorRgb(uint8_t& r, uint8_t& g, uint8_t& b);

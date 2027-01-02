@@ -1,5 +1,6 @@
 add_executable(fo3coop_tests
   main.cpp
+  test_companion.cpp
   test_integration.cpp
   test_motion.cpp
   test_protocol.cpp

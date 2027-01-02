@@ -2707,6 +2707,34 @@ size_t readCellPropsGuarded(PropReading* out, size_t cap) { GUARDED(readCellProp
 bool readPropGuarded(void* ref, PropReading& out) { GUARDED(readPropOneUnsafe(ref, out), false) }
 bool placeRefGuarded(void* ref, const float* pos, const float* rot) { GUARDED(placeRefUnsafe(ref, pos, rot), false) }
 bool worldToScreenGuarded(const float* pt, float& x, float& y) { GUARDED(worldToScreenUnsafe(pt, x, y), false) }
+// The steps of the console's Enter key (0x0062C783..0x0062C7E4): a temporary Script on the stack,
+// compiled with the console's own compiler (1, SysWindowCompileAndRun) and run.
+bool runConsoleLineUnsafe(const char* line) {
+  using GetConsoleFn = void** (*)(bool create);
+  using ScriptFn = void(__thiscall*)(void* script);
+  using SetTextFn = void(__thiscall*)(void* script, const char* text);
+  using RunFn = bool(__thiscall*)(void* script, void* compiler, uint32_t kind, void* ref);
+  void** console = reinterpret_cast<GetConsoleFn>(0x0062B5D0)(true);
+  const auto interfaces = *reinterpret_cast<const uintptr_t*>(0x01075B24);
+  if (!console || !interfaces) return false;
+  alignas(8) uint8_t script[0x100] = {};
+  reinterpret_cast<ScriptFn>(0x00517010)(script);  // constructor
+  reinterpret_cast<ScriptFn>(0x004553B0)(script);  // temporary: no form id, never saved
+  reinterpret_cast<SetTextFn>(0x00517450)(script, line);
+  reinterpret_cast<RunFn>(0x00518D30)(script, *console, 1, at<void*>(interfaces, 0xF0));  // the reference clicked in the console
+  reinterpret_cast<ScriptFn>(0x00519960)(script);  // destructor
+  return true;
+}
+bool runConsoleLineGuarded(const char* line) { GUARDED(runConsoleLineUnsafe(line), false) }
+
+bool wouldAttackPlayerUnsafe(void* ref) {
+  using EvalFn = bool (*)(void* self, void* target, void* unused, double* result);
+  void* me = playerRef();
+  double result = 0;
+  return ref && me && reinterpret_cast<EvalFn>(0x0050FF60)(ref, me, nullptr, &result) && result > 0;
+}
+bool wouldAttackPlayerGuarded(void* ref) { GUARDED(wouldAttackPlayerUnsafe(ref), false) }
+
 void* getD3D9DeviceGuarded() { GUARDED(getD3D9DeviceUnsafe(), nullptr) }
 bool readHudCompassRectGuarded(float& x, float& y, float& w, float& h) { GUARDED(readHudCompassRectUnsafe(x, y, w, h), false) }
 bool isPipBoyOpenGuarded() { GUARDED(isPipBoyOpenUnsafe(), false) }
@@ -3152,6 +3180,8 @@ void setRevivable(const std::vector<uint32_t>& refIds) {
 uint32_t takeReviveRequest() { return gReviveRequest.exchange(0); }
 
 bool worldToScreen(const float worldPos[3], float& normX, float& normY) { return worldToScreenGuarded(worldPos, normX, normY); }
+bool runConsoleLine(const char* line) { return runConsoleLineGuarded(line); }
+bool wouldAttackPlayer(uint32_t refId) { return wouldAttackPlayerGuarded(findRef(refId)); }
 void* getD3D9Device() { return getD3D9DeviceGuarded(); }
 bool readHudCompassRect(float& xFrac, float& yFrac, float& wFrac, float& hFrac) { return readHudCompassRectGuarded(xFrac, yFrac, wFrac, hFrac); }
 bool isPipBoyOpen() { return isPipBoyOpenGuarded(); }

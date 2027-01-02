@@ -87,12 +87,12 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   LOG_INFO("mock: mouse cooperative level %08lX", static_cast<unsigned long>(level));
   tone();
 
-  static int keys = 0, fps = 0;
+  static int keys = 0;
   static long moved = 0;
-  devkit::start(name, [](const char* line) { gConsole = line; if (gConsole == "qqq") gQuit = true; }, [&] {
+  devkit::start(name, [](const char* line) { gConsole = line; if (gConsole == "qqq") gQuit = true; return true; }, [&] {
     std::string console = gConsole;
     for (auto& c : console) if (c == ' ') c = '_';
-    return "role=mock phase=Live players=2 cell=00000000 x=0 y=0 z=0 size=" + std::to_string(w) + "x" + std::to_string(h) + " fps=" + std::to_string(fps) + " keys=" + std::to_string(keys) +
+    return "role=mock phase=Live players=2 cell=00000000 x=0 y=0 z=0 size=" + std::to_string(w) + "x" + std::to_string(h) + " keys=" + std::to_string(keys) +
            " mouse=" + (moved ? "moved" : "still") + " console=" + console;
   });
   const float tint = name.empty() ? 0.f : static_cast<float>((name[0] * 37) % 100) / 100.f;
@@ -103,13 +103,12 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
       RECT r;
       GetWindowRect(hwnd, &r);
       LOG_INFO("mock: %d fps, window at %ld, %ld", drawn, r.left, r.top);
-      fps = drawn;
       drawn = 0;
       second = GetTickCount();
     }
     MSG m;
     while (PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageA(&m);
-    devkit::frame();
+    devkit::frame(true);
     uint8_t k[256] = {};
     DIMOUSESTATE2 ms{};
     keyboard->Acquire();

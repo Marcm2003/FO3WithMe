@@ -1,1 +1,5 @@
 101 ICON "../../launcher/resources/fo3withme.ico"
+201 RCDATA "../third_party/fonts/Manrope-Medium.ttf"
+202 RCDATA "../third_party/fonts/Manrope-Bold.ttf"
+203 RCDATA "../third_party/fonts/Sora-Bold.ttf"
+204 RCDATA "../third_party/fonts/JetBrainsMono-Regular.ttf"
