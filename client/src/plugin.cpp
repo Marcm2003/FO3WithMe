@@ -1052,6 +1052,7 @@ bool FOSEPlugin_Load(const fose::FOSEInterface* fose) {
     game::routeGamepad(std::atoi(input.c_str() + 8) - 1);
   if (const std::string instance = files::env("FO3COOP_DEVKIT"); !instance.empty()) {
     LOG_INFO("devkit: DirectInput %s", devkit::hookDirectInput() ? "hooked" : "NOT hooked (import not found)");
+    if (!devkit::hookWindowClass()) LOG_WARN("devkit: RegisterClassA import not found, a window larger than the desktop will be cut");
     devkit::start(instance, &game::runConsoleLine,
                   [] { return gCoop ? gCoop->devkitStatus() : std::string("phase=starting"); });
   }

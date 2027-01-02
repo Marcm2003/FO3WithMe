@@ -35,6 +35,9 @@ void* gameWindow();
 // they drive. Both are opened in the background, non-exclusive (the window may be inside the
 // DevKit), and read as idle while gated off. Call at plugin load, before the game creates them.
 bool hookDirectInput();
+// Lets the game window be larger than the desktop (a 4K render on a smaller monitor), which Windows
+// cuts down otherwise, with the picture. Before the game registers its window class.
+bool hookWindowClass();
 void setKeyboardMouse(bool on);
 // Replaces the real devices with what the DevKit sends (a second keyboard or mouse read through
 // Raw Input), until setInjected(false).

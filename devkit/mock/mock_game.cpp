@@ -19,6 +19,7 @@
 static IDirect3DDevice9* gDevice = nullptr;
 static std::string gConsole = "none";
 static bool gQuit = false;
+static HWND gWindow = nullptr;
 
 namespace game {  // what devkit.cpp wants from the game
 void* getD3D9Device() { return gDevice; }
@@ -50,6 +51,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   const std::string name = env("FO3COOP_DEVKIT");
   game::overrideIni(env("FO3COOP_INI"));
   LOG_INFO("mock: DirectInput %s", devkit::hookDirectInput() ? "hooked" : "NOT hooked");
+  LOG_INFO("mock: window class %s", devkit::hookWindowClass() ? "hooked" : "NOT hooked");
   const int w = GetPrivateProfileIntA("Display", "iSize W", 1280, ".\\none.ini"), h = GetPrivateProfileIntA("Display", "iSize H", 720, ".\\none.ini");
 
   WNDCLASSA wc{};
@@ -61,9 +63,13 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   wc.lpszClassName = "Fallout3";
   RegisterClassA(&wc);
   HWND hwnd = CreateWindowExA(0, "Fallout3", "Fallout3", WS_OVERLAPPEDWINDOW, 100, 100, 1000, 600, nullptr, nullptr, inst, nullptr);
+  RECT full{0, 0, w, h};  // a window of the render size, as the game's
+  AdjustWindowRect(&full, WS_OVERLAPPEDWINDOW, FALSE);
+  SetWindowPos(hwnd, nullptr, 0, 0, full.right - full.left, full.bottom - full.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
   int atX = 0, atY = 0;  // FO3COOP_MOCK_AT=x,y: to measure how Windows treats a window there
   if (sscanf(env("FO3COOP_MOCK_AT").c_str(), "%d,%d", &atX, &atY) == 2) SetWindowPos(hwnd, nullptr, atX, atY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
   ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+  gWindow = hwnd;
 
   IDirect3D9* d3d = Direct3DCreate9(D3D_SDK_VERSION);
   D3DPRESENT_PARAMETERS pp{};
@@ -73,6 +79,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
   pp.PresentationInterval = env("FO3COOP_MOCK_NOVSYNC").empty() ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
   pp.hDeviceWindow = hwnd;
+  if (w >= 3840 && env("FO3COOP_MOCK_PLAIN").empty()) pp.MultiSampleType = D3DMULTISAMPLE_4_SAMPLES;  // the captures must cope with it
   if (!d3d || FAILED(d3d->CreateDevice(0, D3DDEVTYPE_HAL, hwnd, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &gDevice))) return 1;
 
   IDirectInput8A* di = nullptr;
@@ -92,7 +99,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
   devkit::start(name, [](const char* line) { gConsole = line; if (gConsole == "qqq") gQuit = true; return true; }, [&] {
     std::string console = gConsole;
     for (auto& c : console) if (c == ' ') c = '_';
-    return "role=mock phase=Live players=2 cell=00000000 x=0 y=0 z=0 size=" + std::to_string(w) + "x" + std::to_string(h) + " keys=" + std::to_string(keys) +
+    RECT r{};
+    GetClientRect(gWindow, &r);
+    return "role=mock phase=Live players=2 cell=00000000 x=0 y=0 z=0 size=" + std::to_string(w) + "x" + std::to_string(h) + " client=" + std::to_string(r.right) + "x" + std::to_string(r.bottom) + " keys=" + std::to_string(keys) +
            " mouse=" + (moved ? "moved" : "still") + " console=" + console;
   });
   const float tint = name.empty() ? 0.f : static_cast<float>((name[0] * 37) % 100) / 100.f;

@@ -264,8 +264,25 @@ BOOL CALLBACK findGameWindow(HWND hwnd, LPARAM lp) {
 // Losing the focus opens the pause menu and lets go of the mouse (window procedure 0x006E5130,
 // WM_ACTIVATE): inside the DevKit the game is never in front, so it is not told.
 LRESULT CALLBACK devkitWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_GETMINMAXINFO) {
+    const LRESULT r = CallWindowProcA(gWndProc, hwnd, msg, wp, lp);
+    reinterpret_cast<MINMAXINFO*>(lp)->ptMaxTrackSize = {16000, 16000};
+    return r;
+  }
   if (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE) return DefWindowProcA(hwnd, msg, wp, lp);
   return CallWindowProcA(gWndProc, hwnd, msg, wp, lp);
+}
+
+using RegisterClassA_t = ATOM(WINAPI*)(const WNDCLASSA*);
+RegisterClassA_t gRegisterClassA = nullptr;
+
+ATOM WINAPI hookRegisterClassA(const WNDCLASSA* wc) {
+  if (gWndProc || !wc || reinterpret_cast<uintptr_t>(wc->lpszClassName) <= 0xFFFF || std::strcmp(wc->lpszClassName, "Fallout3") != 0) return gRegisterClassA(wc);
+  WNDCLASSA ours = *wc;
+  gWndProc = wc->lpfnWndProc;
+  ours.lpfnWndProc = &devkitWndProc;
+  LOG_INFO("devkit: window class taken, any window size allowed");
+  return gRegisterClassA(&ours);
 }
 
 bool parseHexKeys(const std::string& hex, uint8_t keys[256]) {
@@ -318,16 +335,28 @@ void run(const std::string& line) {
     int height = 0, fps = 0;
     std::string reply;
     if (args == "stop") {
-      capture::stop();
+      capture::stop(capture::Use::Capture);
       answer(id, true, "");
     } else if (std::sscanf(args.c_str(), "shot %d", &height) == 1) {
-      const bool ok = capture::start(game::getD3D9Device(), gInstance, height, 0, true, reply);
+      const bool ok = capture::start(capture::Use::Capture, game::getD3D9Device(), gInstance, height, 0, true, reply);
       answer(id, ok, reply);
     } else if (std::sscanf(args.c_str(), "start %d %d", &height, &fps) == 2) {
-      const bool ok = capture::start(game::getD3D9Device(), gInstance, height, fps, false, reply);
+      const bool ok = capture::start(capture::Use::Capture, game::getD3D9Device(), gInstance, height, fps, false, reply);
       answer(id, ok, reply);
     } else {
       answer(id, false, "capture shot <height>, capture start <height> <fps>, capture stop");
+    }
+  } else if (verb == "view") {
+    int height = 0, fps = 0;
+    std::string reply;
+    if (args == "stop") {
+      capture::stop(capture::Use::View);
+      answer(id, true, "");
+    } else if (std::sscanf(args.c_str(), "%d %d", &height, &fps) == 2) {
+      const bool ok = capture::start(capture::Use::View, game::getD3D9Device(), gInstance, height, fps, false, reply);
+      answer(id, ok, reply);
+    } else {
+      answer(id, false, "view <height> <fps>, view stop");
     }
   } else if (verb == "keys") {
     uint8_t keys[256];
@@ -404,6 +433,11 @@ bool hookDirectInput() {
   gDirectInput8Create = reinterpret_cast<DirectInput8Create_t>(
       game::patchImport("DINPUT8.dll", "DirectInput8Create", reinterpret_cast<void*>(&hookDirectInput8Create)));
   return gDirectInput8Create != nullptr;
+}
+
+bool hookWindowClass() {
+  if (!gRegisterClassA) gRegisterClassA = reinterpret_cast<RegisterClassA_t>(game::patchImport("USER32.dll", "RegisterClassA", reinterpret_cast<void*>(&hookRegisterClassA)));
+  return gRegisterClassA != nullptr;
 }
 
 void setKeyboardMouse(bool on) {

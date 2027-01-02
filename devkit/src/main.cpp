@@ -2,6 +2,7 @@
 //   --mock            test windows (devkit-mock-game.exe) instead of Fallout 3
 //   --selftest <dir>  mock session that checks itself: report.txt, ui.png, captures; exit code 0 = good
 #include <d3d11.h>
+#include <dwmapi.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -27,6 +28,8 @@ dk::App* gApp = nullptr;
 dk::Ui* gUi = nullptr;
 bool gHidden = false;
 float gNewScale = 0;
+std::filesystem::path gPicture;  // the self-test wants the next frame saved here
+std::function<void()> gFrame;  // one turn of the app, without the messages
 
 void createTarget() {
   ID3D11Texture2D* back = nullptr;
@@ -44,7 +47,7 @@ bool createDevice(HWND hwnd) {
   d.OutputWindow = hwnd;
   d.SampleDesc.Count = 1;
   d.Windowed = TRUE;
-  d.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;  // DWM thumbnails are composed over this kind of window
+  d.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
   for (D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP})
     if (SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr, type, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, &gSwap, &gDevice, nullptr, &gContext))) {
       createTarget();
@@ -163,6 +166,16 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         createTarget();
       }
       return 0;
+    // While Windows moves or resizes the window it does not return to the main loop.
+    case WM_ENTERSIZEMOVE:
+      SetTimer(hwnd, 1, 10, nullptr);
+      return 0;
+    case WM_EXITSIZEMOVE:
+      KillTimer(hwnd, 1);
+      return 0;
+    case WM_TIMER:
+      if (gFrame) gFrame();
+      return 0;
     case WM_GETMINMAXINFO:
       reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize = {1180, 700};
       return 0;
@@ -186,25 +199,33 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-// What is on the screen where the DevKit is, live views included.
-bool screenshotOfScreen(HWND hwnd, const std::filesystem::path& file) {
-  RECT r;
-  GetClientRect(hwnd, &r);
-  POINT p{0, 0};
-  ClientToScreen(hwnd, &p);
-  HDC screen = GetDC(nullptr), mem = CreateCompatibleDC(screen);
-  BITMAPINFO bi{};
-  bi.bmiHeader = {sizeof bi.bmiHeader, r.right, -r.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
-  void* bits = nullptr;
-  HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-  HGDIOBJ old = SelectObject(mem, bmp);
-  BitBlt(mem, 0, 0, r.right, r.bottom, screen, p.x, p.y, SRCCOPY);
-  GdiFlush();
-  const bool ok = dk::savePng(file, static_cast<const uint8_t*>(bits), r.right, r.bottom, r.right * 4);
-  SelectObject(mem, old);
-  DeleteObject(bmp);
-  DeleteDC(mem);
-  ReleaseDC(nullptr, screen);
+// What the DevKit drew last, without needing it in front of anything.
+bool screenshotOfSelf(const std::filesystem::path& file) {
+  ID3D11Texture2D *back = nullptr, *copy = nullptr;
+  if (FAILED(gSwap->GetBuffer(0, IID_PPV_ARGS(&back)))) return false;
+  D3D11_TEXTURE2D_DESC d{};
+  back->GetDesc(&d);
+  d.Usage = D3D11_USAGE_STAGING;
+  d.BindFlags = 0;
+  d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  bool ok = false;
+  D3D11_MAPPED_SUBRESOURCE m{};
+  if (SUCCEEDED(gDevice->CreateTexture2D(&d, nullptr, &copy))) {
+    gContext->CopyResource(copy, back);
+    if (SUCCEEDED(gContext->Map(copy, 0, D3D11_MAP_READ, 0, &m))) {
+      std::vector<uint8_t> bgrx(static_cast<size_t>(d.Width) * d.Height * 4);
+      for (UINT y = 0; y < d.Height; ++y)
+        for (UINT x = 0; x < d.Width; ++x) {
+          const uint8_t* from = static_cast<const uint8_t*>(m.pData) + static_cast<size_t>(y) * m.RowPitch + x * 4;
+          uint8_t* to = &bgrx[(static_cast<size_t>(y) * d.Width + x) * 4];
+          to[0] = from[2], to[1] = from[1], to[2] = from[0];
+        }
+      gContext->Unmap(copy, 0);
+      ok = dk::savePng(file, bgrx.data(), d.Width, d.Height, d.Width * 4);
+    }
+    copy->Release();
+  }
+  back->Release();
   return ok;
 }
 
@@ -215,7 +236,8 @@ class SelfTest {
     app_.instances[0]->config.width = 3840, app_.instances[0]->config.height = 2160;
     app_.settings.captureHeight = 0;
     app_.settings.fps = 30;
-    SetWindowPos(app_.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    // Behind everything: whoever is using the PC goes on.
+    SetWindowPos(app_.hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     auto& a = *app_.instances[0];
     auto& b = *app_.instances[1];
     auto& bot = *app_.add(true);
@@ -226,6 +248,7 @@ class SelfTest {
     wait("both mocks start and answer", 15000, [&] { return a.live() && b.live() && !a.status.empty() && !b.status.empty() && a.window && b.window; }, [&] { app_.launch(); });
     wait("window parked on the screen's edge", 3000, [&] { RECT r; GetWindowRect(a.window, &r); return !MonitorFromPoint({r.left + 20, r.top + 20}, MONITOR_DEFAULTTONULL); });
     wait("INI override gives 4K", 3000, [&] { return a.stat("size") == "3840x2160"; });
+    wait("and a window as large, whatever the monitor", 3000, [&] { return a.stat("client") == "3840x2160"; });
     wait("W key and mouse reach only the first", 3000, [&] { return a.stat("keys") == "1" && a.stat("mouse") == "moved" && b.stat("keys") == "0"; }, [&] {
       a.setDriven(true);
       a.keys[0x11] = 1, a.keysDirty = true;
@@ -236,7 +259,8 @@ class SelfTest {
     wait("console line answered", 3000, [&] { return a.stat("console") == "tgm"; }, [&] { app_.console(&a, "tgm"); });
     pause(2500);  // the first second runs at full speed whatever happens
     wait("parked windows run at full speed", 6000, [&] { return std::atoi(a.stat("fps").c_str()) > 50 && std::atoi(b.stat("fps").c_str()) > 50; });
-    wait("picture of the DevKit", 1000, [&] { return screenshotOfScreen(app_.hwnd, dir_ / "ui.png"); });
+    wait("live views move", 3000, [&] { return ui_.viewFrames(a) > 30 && ui_.viewFrames(b) > 30; });
+    wait("picture of the DevKit", 1000, [&] { return gPicture.empty(); }, [&] { gPicture = dir_ / "ui.png"; });
     wait("the title bar moves the window, its buttons do not", 1000, [&] {
       RECT r;
       GetClientRect(app_.hwnd, &r);
@@ -253,7 +277,12 @@ class SelfTest {
       minimized_ = true;
     });
     pause(2500);
-    wait("full speed after that", 6000, [&] { return std::atoi(a.stat("fps").c_str()) > 50; });
+    // And while it cannot be restored: hidden windows are not drawn by Windows either.
+    wait("the live view goes on without a visible window", 4000, [&] { return ui_.viewFrames(a) > seen_ + 60; }, [&] {
+      ShowWindow(a.window, SW_HIDE);
+      seen_ = ui_.viewFrames(a);
+    });
+    wait("full speed after that", 6000, [&] { return std::atoi(a.stat("fps").c_str()) > 50; }, [&] { ShowWindow(a.window, SW_SHOWNOACTIVATE); });
     wait("the wheel scrolls the console up and it stays", 3000, [&] { return !ui_.logAtEnd && ++held_ > 20; }, [&] {
       for (int n = 0; n < 100; ++n) app_.logs.add("console", "line " + std::to_string(n));
       ui_.showConsole();
@@ -317,6 +346,7 @@ class SelfTest {
   std::ofstream report_;
   std::deque<Step> steps_;
   bool minimized_ = false;
+  uint32_t seen_ = 0;
   int held_ = 0, wheelWait_ = 0;
   float wheelSoon_ = 0;
 };
@@ -366,26 +396,24 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
   {
     dk::App app(hwnd, mock, data);
     dk::Ui ui(app);
+    ui.device = gDevice;
+    ui.context = gContext;
     ui.logo = reinterpret_cast<ImTextureID>(iconTexture(inst));
     gApp = &app;
     gUi = &ui;
     std::unique_ptr<SelfTest> test;
     if (!testDir.empty()) test = std::make_unique<SelfTest>(app, ui, testDir);
-    ShowWindow(hwnd, test ? SW_SHOWNOACTIVATE : SW_SHOWDEFAULT);
-    for (bool open = true; open;) {
-      MSG m;
-      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
-        if (m.message == WM_QUIT) open = false, code = static_cast<int>(m.wParam);
-      }
-      if (!open) break;
+    if (!test) ShowWindow(hwnd, SW_SHOWDEFAULT);
+    gFrame = [&] {
+      // A turn that takes long is a freeze: say where, for the logs.
+      const ULONGLONG began = GetTickCount64();
       app.update();
+      const ULONGLONG updated = GetTickCount64();
       holdMouse(hwnd, app.input.playing());
       if (test) test->frame();
       if (gHidden) {
         Sleep(10);
-        continue;
+        return;
       }
       if (gNewScale > 0) {
         ImGui_ImplDX11_InvalidateDeviceObjects();
@@ -397,14 +425,32 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
       ImGui::NewFrame();
       ui.draw();
       ImGui::Render();
+      const ULONGLONG drawn = GetTickCount64();
       const float clear[4] = {0.035f, 0.035f, 0.043f, 1};
       gContext->OMSetRenderTargets(1, &gTarget, nullptr);
       gContext->ClearRenderTargetView(gTarget, clear);
       ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+      if (!gPicture.empty()) {
+        screenshotOfSelf(gPicture);
+        gPicture.clear();
+      }
       // No waiting for the screen while playing: input goes out as soon as it arrives.
       gSwap->Present(app.input.playing() ? 0 : 1, 0);
+      if (const ULONGLONG end = GetTickCount64(); end - began > 500)
+        app.logs.add("devkit", "the DevKit stalled: update " + std::to_string(updated - began) + " ms, drawing " + std::to_string(drawn - updated) + " ms, screen " + std::to_string(end - drawn) + " ms", 'W');
       if (app.input.playing()) MsgWaitForMultipleObjects(0, nullptr, FALSE, 4, QS_ALLINPUT);
+    };
+    for (bool open = true; open;) {
+      MSG m;
+      while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+        if (m.message == WM_QUIT) open = false, code = static_cast<int>(m.wParam);
+      }
+      if (!open) break;
+      gFrame();
     }
+    gFrame = nullptr;
     holdMouse(hwnd, false);
     gApp = nullptr;
     gUi = nullptr;

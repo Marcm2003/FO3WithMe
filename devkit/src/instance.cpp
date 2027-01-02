@@ -280,6 +280,7 @@ void Instance::update(bool) {
   if (window && IsIconic(window) && now - lastRestore > 200) {
     lastRestore = now;
     ShowWindowAsync(window, SW_SHOWNOACTIVATE);
+    parked = false;  // its taskbar button came back
     park();
   }
   if (!process && gamePid && now - lastWindowSearch > 500 && !alive(gamePid)) return forget();
@@ -341,19 +342,24 @@ void Instance::kill() {
   }
 }
 
-// A parked window has no taskbar button: clicking it there would only minimize it.
+// A parked window has no taskbar button: clicking it there would only minimize it. On a thread of
+// its own, because the taskbar can take seconds to answer while a game starts.
 static void showInTaskbar(HWND window, bool show) {
-  static ITaskbarList* bar = [] {
-    ITaskbarList* b = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&b)))) b->HrInit();
-    return b;
-  }();
-  if (bar) show ? bar->AddTab(window) : bar->DeleteTab(window);
+  std::thread([window, show] {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    ITaskbarList* bar = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&bar)))) {
+      bar->HrInit();
+      show ? bar->AddTab(window) : bar->DeleteTab(window);
+      bar->Release();
+    }
+    CoUninitialize();
+  }).detach();
 }
 
 void Instance::park() {
   if (!window) return;
-  showInTaskbar(window, false);
+  if (!parked) showInTaskbar(window, false);
   // A line two pixels wide and 60 high stays on the last monitor's right edge: a window with nothing
   // to see is presented at 33 fps, whatever the game does (measured with the mock: 280 fps with the
   // line). Not in the corner itself, which Windows 11 rounds off.

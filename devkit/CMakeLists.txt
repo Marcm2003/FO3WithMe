@@ -21,6 +21,7 @@ add_executable(FO3WithMe-DevKit WIN32
   src/logs.cpp
   src/scenarios.cpp
   src/ui.cpp
+  src/view.cpp
   src/devkit.rc)
 target_link_libraries(FO3WithMe-DevKit PRIVATE imgui fo3coop_shared user32 gdi32 shell32 ole32 dwmapi
   mf mfplat mfreadwrite mfuuid windowscodecs mmdevapi winmm)

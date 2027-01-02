@@ -1,28 +1,29 @@
 #pragma once
-#include <dwmapi.h>
-
 #include <functional>
 #include <map>
 
 #include "app.h"
 #include "imgui.h"
+#include "view.h"
 
 namespace dk {
 
-// Draws the DevKit and keeps the live views (DWM thumbnails of the game windows) in place.
+// Draws the DevKit and the games in it.
 class Ui {
  public:
   explicit Ui(App& app) : app_(app) {}
-  ~Ui();
   static void loadStyle(float scale);
   void draw();
   bool wantsClose = false;  // asked to close with games open
   ImTextureID logo = 0;
+  ID3D11Device* device = nullptr;
+  ID3D11DeviceContext* context = nullptr;
 
   // The window has no caption of its own: is this client point a free part of the title bar?
   bool dragsWindow(ImVec2 point) const;
 
   // For the self-test.
+  uint32_t viewFrames(Instance& i) { return views_[&i].frames(); }
   void showConsole() { dock_ = 1; }
   ImVec2 logCenter{};
   bool logAtEnd = true;
@@ -47,16 +48,10 @@ class Ui {
   void statusBar();
   void toasts();
   void closeDialog();
-  void liveView(Instance& i, ImVec2 min, ImVec2 max);
   void recordAll();
 
   App& app_;
-  struct View {
-    HWND window = nullptr;
-    HTHUMBNAIL thumbnail = nullptr;
-    bool drawn = false;
-  };
-  std::map<Instance*, View> views_;
+  std::map<Instance*, LiveView> views_;
   Instance* toPlay_ = nullptr;
   Instance* toRemove_ = nullptr;
   Instance* large_ = nullptr;  // the one shown when only one is

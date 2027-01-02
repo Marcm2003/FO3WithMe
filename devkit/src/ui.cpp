@@ -285,38 +285,9 @@ void Ui::loadStyle(float scale) {
   gIcon = GetFileAttributesA(iconFile) != INVALID_FILE_ATTRIBUTES ? atlas->AddFontFromFileTTF(iconFile, std::floor(15 * scale), nullptr, icons) : gBody;
 }
 
-Ui::~Ui() {
-  for (auto& [i, v] : views_)
-    if (v.thumbnail) DwmUnregisterThumbnail(v.thumbnail);
-}
-
-// ── Live view ───────────────────────────────────────────────────────────────────────────────────
-
-void Ui::liveView(Instance& i, ImVec2 min, ImVec2 max) {
-  View& v = views_[&i];
-  if (v.window != i.window) {
-    if (v.thumbnail) DwmUnregisterThumbnail(v.thumbnail);
-    v.thumbnail = nullptr;
-    v.window = i.window;
-    if (v.window && FAILED(DwmRegisterThumbnail(app_.hwnd, v.window, &v.thumbnail))) v.thumbnail = nullptr;
-  }
-  if (!v.thumbnail) return;
-  // The view is drawn over the DevKit's own pixels: step aside for a menu on top of it.
-  for (const ImGuiWindow* w : GImGui->Windows)
-    if (w->WasActive && (w->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Modal)) && ImRect(min, max).Overlaps(w->Rect())) return;
-  DWM_THUMBNAIL_PROPERTIES p{};
-  p.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY | DWM_TNP_OPACITY;
-  p.rcDestination = {static_cast<LONG>(min.x), static_cast<LONG>(min.y), static_cast<LONG>(max.x), static_cast<LONG>(max.y)};
-  p.fVisible = TRUE;
-  p.fSourceClientAreaOnly = TRUE;
-  p.opacity = 255;
-  v.drawn = SUCCEEDED(DwmUpdateThumbnailProperties(v.thumbnail, &p));
-}
-
 // ── Layout ──────────────────────────────────────────────────────────────────────────────────────
 
 void Ui::draw() {
-  for (auto& [i, v] : views_) v.drawn = false;
   const ImGuiViewport* screen = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(screen->Pos);
   ImGui::SetNextWindowSize(screen->Size);
@@ -379,20 +350,7 @@ void Ui::draw() {
   closeDialog();
   toasts();
 
-  for (auto it = views_.begin(); it != views_.end();) {
-    const bool exists = std::any_of(app_.instances.begin(), app_.instances.end(), [&](auto& i) { return i.get() == it->first; });
-    if (!exists) {
-      if (it->second.thumbnail) DwmUnregisterThumbnail(it->second.thumbnail);
-      it = views_.erase(it);
-      continue;
-    }
-    if (!it->second.drawn && it->second.thumbnail) {
-      DWM_THUMBNAIL_PROPERTIES p{};
-      p.dwFlags = DWM_TNP_VISIBLE;
-      DwmUpdateThumbnailProperties(it->second.thumbnail, &p);
-    }
-    ++it;
-  }
+  std::erase_if(views_, [&](const auto& v) { return std::none_of(app_.instances.begin(), app_.instances.end(), [&](auto& i) { return i.get() == v.first; }); });
   if (toPlay_) {
     Instance* i = toPlay_;
     toPlay_ = nullptr;
@@ -760,9 +718,12 @@ void Ui::panel(Instance& i, ImVec2 size) {
       page_ = 0;
       if (i.running()) toPlay_ = &i;
     }
-    if (i.window && !i.poppedOut) liveView(i, min, max);
-    if (!views_[&i].thumbnail || i.poppedOut) {
-      const char* text = i.poppedOut ? "In its own window" : i.running() || app_.launching() ? "Starting" : "Not running";
+    LiveView& v = views_[&i];
+    v.update(i, static_cast<int>(max.y - min.y), mine, device, context);
+    if (i.running() && v.texture()) {
+      d->AddImage(reinterpret_cast<ImTextureID>(v.texture()), min, max);
+    } else {
+      const char* text = i.running() || app_.launching() ? "Starting" : "Not running";
       const ImVec2 c{(min.x + max.x) / 2, (min.y + max.y) / 2};
       d->AddText(gIcon, gIcon->FontSize * 1.8f, {c.x - gIcon->FontSize * 0.9f, c.y - px(34)}, kLineStrong, ICON_MONITOR);
       textAt(gBody, c.x - measure(gBody, text).x / 2, c.y + px(12), kFaint, text);
