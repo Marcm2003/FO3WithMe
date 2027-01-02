@@ -137,6 +137,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       return 0;
     }
+    if (gApp && msg == WM_KEYDOWN && wp == VK_F12) return gApp->pictureOfSelf = true, 0;
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 1;
   }
   switch (msg) {
@@ -261,6 +262,15 @@ class SelfTest {
     wait("parked windows run at full speed", 6000, [&] { return std::atoi(a.stat("fps").c_str()) > 50 && std::atoi(b.stat("fps").c_str()) > 50; });
     wait("live views move", 3000, [&] { return ui_.viewFrames(a) > 30 && ui_.viewFrames(b) > 30; });
     wait("picture of the DevKit", 1000, [&] { return gPicture.empty(); }, [&] { gPicture = dir_ / "ui.png"; });
+    wait("picture of a companion", 2000, [&] { return gPicture.empty(); }, [&] {
+      app_.selected = &bot;
+      gPicture = dir_ / "companion.png";
+    });
+    wait("picture of the capture settings", 2000, [&] { return gPicture.empty(); }, [&] {
+      app_.selected = &a;
+      ui_.show(2, 1);
+      gPicture = dir_ / "capture.png";
+    });
     wait("the title bar moves the window, its buttons do not", 1000, [&] {
       RECT r;
       GetClientRect(app_.hwnd, &r);
@@ -285,7 +295,7 @@ class SelfTest {
     wait("full speed after that", 6000, [&] { return std::atoi(a.stat("fps").c_str()) > 50; }, [&] { ShowWindow(a.window, SW_SHOWNOACTIVATE); });
     wait("the wheel scrolls the console up and it stays", 3000, [&] { return !ui_.logAtEnd && ++held_ > 20; }, [&] {
       for (int n = 0; n < 100; ++n) app_.logs.add("console", "line " + std::to_string(n));
-      ui_.showConsole();
+      ui_.show(0, 1);
       wheelSoon_ = 3;
     });
     wait("and back down it follows again", 3000, [&] { return ui_.logAtEnd; }, [&] { wheelSoon_ = -60; });
@@ -430,6 +440,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
       gContext->OMSetRenderTargets(1, &gTarget, nullptr);
       gContext->ClearRenderTargetView(gTarget, clear);
       ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+      if (app.pictureOfSelf) {
+        app.pictureOfSelf = false;
+        std::error_code ec;
+        std::filesystem::create_directories(app.capturesDir(), ec);
+        const auto file = app.capturesDir() / (dk::timestamp() + "_DevKit.png");
+        const bool ok = screenshotOfSelf(file);
+        app.toast(ok ? "Picture of the DevKit: " + file.filename().string() : "The picture could not be saved", !ok);
+      }
       if (!gPicture.empty()) {
         screenshotOfSelf(gPicture);
         gPicture.clear();

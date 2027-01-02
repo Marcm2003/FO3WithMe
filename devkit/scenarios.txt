@@ -35,7 +35,7 @@ about: Interior with raiders
 all: coc SuperDuperMart
 
 [Springvale School, both]
-about: Interior with raiders and lower level
+about: Interior with raiders and a lower level: enemies every player sees
 all: coc SpringvaleSchool01
 
 [Test kit]
@@ -48,15 +48,15 @@ all: player.additem 00015169 20
 all: player.additem 0000000F 500
 
 [Host spawns raiders]
-about: Three raiders on the host, to check enemies and combat on the guests
+about: Three raiders in the host's world only: spawned NPCs are not shared
 host: player.placeatme 0007F4E5 3
 
 [Host spawns mole rats]
-about: Three mole rats on the host
+about: Three mole rats in the host's world only
 host: player.placeatme 000C48F2 3
 
 [Host spawns a super mutant]
-about: One super mutant on the host
+about: One super mutant in the host's world only
 host: player.placeatme 000A86EB 1
 
 [God mode, toggle]

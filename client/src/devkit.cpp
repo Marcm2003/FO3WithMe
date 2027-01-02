@@ -28,6 +28,7 @@ std::deque<std::string> gIn;   // lines from the DevKit
 std::deque<std::string> gOut;  // answers, written by the pipe thread
 RunScriptLineFn gRunScriptLine = nullptr;
 StatusFn gStatus;
+QuitFn gQuit = nullptr;
 std::string gInstance;
 int gFps = 0;
 WNDPROC gWndProc = nullptr;
@@ -309,6 +310,9 @@ void run(const std::string& line) {
     std::snprintf(head, sizeof head, "pid=%lu hwnd=%p fps=%d kbm=%d injected=%d", GetCurrentProcessId(), gameWindow(), gFps, gKbmOn ? 1 : 0,
                   gInjected ? 1 : 0);
     answer(id, true, std::string(head) + (gStatus ? " " + gStatus() : ""));
+  } else if (verb == "quit") {
+    LOG_INFO("devkit: quit");
+    gQuit();
   } else if (verb == "console") {
     if (!gRunScriptLine) return answer(id, false, "no console here");
     if (args.empty()) return answer(id, false, "empty command");
@@ -376,7 +380,7 @@ void run(const std::string& line) {
 
 }  // namespace
 
-bool start(const std::string& instance, RunScriptLineFn runScriptLine, StatusFn status) {
+bool start(const std::string& instance, RunScriptLineFn runScriptLine, StatusFn status, QuitFn quit) {
   if (gActive.exchange(true)) return true;
   std::string name = instance;
   for (auto& ch : name)
@@ -384,6 +388,7 @@ bool start(const std::string& instance, RunScriptLineFn runScriptLine, StatusFn 
   gInstance = name;
   gRunScriptLine = runScriptLine;
   gStatus = std::move(status);
+  gQuit = quit;
   std::thread(pipeThread, name).detach();
   LOG_INFO("devkit: bridge for instance %s (console %s)", name.c_str(), runScriptLine ? "ready" : "unavailable");
   return true;

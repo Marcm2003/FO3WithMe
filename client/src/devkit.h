@@ -11,7 +11,7 @@
 //   request   <id> <verb> [args]\n
 //   answer    <id> ok [payload]\n   or   <id> err <why>\n
 //
-// Verbs: ping, status, console <line>, notify <text>, input kbm on|off, input pad <n|-1>,
+// Verbs: ping, status, quit, console <line>, notify <text>, input kbm on|off, input pad <n|-1>,
 // input injected on|off, capture shot <height>, capture start <height> <fps>, capture stop,
 // keys <64 hex digits: 256 DirectInput key bits>, mouse <dx> <dy> <wheel> <buttons>.
 // Commands run on the game's main thread, in devkit::frame().
@@ -21,8 +21,10 @@ using RunScriptLineFn = bool (*)(const char* line);
 // key=value pairs separated by spaces, for `status`.
 using StatusFn = std::function<std::string()>;
 
-// Starts the pipe thread. `runScriptLine` runs one console line (may be null).
-bool start(const std::string& instance, RunScriptLineFn runScriptLine, StatusFn status);
+using QuitFn = void (*)();
+
+// Starts the pipe thread. `runScriptLine` runs one console line (may be null). `quit` closes the game.
+bool start(const std::string& instance, RunScriptLineFn runScriptLine, StatusFn status, QuitFn quit);
 bool active();
 // Main thread, every frame, and on the fallback timer (`drawn` false).
 void frame(bool drawn);

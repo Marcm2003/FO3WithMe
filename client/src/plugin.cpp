@@ -1054,7 +1054,13 @@ bool FOSEPlugin_Load(const fose::FOSEInterface* fose) {
     LOG_INFO("devkit: DirectInput %s", devkit::hookDirectInput() ? "hooked" : "NOT hooked (import not found)");
     if (!devkit::hookWindowClass()) LOG_WARN("devkit: RegisterClassA import not found, a window larger than the desktop will be cut");
     devkit::start(instance, &game::runConsoleLine,
-                  [] { return gCoop ? gCoop->devkitStatus() : std::string("phase=starting"); });
+                  [] { return gCoop ? gCoop->devkitStatus() : std::string("phase=starting"); },
+                  [] {
+                    // Leaves the session, then ends the process without the game's own teardown, which
+                    // crashes now and then with a world loaded (0x004444B1, listing forms not freed).
+                    if (gCoop) gCoop->shutdown();
+                    TerminateProcess(GetCurrentProcess(), 0);
+                  });
   }
 
   gHandle = fose->GetPluginHandle();

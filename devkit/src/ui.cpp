@@ -39,10 +39,6 @@ float gScale = 1;
 #define ICON_SAVE "\xEE\x9D\x8E"      // E74E
 #define ICON_DOWN "\xEE\x9D\x8B"      // E74B
 #define ICON_CHEVRON "\xEE\x9C\x8D"   // E70D
-#define ICON_MIN "\xEE\xA4\xA1"       // E921
-#define ICON_MAX "\xEE\xA4\xA2"       // E922
-#define ICON_RESTORE "\xEE\xA4\xA3"   // E923
-#define ICON_CLOSE "\xEE\xA2\xBB"     // E8BB
 
 constexpr ImU32 kBack = IM_COL32(9, 9, 11, 255), kPanel = IM_COL32(15, 15, 17, 255), kPanel2 = IM_COL32(22, 22, 24, 255), kPanel3 = IM_COL32(29, 29, 32, 255),
                 kLine = IM_COL32(34, 34, 37, 255), kLineStrong = IM_COL32(51, 51, 55, 255), kStrong = IM_COL32(250, 250, 250, 255), kText = IM_COL32(228, 228, 231, 255),
@@ -450,6 +446,7 @@ void Ui::titleBar() {
     if (ImGui::MenuItem("Screenshot of every window", nullptr, false, live)) app_.shot(nullptr);
     if (ImGui::MenuItem(recording ? "Stop recording" : "Record every window", nullptr, false, live)) recordAll();
     ImGui::Separator();
+    if (ImGui::MenuItem("Picture of the DevKit", "F12")) app_.pictureOfSelf = true;
     if (ImGui::MenuItem("Capture settings")) page_ = 2;
     if (ImGui::MenuItem("Open the captures folder")) openInExplorer(app_.capturesDir());
   });
@@ -469,27 +466,41 @@ void Ui::titleBar() {
   ImGui::EndDisabled();
   item();
 
-  // The window's own buttons.
-  const float each = px(46), h = px(kTitle);
+  // The window's own buttons: thin lines, the size of the other controls.
+  const float each = px(32), h = px(26), edge = px(10);
   const bool zoomed = IsZoomed(app_.hwnd) != 0;
-  const char* icons[] = {ICON_MIN, zoomed ? ICON_RESTORE : ICON_MAX, ICON_CLOSE};
   for (int n = 0; n < 3; ++n) {
-    const ImVec2 at{origin.x + width - each * static_cast<float>(3 - n), origin.y};
+    const ImVec2 at{origin.x + width - edge - each * static_cast<float>(3 - n), mid - h / 2};
     ImGui::SetCursorScreenPos(at);
     ImGui::PushID(n);
     const bool hit = ImGui::InvisibleButton("window", {each, h});
     ImGui::PopID();
     item();
     const bool hover = ImGui::IsItemHovered();
-    if (hover) d->AddRectFilled(at, {at.x + each, at.y + h}, n == 2 ? IM_COL32(196, 43, 28, 255) : kPanel3);
-    textAt(gIcon, at.x + (each - gIcon->FontSize) / 2, mid, hover ? kStrong : kDim, icons[n]);
+    if (hover) d->AddRectFilled({at.x + px(1), at.y}, {at.x + each - px(1), at.y + h}, n == 2 ? IM_COL32(200, 50, 50, 255) : kPanel3, px(6));
+    const ImU32 ink = hover ? kStrong : kFaint;
+    const float line = std::max(1.f, px(1)), r = px(4);
+    const ImVec2 c{std::floor(at.x + each / 2) + 0.5f, std::floor(mid) + 0.5f};
+    if (n == 0) {
+      d->AddLine({c.x - r, c.y}, {c.x + r, c.y}, ink, line);
+    } else if (n == 1 && zoomed) {
+      const float o = px(2);
+      d->AddRect({c.x - r, c.y - r + o}, {c.x + r - o, c.y + r}, ink, px(1), 0, line);
+      const ImVec2 back[] = {{c.x - r + o, c.y - r}, {c.x + r, c.y - r}, {c.x + r, c.y + r - o}};
+      d->AddPolyline(back, 3, ink, 0, line);
+    } else if (n == 1) {
+      d->AddRect({c.x - r, c.y - r}, {c.x + r, c.y + r}, ink, px(2), 0, line);
+    } else {
+      d->AddLine({c.x - r, c.y - r}, {c.x + r, c.y + r}, ink, line * 1.2f);
+      d->AddLine({c.x - r, c.y + r}, {c.x + r, c.y - r}, ink, line * 1.2f);
+    }
     if (hit && n == 0) ShowWindow(app_.hwnd, SW_MINIMIZE);
     if (hit && n == 1) ShowWindow(app_.hwnd, zoomed ? SW_RESTORE : SW_MAXIMIZE);
     if (hit && n == 2) PostMessageW(app_.hwnd, WM_CLOSE, 0, 0);
   }
 
   // What is going on, as chips.
-  float end = origin.x + width - each * 3 - px(12);
+  float end = origin.x + width - edge - each * 3 - px(10);
   auto chip = [&](const std::string& text, ImU32 dot) {
     const float w = measure(gMono, text.c_str()).x + px(32);
     const ImVec2 a{end - w, mid - px(12)}, b{end, mid + px(12)};
@@ -916,6 +927,7 @@ void Ui::sessionPage() {
   section("KEYS");
   value("Right Ctrl", "gives the mouse back");
   value("Ctrl+1 ... 8", "play that window");
+  value("F12", "picture of the DevKit");
 }
 
 void Ui::capturePage() {

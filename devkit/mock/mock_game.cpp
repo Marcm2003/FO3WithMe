@@ -96,14 +96,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int) {
 
   static int keys = 0;
   static long moved = 0;
-  devkit::start(name, [](const char* line) { gConsole = line; if (gConsole == "qqq") gQuit = true; return true; }, [&] {
+  devkit::start(name, [](const char* line) { gConsole = line; return true; }, [&] {
     std::string console = gConsole;
     for (auto& c : console) if (c == ' ') c = '_';
     RECT r{};
     GetClientRect(gWindow, &r);
     return "role=mock phase=Live players=2 cell=00000000 x=0 y=0 z=0 size=" + std::to_string(w) + "x" + std::to_string(h) + " client=" + std::to_string(r.right) + "x" + std::to_string(r.bottom) + " keys=" + std::to_string(keys) +
            " mouse=" + (moved ? "moved" : "still") + " console=" + console;
-  });
+  }, [] { gQuit = true; });
   const float tint = name.empty() ? 0.f : static_cast<float>((name[0] * 37) % 100) / 100.f;
   DWORD second = GetTickCount();
   int drawn = 0;

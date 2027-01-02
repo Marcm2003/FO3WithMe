@@ -24,7 +24,7 @@ class Ui {
 
   // For the self-test.
   uint32_t viewFrames(Instance& i) { return views_[&i].frames(); }
-  void showConsole() { dock_ = 1; }
+  void show(int page, int dock) { page_ = page, dock_ = dock; }
   ImVec2 logCenter{};
   bool logAtEnd = true;
 

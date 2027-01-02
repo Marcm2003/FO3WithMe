@@ -3,6 +3,8 @@
 One app that launches, shows, plays, tests and records several Fallout 3 windows on one PC. It is a
 development tool and is not part of the player release.
 
+New here? Start with the [guide](../devkit/README.md). This page covers the internals and the current state.
+
     cmake --build build/win32-dev --config Release
     build\win32-dev\bin\Release\FO3WithMe-DevKit.exe            the real game
     build\win32-dev\bin\Release\FO3WithMe-DevKit.exe --mock     test windows, no Fallout 3 needed
@@ -81,6 +83,7 @@ Commands run on the game's main thread, so there are no answers while it loads.
 |---|---|
 | `ping`, `status` | `status`: pid, hwnd, role, phase, players, cell, position, fps |
 | `console <line>`, `notify <text>` | |
+| `quit` | Leaves the session and ends the process at once, without an answer |
 | `input injected on\|off`, `input kbm on\|off`, `input pad <0..3\|-1>` | The app uses `injected` and `pad`; `kbm` lets the real keyboard and mouse through |
 | `keys <64 hex digits>` | 256 bits, one per `DIK_*` code |
 | `mouse <dx> <dy> <wheel> <buttons>` | |
@@ -116,21 +119,23 @@ process starting and stopping, 4K and 720p screenshots, two clips at once (4K an
 closing, saved logs. Checked with the unit tests: what companions decide, and one in a real server with a
 host bot.
 
-**In Fallout 3**, two short sessions: both games started, connected and ran at 4K (about 50 fps each at the
-menu on an RTX 3070 Ti, which is then at 100 %). Three problems came out of them, fixed since and not tried
-again there: the live view froze, a 4K picture was cut on the right, and console commands were refused.
-With the GPU that full, a 4K clip falls to a few frames per second: record 4K with the other player at 720p.
-"The DevKit stalled" in the log says where the app itself lost time. To try, in this order:
+**In Fallout 3** (two games at 720p and a companion, 2027-01-02): launching, connecting, the live view, playing a
+window, console commands, travelling together with a scenario (outside, interior, Megaton), the host's time and
+weather reaching the guest, a companion following through those places and killing three raiders, screenshots,
+and two 60 fps clips at once with sound (about 6.5 s each, 1280x720). An earlier session ran both games at 4K, about
+50 fps each at the menu on an RTX 3070 Ti, which is then at 100 %: a 4K clip then falls to a few frames per
+second, so record 4K with the other player at 720p.
 
-1. Launch. Neither window opens the pause menu, and minimizing the DevKit or a popped-out game freezes nothing.
-2. The chosen size is what the game renders: a screenshot at "As the game renders it" has that size.
-3. Click a window: keys, mouse look, menus, the Pip-Boy. Right Ctrl lets go.
-4. One player on a gamepad, the other on the keyboard.
-5. Console: `tgm`. Then each scenario: the names were read from `Fallout3.esm`, but how `coc` behaves
-   during a session, and the forced weather on guests, were not tried.
-6. A companion: it follows, goes through doors, and "Host spawns raiders" makes it shoot. Then several.
-7. A 1080p clip, then 4K: frame rate, colors, sound. The plugin log gives the cost per frame.
-8. Two keyboards or two mice: Raw Input assignment was never run with real devices.
+Known limits:
+
+- NPCs spawned with `placeatme` stay in the world that spawned them: references made at run time are not shared.
+  The super mutant scenario's NPC was neutral, and companions only shoot hostile ones.
+- Closing used the console's `qqq` at first, and both games crashed in their own teardown with a world loaded
+  (`0x004444B1`). `quit` now leaves the session and ends the process instead. Not tried in the game yet.
+
+Still to try in the game: the 4K view and a 4K clip, one player on a gamepad with the other on the keyboard, two
+keyboards or mice (Raw Input was never run with real devices), several companions, and a companion going down.
+"The DevKit stalled" in the log says where the app itself lost time.
 
 Next ideas: show what the console prints; teleport one player to another; load a given save at launch;
 bookmark the position; a global hotkey to record; marks in the log when something looks wrong.

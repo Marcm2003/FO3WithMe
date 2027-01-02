@@ -79,6 +79,7 @@ class App {
   Logs logs;
   std::vector<Scenario> scenarios;
   std::deque<Toast> toasts;  // UI thread
+  bool pictureOfSelf = false;  // asked for: the DevKit itself, as it looks
 
  private:
   void loadSettings();

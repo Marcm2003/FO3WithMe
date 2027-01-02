@@ -329,7 +329,7 @@ void Instance::askStop() {
   if (!running() || stopAskedAt) return;
   stopAskedAt = GetTickCount64();
   if (config.bot) order("quit");
-  else if (live()) pipe.send("console qqq");  // the game's own quit-to-desktop command
+  else if (live()) pipe.send("quit");
   else kill();
 }
 

@@ -211,6 +211,7 @@ Outputs land in `build/win32/bin/<Config>/`:
 - `fo3coop_fose.dll` — FOSE 1.3 beta 2 game plugin
 - `fo3coop-bot.exe` — headless test bot client
 - `fo3coop_tests.exe` — doctest unit & ENet integration suite
+- `FO3WithMe-DevKit.exe` — multi-window test app for contributors ([guide](devkit/README.md))
 
 Install your fresh build into Fallout 3:
 
@@ -234,12 +235,31 @@ Outputs `fo3coop-server`, `fo3coop-bot`, and `fo3coop_tests` in `build/linux-rel
   <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
 </div>
 
+## Contributing & DevKit
+
+Want to help build the mod? The repository includes the **FO3WithMe DevKit**, an app that runs a whole co-op session on one PC.
+
+<div align="center">
+  <a href="devkit/README.md"><img src="assets/media/devkit_session.png" alt="FO3WithMe DevKit running a host, a guest and a companion" width="100%" /></a>
+</div>
+
+- **Every player in one window:** launch a host and several guests, and play each one with a keyboard and mouse or a gamepad.
+- **Companions:** extra players without a game window that follow the host and fight.
+- **Scenarios and console:** put everyone in the right place, or run a command on every game, with one click.
+- **Capture and logs:** screenshots and clips up to 4K, and the logs of every game in one list.
+
+It is a development tool, built from source and not included in the player downloads. Start with the **[DevKit and contributor guide](devkit/README.md)**.
+
+<div align="center">
+  <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
+</div>
+
 ## Community & Support
 
 - **Discord:** join the official community at **[discord.gg/5G4QwWjXgS](https://discord.gg/5G4QwWjXgS)** (also accessible directly from the **DISCORD** button on Fallout 3's Start Menu and in `FO3WithMe-Launcher.exe`; you can point the in-game button to another invite via `%USERPROFILE%\Documents\My Games\Fallout3\FO3Coop\discord.txt`).
 - **Issues & Bug Reports:** [GitHub Issues](https://github.com/Marcm2003/FO3WithMe/issues)
 - Runtime logs: `%USERPROFILE%\Documents\My Games\Fallout3\FO3Coop\logs\`
-- Technical docs: [Architecture](docs/ARCHITECTURE.md) · [Setup](docs/SETUP.md) · [Roadmap](docs/ROADMAP.md) · [RE Notes](docs/RE-NOTES.md) · [Visuals](docs/VISUALS.md)
+- Technical docs: [Architecture](docs/ARCHITECTURE.md) · [Setup](docs/SETUP.md) · [Roadmap](docs/ROADMAP.md) · [RE Notes](docs/RE-NOTES.md) · [Visuals](docs/VISUALS.md) · [DevKit](docs/DEVKIT.md)
 
 <div align="center">
   <img src="assets/media/divider_pulse.svg" alt="" width="100%" />
@@ -252,6 +272,7 @@ FO3WithMe stands on these projects:
 - [FOSE](https://fose.silverlock.org/), the Fallout Script Extender, which loads the plugin. Its ABI is re-declared in `client/src/fose_abi.h`; none of its code is included.
 - [Fallout Anniversary Patcher](https://github.com/c6-dev/FalloutAnniversaryPatcher) by c6-dev. `setup-game.ps1` applies its Steam and GOG deltas with [xdelta3](https://github.com/jmacd/xdelta-gpl).
 - [ENet](https://github.com/lsalzman/enet) for networking and [doctest](https://github.com/doctest/doctest) for tests, both MIT.
+- [Dear ImGui](https://github.com/ocornut/imgui) (MIT) for the DevKit, with the Manrope, Sora and JetBrains Mono fonts (OFL 1.1).
 - [ReShade](https://reshade.me/), [reshade-shaders](https://github.com/crosire/reshade-shaders) and [qUINT](https://github.com/martymcmodding/qUINT) for the optional visuals preset.
 
 ## License
