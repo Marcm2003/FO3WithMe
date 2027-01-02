@@ -466,33 +466,44 @@ void Ui::titleBar() {
   ImGui::EndDisabled();
   item();
 
-  // The window's own buttons: thin lines, the size of the other controls.
-  const float each = px(32), h = px(26), edge = px(10);
+  // The window's own buttons. Every size is an odd number of whole pixels, so each shape has a middle
+  // pixel and sits exactly in the center; the gap to the edge is the same above, below and beside.
+  auto odd = [](float v) { return static_cast<float>(static_cast<int>(v) | 1); };
+  const float w = odd(px(31)), h = odd(px(27)), space = std::floor(px(2)), each = w + space;
+  const float top = std::floor(origin.y) + std::floor((px(kTitle) - 1 - h) / 2), edge = top - std::floor(origin.y);
+  const float right = std::floor(origin.x + width) - edge;
+  const float line = std::max(1.f, std::floor(px(1))), r = std::floor(px(5));
   const bool zoomed = IsZoomed(app_.hwnd) != 0;
   for (int n = 0; n < 3; ++n) {
-    const ImVec2 at{origin.x + width - edge - each * static_cast<float>(3 - n), mid - h / 2};
+    const ImVec2 at{right - w - each * static_cast<float>(2 - n), top};
     ImGui::SetCursorScreenPos(at);
     ImGui::PushID(n);
-    const bool hit = ImGui::InvisibleButton("window", {each, h});
+    const bool hit = ImGui::InvisibleButton("window", {w, h});
     ImGui::PopID();
     item();
     const bool hover = ImGui::IsItemHovered();
-    if (hover) d->AddRectFilled({at.x + px(1), at.y}, {at.x + each - px(1), at.y + h}, n == 2 ? IM_COL32(200, 50, 50, 255) : kPanel3, px(6));
-    const ImU32 ink = hover ? kStrong : kFaint;
-    const float line = std::max(1.f, px(1)), r = px(4);
-    const ImVec2 c{std::floor(at.x + each / 2) + 0.5f, std::floor(mid) + 0.5f};
+    if (hover) d->AddRectFilled(at, {at.x + w, at.y + h}, n == 2 ? IM_COL32(200, 50, 50, 255) : kPanel3, px(6));
+    const ImU32 ink = hover ? kStrong : kDim;
+    const float cx = at.x + (w - 1) / 2, cy = at.y + (h - 1) / 2;  // the middle pixel
+    auto box = [&](float x0, float y0, float x1, float y1) { d->AddRectFilled({x0, y0}, {x1 + 1, y1 + 1}, ink); };
+    auto frame = [&](float x0, float y0, float x1, float y1) {
+      box(x0, y0, x1, y0 + line - 1);
+      box(x0, y1 - line + 1, x1, y1);
+      box(x0, y0 + line, x0 + line - 1, y1 - line);
+      box(x1 - line + 1, y0 + line, x1, y1 - line);
+    };
     if (n == 0) {
-      d->AddLine({c.x - r, c.y}, {c.x + r, c.y}, ink, line);
+      box(cx - r, cy, cx + r, cy + line - 1);
     } else if (n == 1 && zoomed) {
-      const float o = px(2);
-      d->AddRect({c.x - r, c.y - r + o}, {c.x + r - o, c.y + r}, ink, px(1), 0, line);
-      const ImVec2 back[] = {{c.x - r + o, c.y - r}, {c.x + r, c.y - r}, {c.x + r, c.y + r - o}};
-      d->AddPolyline(back, 3, ink, 0, line);
+      const float o = std::floor(px(2));
+      frame(cx - r, cy - r + o, cx + r - o, cy + r);
+      box(cx - r + o, cy - r, cx + r, cy - r + line - 1);
+      box(cx + r - line + 1, cy - r + line, cx + r, cy + r - o);
     } else if (n == 1) {
-      d->AddRect({c.x - r, c.y - r}, {c.x + r, c.y + r}, ink, px(2), 0, line);
+      frame(cx - r, cy - r, cx + r, cy + r);
     } else {
-      d->AddLine({c.x - r, c.y - r}, {c.x + r, c.y + r}, ink, line * 1.2f);
-      d->AddLine({c.x - r, c.y + r}, {c.x + r, c.y - r}, ink, line * 1.2f);
+      d->AddLine({cx - r, cy - r}, {cx + r, cy + r}, ink, line * 1.2f);  // AddLine goes through pixel centers
+      d->AddLine({cx - r, cy + r}, {cx + r, cy - r}, ink, line * 1.2f);
     }
     if (hit && n == 0) ShowWindow(app_.hwnd, SW_MINIMIZE);
     if (hit && n == 1) ShowWindow(app_.hwnd, zoomed ? SW_RESTORE : SW_MAXIMIZE);
@@ -500,7 +511,7 @@ void Ui::titleBar() {
   }
 
   // What is going on, as chips.
-  float end = origin.x + width - edge - each * 3 - px(10);
+  float end = right - each * 3 - px(10);
   auto chip = [&](const std::string& text, ImU32 dot) {
     const float w = measure(gMono, text.c_str()).x + px(32);
     const ImVec2 a{end - w, mid - px(12)}, b{end, mid + px(12)};
