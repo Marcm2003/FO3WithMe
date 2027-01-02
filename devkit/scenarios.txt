@@ -1,0 +1,81 @@
+# FO3WithMe DevKit scenarios. The DevKit reads your copy (Edit in the Scenarios tab) if there is one.
+#
+#   [Name]
+#   about: one line shown under the name
+#   all: <console command>     every running instance
+#   host: <console command>    the host only
+#   guests: <console command>  every guest
+#   wait: <seconds>
+#
+# Cell, item and creature names were read from Fallout3.esm. Load a save first.
+
+[Springvale, both]
+about: Everybody to Springvale, in the open next to Megaton
+all: coc Springvale
+
+[Megaton plaza, both]
+about: Inside Megaton's walls, lots of NPCs
+all: coc MegatonPlaza
+
+[Megaton gate, both]
+about: Outside Megaton's main gate
+all: coc MegatonMainGate
+
+[Moriarty's Saloon, both]
+about: Small interior with dialogue
+all: coc MegatonMoriartysSaloon
+
+[Split: saloon and clinic]
+about: Host and guest in different interiors
+host: coc MegatonMoriartysSaloon
+guests: coc MegatonClinic
+
+[Super-Duper Mart, both]
+about: Interior with raiders
+all: coc SuperDuperMart
+
+[Springvale School, both]
+about: Interior with raiders and lower level
+all: coc SpringvaleSchool01
+
+[Test kit]
+about: Pistol, rifle, ammo, stimpaks and caps for everybody
+all: player.additem 0000434F 1
+all: player.additem 0001FFEC 1
+all: player.additem 00004241 200
+all: player.additem 00004240 300
+all: player.additem 00015169 20
+all: player.additem 0000000F 500
+
+[Host spawns raiders]
+about: Three raiders on the host, to check enemies and combat on the guests
+host: player.placeatme 0007F4E5 3
+
+[Host spawns mole rats]
+about: Three mole rats on the host
+host: player.placeatme 000C48F2 3
+
+[Host spawns a super mutant]
+about: One super mutant on the host
+host: player.placeatme 000A86EB 1
+
+[God mode, toggle]
+about: tgm on every instance
+all: tgm
+
+[Kill the guests]
+about: Each guest dies: downed state and revive
+guests: player.kill
+
+[Noon, clear sky]
+about: The host's time and weather; the guests must follow
+host: set gamehour to 12
+host: fw 00064609
+
+[Midnight]
+about: The host's time; the guests must follow
+host: set gamehour to 0
+
+[Trailer: hide the HUD, toggle]
+about: tm on every instance
+all: tm

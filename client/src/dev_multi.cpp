@@ -4,7 +4,10 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include "fo3coop/log.h"
 
@@ -26,12 +29,7 @@ bool isString(LPCSTR p) { return reinterpret_cast<uintptr_t>(p) > 0xFFFF; }  // 
 constexpr const char* kXInputDll = "XINPUT1_3.dll";
 constexpr WORD kXInputGetState = 2;
 constexpr WORD kXInputSetState = 3;
-bool gGamepadIgnored = false;
-
-// No controller on this window: the game's poll (0x00BE8FD0) then reads it as unplugged.
-DWORD WINAPI hookXInputGetState(DWORD, void*) { return ERROR_DEVICE_NOT_CONNECTED; }
-// Nor rumble from this window's hits on the controller the other window plays with.
-DWORD WINAPI hookXInputSetState(DWORD, void*) { return ERROR_DEVICE_NOT_CONNECTED; }
+bool gGamepadIgnored = false;  // true once both XInput imports point at this plugin
 
 HANDLE WINAPI hookCreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL owner, LPCSTR name) {
   if (isString(name) && std::strcmp(name, kGameMutex) == 0) {
@@ -61,10 +59,9 @@ void* swapSlot(IMAGE_THUNK_DATA32* slot, void* hook) {
   return previous;
 }
 
-// Points the main module's import of dll!func at `hook`; returns the previous target. Matches by
-// name through the import name table, or by resolved address when the table is missing (bound
-// or packed imports). With func null, matches `ordinal` instead (XInput is imported that way).
-void* patchImport(const char* dll, const char* func, void* hook, WORD ordinal = 0) {
+}  // namespace
+
+void* patchImport(const char* dll, const char* func, void* hook, unsigned short ordinal) {
   auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
   const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
   const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
@@ -93,6 +90,57 @@ void* patchImport(const char* dll, const char* func, void* hook, WORD ordinal = 
   return nullptr;
 }
 
+namespace {
+
+using GetPrivateProfileStringA_t = DWORD(WINAPI*)(LPCSTR, LPCSTR, LPCSTR, LPSTR, DWORD, LPCSTR);
+using GetPrivateProfileIntA_t = UINT(WINAPI*)(LPCSTR, LPCSTR, INT, LPCSTR);
+GetPrivateProfileStringA_t gGetPrivateProfileStringA = nullptr;
+GetPrivateProfileIntA_t gGetPrivateProfileIntA = nullptr;
+
+struct IniOverride {
+  std::string section, key, value;
+};
+std::vector<IniOverride> gIni;
+
+const IniOverride* findIni(LPCSTR section, LPCSTR key) {
+  if (!isString(section) || !isString(key)) return nullptr;
+  for (const auto& o : gIni)
+    if (_stricmp(o.section.c_str(), section) == 0 && _stricmp(o.key.c_str(), key) == 0) return &o;
+  return nullptr;
+}
+
+DWORD WINAPI hookGetPrivateProfileStringA(LPCSTR section, LPCSTR key, LPCSTR def, LPSTR out, DWORD size, LPCSTR file) {
+  if (const IniOverride* o = findIni(section, key); o && out && size) {
+    const size_t n = o->value.size() < size - 1 ? o->value.size() : size - 1;
+    std::memcpy(out, o->value.data(), n);
+    out[n] = '\0';
+    return static_cast<DWORD>(n);
+  }
+  return gGetPrivateProfileStringA(section, key, def, out, size, file);
+}
+
+UINT WINAPI hookGetPrivateProfileIntA(LPCSTR section, LPCSTR key, INT def, LPCSTR file) {
+  if (const IniOverride* o = findIni(section, key)) return static_cast<UINT>(std::atoi(o->value.c_str()));
+  return gGetPrivateProfileIntA(section, key, def, file);
+}
+
+int gPad = 0;  // which controller this window reads as its first; -1: none
+
+using XInputGetState_t = DWORD(WINAPI*)(DWORD, void*);
+using XInputSetState_t = DWORD(WINAPI*)(DWORD, void*);
+XInputGetState_t gXInputGetStateNext = nullptr;
+XInputSetState_t gXInputSetStateNext = nullptr;
+
+DWORD WINAPI routeXInputGetState(DWORD user, void* state) {
+  if (gPad < 0 || user != 0 || !gXInputGetStateNext) return ERROR_DEVICE_NOT_CONNECTED;
+  return gXInputGetStateNext(static_cast<DWORD>(gPad), state);
+}
+
+DWORD WINAPI routeXInputSetState(DWORD user, void* vibration) {
+  if (gPad < 0 || user != 0 || !gXInputSetStateNext) return ERROR_DEVICE_NOT_CONNECTED;
+  return gXInputSetStateNext(static_cast<DWORD>(gPad), vibration);
+}
+
 }  // namespace
 
 bool allowSecondInstance() {
@@ -101,12 +149,43 @@ bool allowSecondInstance() {
   return gCreateMutexA && gFindWindowA;
 }
 
-bool ignoreGamepad() {
-  if (gGamepadIgnored) return true;
-  const bool get = patchImport(kXInputDll, nullptr, reinterpret_cast<void*>(&hookXInputGetState), kXInputGetState) != nullptr;
-  const bool set = patchImport(kXInputDll, nullptr, reinterpret_cast<void*>(&hookXInputSetState), kXInputSetState) != nullptr;
-  gGamepadIgnored = get && set;
+bool ignoreGamepad() { return routeGamepad(-1); }
+
+bool routeGamepad(int pad) {
+  gPad = pad < 0 ? -1 : (pad > 3 ? 3 : pad);
+  if (!gGamepadIgnored) {
+    gXInputGetStateNext = reinterpret_cast<XInputGetState_t>(
+        patchImport(kXInputDll, nullptr, reinterpret_cast<void*>(&routeXInputGetState), kXInputGetState));
+    gXInputSetStateNext = reinterpret_cast<XInputSetState_t>(
+        patchImport(kXInputDll, nullptr, reinterpret_cast<void*>(&routeXInputSetState), kXInputSetState));
+    gGamepadIgnored = gXInputGetStateNext && gXInputSetStateNext;
+  }
+  LOG_INFO("input: gamepad %s", gPad < 0 ? "ignored" : ("read from controller " + std::to_string(gPad + 1)).c_str());
   return gGamepadIgnored;
+}
+
+int overrideIni(const std::string& spec) {
+  gIni.clear();
+  size_t start = 0;
+  while (start <= spec.size()) {
+    const size_t end = spec.find('|', start);
+    const std::string item = spec.substr(start, end == std::string::npos ? std::string::npos : end - start);
+    const size_t colon = item.find(':'), eq = item.find('=');
+    if (colon != std::string::npos && eq != std::string::npos && colon < eq)
+      gIni.push_back({item.substr(0, colon), item.substr(colon + 1, eq - colon - 1), item.substr(eq + 1)});
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  if (gIni.empty()) return 0;
+  if (!gGetPrivateProfileStringA)
+    gGetPrivateProfileStringA = reinterpret_cast<GetPrivateProfileStringA_t>(
+        patchImport("KERNEL32.dll", "GetPrivateProfileStringA", reinterpret_cast<void*>(&hookGetPrivateProfileStringA)));
+  if (!gGetPrivateProfileIntA)
+    gGetPrivateProfileIntA = reinterpret_cast<GetPrivateProfileIntA_t>(
+        patchImport("KERNEL32.dll", "GetPrivateProfileIntA", reinterpret_cast<void*>(&hookGetPrivateProfileIntA)));
+  if (!gGetPrivateProfileStringA || !gGetPrivateProfileIntA) return -1;
+  for (const auto& o : gIni) LOG_INFO("dev-multi: INI %s:%s = %s for this window", o.key.c_str(), o.section.c_str(), o.value.c_str());
+  return static_cast<int>(gIni.size());
 }
 
 }  // namespace game

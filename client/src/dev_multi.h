@@ -9,6 +9,8 @@
 //
 // Must run before WinMain reaches the check: FOSE loads plugins first, so FOSEPlugin_Load is in
 // time. Only active when the launcher passes --dev-multi (FO3COOP_DEV_MULTI=1).
+#include <string>
+
 namespace game {
 
 // True when both import entries were patched.
@@ -21,5 +23,20 @@ bool allowSecondInstance();
 // keyboard out of it is bBackground Keyboard=0 (Fallout.ini), which scripts\two-instances.ps1 sets.
 // True when both XInput import entries point at this plugin.
 bool ignoreGamepad();
+// The same, choosing which controller (0..3) this window reads as its own; -1 = none. Each
+// window of the DevKit can be given its own pad. The pad's rumble follows.
+bool routeGamepad(int pad);
+
+// Per-window INI settings (FO3COOP_INI, from the DevKit): "Section:Key=Value|..." answered in
+// place of Fallout.ini / FalloutPrefs.ini through the GetPrivateProfileStringA/IntA imports, e.g.
+// "Display:iSize W=3840|Display:iSize H=2160". Both windows share My Games\Fallout3, so this is
+// how one renders in 4K and the other in 720p. Must run at plugin load, before the game reads
+// its INIs. Returns how many settings apply (-1: imports not found).
+int overrideIni(const std::string& spec);
+
+// Points the main module's import of dll!func at `hook`; returns the previous target. Matches by
+// name through the import name table, or by resolved address when the table is missing (bound
+// or packed imports). With func null, matches `ordinal` instead (XInput is imported that way).
+void* patchImport(const char* dll, const char* func, void* hook, unsigned short ordinal = 0);
 
 }  // namespace game

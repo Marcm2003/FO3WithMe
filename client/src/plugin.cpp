@@ -21,6 +21,7 @@
 #include "combat.h"
 #include "deaths.h"
 #include "dev_multi.h"
+#include "devkit.h"
 #include "dialogue.h"
 #include "doors.h"
 #include "leveled.h"
@@ -506,6 +507,17 @@ public:
     downed_.beforeSave();
     clock_.beforeSave();
   }
+  // For the DevKit's `status` (devkit.h): key=value pairs.
+  std::string devkitStatus() const {
+    game::PlayerSnapshot p{};
+    const bool have = game::readPlayer(p);
+    char buf[256];
+    std::snprintf(buf, sizeof buf, "role=%s phase=%s players=%zu cell=%08X ws=%08X x=%.0f y=%.0f z=%.0f",
+                  cfg_.role == Role::Host ? "host" : "guest", nameOf(session_.phase()), remote_.size() + 1,
+                  have ? p.cellId : 0u, have ? p.worldspaceId : 0u, p.pos[0], p.pos[1], p.pos[2]);
+    return buf;
+  }
+
   // Right after the save is written.
   void afterSave() { downed_.afterSave(); }
 
@@ -935,6 +947,7 @@ ULONGLONG gLastFrame = 0;
 
 void runTick(bool frame) {
   if (!gCoop || GetCurrentThreadId() != gMainThread) return;
+  devkit::frame();
   try {
     gCoop->tick(frame);
   } catch (const std::exception& e) {
@@ -1028,10 +1041,21 @@ bool FOSEPlugin_Load(const fose::FOSEInterface* fose) {
            config->role == Role::Host ? "host" : "guest", GetCurrentProcessId(), GetCurrentThreadId());
   if (files::env("FO3COOP_DEV_MULTI") == "1")
     LOG_INFO("dev-multi: second instance on this PC %s", game::allowSecondInstance() ? "allowed" : "NOT allowed (imports not found)");
-  if (const std::string input = files::env("FO3COOP_INPUT"); input == "keyboard")
+  if (const std::string ini = files::env("FO3COOP_INI"); !ini.empty())
+    LOG_INFO("dev-multi: %d INI setting(s) overridden for this window", game::overrideIni(ini));
+  const std::string input = files::env("FO3COOP_INPUT");
+  if (input == "keyboard")
     LOG_INFO("input: keyboard and mouse only, the gamepad is %s", game::ignoreGamepad() ? "left to the other window" : "STILL read (XInput imports not found)");
   else if (input == "gamepad")
     LOG_INFO("input: the gamepad, also while this window is in the background");
+  else if (input.rfind("gamepad:", 0) == 0)
+    game::routeGamepad(std::atoi(input.c_str() + 8) - 1);
+  if (const std::string instance = files::env("FO3COOP_DEVKIT"); !instance.empty()) {
+    auto* console = static_cast<fose::FOSEConsoleInterface*>(fose->QueryInterface(fose::kInterface_Console));
+    LOG_INFO("devkit: DirectInput %s", devkit::hookDirectInput() ? "hooked" : "NOT hooked (import not found)");
+    devkit::start(instance, console ? console->RunScriptLine : nullptr,
+                  [] { return gCoop ? gCoop->devkitStatus() : std::string("phase=starting"); });
+  }
 
   gHandle = fose->GetPluginHandle();
   auto* messaging = static_cast<fose::FOSEMessagingInterface*>(fose->QueryInterface(fose::kInterface_Messaging));

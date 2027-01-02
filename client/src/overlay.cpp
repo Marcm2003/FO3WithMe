@@ -1,5 +1,7 @@
 #include "overlay.h"
 
+#include "devkit.h"
+
 #include <d3d9.h>
 #include <windows.h>
 
@@ -244,7 +246,8 @@ struct InputState {
   bool prevDigit[8] = {};
 
   void poll(HWND hwnd, float vpW, float vpH) {
-    focused = hwnd && GetForegroundWindow() == hwnd;
+    const bool devkit = devkit::driven();
+    focused = hwnd && (devkit || GetForegroundWindow() == hwnd);
     leftClicked = false;
     keyOPressed = false;
     keyGPressed = false;
@@ -270,21 +273,21 @@ struct InputState {
       }
     }
 
-    const bool lNow = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    const bool lNow = devkit ? devkit::buttonDown(0) : (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
     leftClicked = lNow && !prevLeft;
     leftDown = lNow;
     prevLeft = lNow;
 
-    const bool oNow = (GetAsyncKeyState('O') & 0x8000) != 0;
+    const bool oNow = devkit ? devkit::keyDown(0x18) : (GetAsyncKeyState('O') & 0x8000) != 0;
     keyOPressed = oNow && !prevO;
     prevO = oNow;
 
-    const bool gNow = (GetAsyncKeyState('G') & 0x8000) != 0;
+    const bool gNow = devkit ? devkit::keyDown(0x22) : (GetAsyncKeyState('G') & 0x8000) != 0;
     keyGPressed = gNow && !prevG;
     prevG = gNow;
 
     for (int i = 0; i < 8; ++i) {
-      const bool dNow = (GetAsyncKeyState('1' + i) & 0x8000) != 0;
+      const bool dNow = devkit ? devkit::keyDown(static_cast<uint8_t>(2 + i)) : (GetAsyncKeyState('1' + i) & 0x8000) != 0;
       if (dNow && !prevDigit[i]) digitPressed = static_cast<uint8_t>(i + 1);
       prevDigit[i] = dNow;
     }
