@@ -502,8 +502,14 @@ void Ui::titleBar() {
     } else if (n == 1) {
       frame(cx - r, cy - r, cx + r, cy + r);
     } else {
-      d->AddLine({cx - r, cy - r}, {cx + r, cy + r}, ink, line * 1.2f);  // AddLine goes through pixel centers
-      d->AddLine({cx - r, cy + r}, {cx + r, cy - r}, ink, line * 1.2f);
+      // Pixel by pixel, from the distance to the nearest diagonal: AddLine's ends came out uneven.
+      for (float dy = -r; dy <= r; ++dy)
+        for (float dx = -r; dx <= r; ++dx) {
+          const float away = std::fabs(std::fabs(dx) - std::fabs(dy)) * 0.7071f;
+          const float cover = std::clamp(line * 0.6f + 0.5f - away, 0.f, 1.f);
+          const ImU32 alpha = static_cast<ImU32>(cover * 255.f + 0.5f) << IM_COL32_A_SHIFT;
+          if (alpha) d->AddRectFilled({cx + dx, cy + dy}, {cx + dx + 1, cy + dy + 1}, (ink & ~IM_COL32_A_MASK) | alpha);
+        }
     }
     if (hit && n == 0) ShowWindow(app_.hwnd, SW_MINIMIZE);
     if (hit && n == 1) ShowWindow(app_.hwnd, zoomed ? SW_RESTORE : SW_MAXIMIZE);
